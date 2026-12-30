@@ -20,14 +20,21 @@
     />
     <title>마니버스 배차</title>
     <script>
-      // 첫 화면 깜빡임 방지: 저장된 테마(없으면 기기 설정)를 렌더링 전에 적용
+      // 첫 화면 깜빡임 방지: 테마 모드(기본 auto)를 렌더링 전에 적용
+      // 07:00~17:59 주간(light), 18:00~06:59 야간(dark) · 기기 로컬 시각 기준
       (function () {
+        var mode = 'auto';
         try {
-          var saved = localStorage.getItem('manibus.theme');
-          var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          document.documentElement.dataset.theme =
-            saved === 'light' || saved === 'dark' ? saved : dark ? 'dark' : 'light';
+          var saved = localStorage.getItem('manibus.themeMode');
+          if (saved === 'auto' || saved === 'light' || saved === 'dark') {
+            mode = saved;
+          } else {
+            localStorage.removeItem('manibus.theme');
+          }
         } catch (e) {}
+        var h = new Date().getHours();
+        document.documentElement.dataset.theme =
+          mode === 'light' || mode === 'dark' ? mode : h >= 7 && h < 18 ? 'light' : 'dark';
       })();
     </script>
   </head>

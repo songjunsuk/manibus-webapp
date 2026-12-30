@@ -1928,7 +1928,13 @@ html[data-theme='dark'] .gap-tile-me .gap-label {
 .wakelock-row {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
   margin: -8px 0 8px;
+}
+.theme-chip {
+  color: var(--text);
 }
 .wakelock-chip {
   display: inline-flex;

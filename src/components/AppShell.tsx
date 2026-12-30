@@ -21,7 +21,7 @@ interface AppShellProps {
 
 export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: AppShellProps) {
   const { profile, signOut, storeMode } = useApp();
-  const { theme, toggleTheme } = useTheme();
+  const { theme, label: themeLabel, cycleTheme } = useTheme();
   const wakeLock = useWakeLock();
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -50,9 +50,9 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
             <button
               type="button"
               className="icon-btn"
-              onClick={toggleTheme}
-              aria-label={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
-              title="테마 전환"
+              onClick={cycleTheme}
+              aria-label={`테마: ${themeLabel} · 누르면 다음 모드`}
+              title={`테마: ${themeLabel} (누르면 자동 → 주간 → 야간 → 자동)`}
             >
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
             </button>
@@ -80,6 +80,16 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
         </header>
 
         <div className="wakelock-row">
+          <button
+            type="button"
+            className="wakelock-chip theme-chip"
+            title={`테마: ${themeLabel} · 누르면 자동 → 주간 → 야간 → 자동\n(자동: 07:00 주간, 18:00 야간)`}
+            aria-label={`테마: ${themeLabel} · 누르면 다음 모드`}
+            onClick={cycleTheme}
+          >
+            <span aria-hidden="true">{theme === 'dark' ? '🌙' : '☀️'}</span>
+            <span>테마 · {themeLabel}</span>
+          </button>
           <button
             type="button"
             className={`wakelock-chip${wakeLock.enabled ? ' on' : ''}`}
