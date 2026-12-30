@@ -1101,6 +1101,96 @@ html[data-theme='dark'] .stop-line {
   display: inline-flex;
   align-items: center;
 }
+.stop-num {
+  border-color: var(--bus-red);
+  color: var(--bus-red-strong);
+}
+/* 경유 노드(미정차·가상) — 번호 원 없이 작고 연하게 */
+.stop-node {
+  min-height: 38px;
+  opacity: 0.68;
+}
+.stop-node .stop-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+.stop-node .stop-meta {
+  font-size: 11px;
+  margin-top: 1px;
+  color: var(--faint);
+}
+.stop-dot {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 1.5px solid var(--faint);
+  flex-shrink: 0;
+}
+.tag-soft {
+  background: var(--fill);
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 7px;
+}
+.legend-dot-soft {
+  background: var(--card);
+  border: 1.5px solid var(--faint);
+}
+.stop-toggle {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+/* ── Route info ─────────────────────────────────────────── */
+.route-info {
+  margin-top: 2px;
+}
+.info-row {
+  padding: 9px 0;
+}
+.info-row + .info-row {
+  border-top: 1px solid var(--fill);
+}
+.info-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--quiet);
+  margin-bottom: 2px;
+}
+.info-val {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.info-sub {
+  font-size: 12px;
+  color: var(--quiet);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.route-notes {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+.route-notes summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 4px 0;
+}
+.route-notes ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+.route-notes li + li {
+  margin-top: 3px;
+}
 
 /* ── Checkbox list ──────────────────────────────────────── */
 .check-btn {

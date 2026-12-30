@@ -18,7 +18,10 @@ export function NoticesPage() {
           <h2>교육·행정 마감 일정</h2>
           <span className="count">체크하면 저장돼요</span>
         </div>
-        {snapshot.deadlines.map((dl) => {
+        {snapshot.deadlines.length === 0 ? (
+          <p className="empty-msg">등록된 마감 일정이 없어요.</p>
+        ) : (
+          snapshot.deadlines.map((dl) => {
           const done = Boolean(checks[dl.id]);
           const label = ddayLabel(dl.due, today);
           const urgent = label === 'D-DAY' || label === 'D-1';
@@ -44,7 +47,8 @@ export function NoticesPage() {
               </span>
             </button>
           );
-        })}
+        })
+        )}
       </section>
 
       <section className="card">

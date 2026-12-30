@@ -31,10 +31,34 @@ const K = {
   leaves: 'manibus.v1.leaves',
   maintenance: 'manibus.v1.maintenance',
   notices: 'manibus.v1.notices',
+  legacyDeadlines: 'manibus.v1.deadlines',
+  cleanSeed: 'manibus.v2.clean_seed',
   passwords: 'manibus.v1.passwords',
   session: 'manibus.v1.session',
   push: 'manibus.v1.push_subscriptions',
 } as const;
+
+/**
+ * 초기 운영 리셋(2026-12-30) 1회성 마이그레이션.
+ * - 예전에 열어 본 기기에 남아 있던 가짜 마감일·연차/휴무·정비/대차·공지·마감 일정을 비웁니다.
+ * - 이미 바꾼 비밀번호(manibus.v1.passwords)와 로그인 세션(manibus.v1.session)은 그대로 유지합니다.
+ * - 새로고침 한 번이면 바로 깨끗한 운영 상태가 보입니다.
+ */
+function runCleanSeedReset(): void {
+  try {
+    if (localStorage.getItem(K.cleanSeed)) return;
+    localStorage.setItem(K.closedDates, '{}');
+    localStorage.setItem(K.leaves, '[]');
+    localStorage.setItem(K.maintenance, '[]');
+    localStorage.setItem(K.notices, '[]');
+    if (localStorage.getItem(K.legacyDeadlines) !== null) {
+      localStorage.setItem(K.legacyDeadlines, '[]');
+    }
+    localStorage.setItem(K.cleanSeed, '2026-12-30');
+  } catch {
+    // 저장이 막힌 환경에서는 조용히 무시
+  }
+}
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -96,6 +120,10 @@ function buildMyDatesForDriver(name: string, byDate: Record<string, DispatchRow[
 }
 
 export function createLocalStore(): ManibusStore {
+  if (typeof window !== 'undefined') {
+    runCleanSeedReset();
+  }
+
   const listeners = new Set<() => void>();
   const emit = () => {
     listeners.forEach((listener) => listener());

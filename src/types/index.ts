@@ -114,35 +114,61 @@ export interface GeoPoint {
   lng: number;
 }
 
-/** 노선 정류장 기준 데이터. lat/lng 는 대략 좌표(예시)이며 2단계에서 정밀 좌표로 교체합니다. */
-export interface RouteStopBase {
+/** 정류장 노드 종류: 실정차 / 고속도로·IC 경유(미정차) / 서울 BIS 위치표시용 가상정류소 */
+export type RouteStopKind = 'stop' | 'nonStop' | 'virtual';
+
+/** 실제 노선 정류장(또는 경유 노드) 한 개. 좌표는 TAGO/인천 BIS 실좌표입니다. */
+export interface RouteStop {
+  /** 방향 내 순번 (1부터) */
+  seq: number;
+  /** TAGO 원본 순번 (기점 1부터) */
+  bisOrder: number;
+  /** 정류소 번호 (TAGO/인천 BIS) */
   id: string;
+  /** 네이버 지도 실시간 노선도 정류소 번호 (TAGO와 다를 때만) */
+  naverId?: string;
   name: string;
-  traffic: TrafficLevel;
-  bus: BusMarker;
-  info: string;
+  /** 네이버 지도 표기 이름 (다를 때만) */
+  naverName?: string;
   lat: number;
   lng: number;
-  coordsApprox: boolean;
+  /** 실정차(승하차 가능) 여부 */
+  stops: boolean;
+  kind: RouteStopKind;
 }
 
-export interface RouteLiveBase {
+/** 노선 메타데이터 + 상행/하행 실제 정류장 목록 */
+export interface RouteData {
   route: RouteName;
-  frontGap: number;
-  backGap: number;
-  congestion: string;
-  myCarLabel: string;
-  reserveCar: string;
-  stops: RouteStopBase[];
+  routeNumber: string;
+  routeName: string;
+  operator: string;
+  operatorNote: string;
+  origin: string;
+  originDetail: string;
+  terminus: string;
+  terminusDetail: string;
+  turnaround: string;
+  firstBus: string;
+  lastBus: string;
+  firstBusFromTerminus: string;
+  lastBusFromTerminus: string;
+  interval: string;
+  upDirection: string;
+  downDirection: string;
+  sourceUrl: string;
+  sourceUrls: string[];
+  naverBusId: string;
+  tagoRouteId: string;
+  checkedAt: string;
+  notes: string[];
+  upStops: RouteStop[];
+  downStops: RouteStop[];
 }
 
 export interface RouteLiveStatus {
   route: RouteName;
   updatedAt: string;
-  frontGapMin: number;
-  backGapMin: number;
-  myCarLabel: string;
-  congestion: string;
-  stops: RouteStopBase[];
-  source: 'mock' | 'bis' | 'tmap' | 'kakao';
+  reserveCar: string;
+  source: 'static' | 'bis' | 'tmap' | 'kakao';
 }

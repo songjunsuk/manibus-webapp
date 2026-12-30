@@ -277,17 +277,8 @@ values
   ('1500번', '4577호')
 on conflict (route) do nothing;
 
-insert into public.deadlines (title, due_date, description)
-select v.title, v.due_date::date, v.description
-from (
-  values
-    ('근로자 안전보건 온라인 교육', '2026-12-31', '연말 마감 전 이수 완료 필요'),
-    ('동절기 타이어·체인 점검표 확인', '2027-01-05', '눈 예보 시 출발 전 필수 확인'),
-    ('건강검진 결과통보서 제출 확인', '2027-01-10', '총무과 또는 앱 업로드(예시)')
-) as v(title, due_date, description)
-where not exists (
-  select 1 from public.deadlines d where d.title = v.title
-);
+-- 2026-12-30 초기 운영 리셋: 마감 일정·연차/휴무·정비/대차·공지·마감일 기본값은 비워 둡니다.
+-- (실제 운영하면서 관리자/기사님이 화면에서 등록·신청한 내용만 채워집니다.)
 
 -- ============================================================
 -- 행 수준 보안 (RLS)

@@ -227,7 +227,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             전체 보기
           </button>
         </div>
-        {snapshot.deadlines.slice(0, 2).map((dl) => {
+        {snapshot.deadlines.length === 0 ? (
+          <p className="empty-msg">등록된 마감 일정이 없어요.</p>
+        ) : (
+          snapshot.deadlines.slice(0, 2).map((dl) => {
           const label = ddayLabel(dl.due, today);
           const urgent = label === 'D-DAY' || label === 'D-1';
           return (
@@ -243,7 +246,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               </div>
             </div>
           );
-        })}
+        })
+        )}
       </section>
 
       <section className="card">
