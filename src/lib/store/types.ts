@@ -84,6 +84,8 @@ export interface ManibusStore {
 
   // 공지
   createNotice(input: CreateNoticeInput): Promise<void>;
+  updateNotice(id: string, input: CreateNoticeInput): Promise<void>;
+  deleteNotice(id: string): Promise<void>;
 
   // 웹 푸시 구독
   savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void>;

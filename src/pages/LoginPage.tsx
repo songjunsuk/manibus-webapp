@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
+import { SAMPLE_OTHER_DRIVER } from '../data/seedStore';
 
 export function LoginPage() {
   const { signIn, storeMode } = useApp();
@@ -101,7 +102,8 @@ export function LoginPage() {
           <p className="caption" style={{ marginTop: 0 }}>
             아래 버튼을 누르면 바로 로그인됩니다. 직접 입력할 때도 <strong>송준석 / 0000</strong>,{' '}
             <strong>관리자 / 0000</strong> 으로 로그인할 수 있어요. (관리자는{' '}
-            <strong>배차관리자</strong>도 가능)
+            <strong>배차관리자</strong>도 가능) 배차표에 있는 <strong>모든 기사님 실명</strong>이
+            초기 비밀번호 <strong>0000</strong>으로 로그인할 수 있습니다.
           </p>
           <div className="demo-accounts">
             <button
@@ -133,12 +135,14 @@ export function LoginPage() {
               className="btn btn-fill btn-sm"
               disabled={busy}
               onClick={() => {
-                setIdentifier('이*동');
+                const name = SAMPLE_OTHER_DRIVER?.name ?? '이수동';
+                setIdentifier(name);
                 setPassword('0000');
-                void doLogin('이*동', '0000');
+                void doLogin(name, '0000');
               }}
             >
-              이*동 / 0000 · 샘플 기사님
+              {SAMPLE_OTHER_DRIVER?.name ?? '이수동'} / 0000 ·{' '}
+              {SAMPLE_OTHER_DRIVER?.route ?? '1000번'} 기사님
             </button>
           </div>
         </section>
@@ -156,8 +160,9 @@ export function LoginPage() {
       )}
 
       <p className="caption login-foot">
-        기사님은 본인 배차·신청·정비만 보고, 관리자는 승인·마감·정비·공지 전체를 관리합니다. 다른
-        기사님 성함은 앱 안에서 <strong>*</strong> 마스킹으로 표시됩니다.
+        기사님은 본인 배차·신청·정비만 보고, 관리자는 승인·마감·정비·공지 전체를 관리합니다. 배차표는
+        2026-12-29~31 밴드 승무지시서 원본 기준이며, 로그인한 기사의 노선이 맨 앞에 기본
+        선택되고 본인 이름이 굵게 강조됩니다.
       </p>
     </div>
   );

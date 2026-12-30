@@ -1,12 +1,17 @@
 import type { ReactNode } from 'react';
 import { addMonths, pad2, parseDateKey } from '../lib/date';
+import { MAX_LEAVE_PER_DAY } from '../types';
 import { Icon } from './Icons';
 
 interface MonthCalendarProps {
-  /** driver: 열린 날만 선택 가능(마감·지난 날 비활성) / admin: 누르면 즉시 열림↔마감 토글 */
+  /** driver: 열린 날만 선택 가능(마감·지난 날·10명 정원 비활성) / admin: 10명 미만일 때만 열림↔마감 토글 */
   mode: 'driver' | 'admin';
   today: string;
   closedDates: Record<string, boolean>;
+  /** 날짜별 유효 신청 인원 (승인 + 대기, 반려 제외) */
+  leaveCounts?: Record<string, number>;
+  /** 날짜별 최대 신청 인원 (기본 MAX_LEAVE_PER_DAY = 10) */
+  maxPerDay?: number;
   year: number;
   month: number;
   selectedDate?: string;
@@ -21,6 +26,8 @@ export function MonthCalendar({
   mode,
   today,
   closedDates,
+  leaveCounts,
+  maxPerDay = MAX_LEAVE_PER_DAY,
   year,
   month,
   selectedDate,
@@ -47,35 +54,55 @@ export function MonthCalendar({
     const dow = (firstDow + day - 1) % 7;
     const isPast = ds < today;
     const isClosed = Boolean(closedDates[ds]);
+    const count = leaveCounts?.[ds] ?? 0;
+    const isFull = count >= maxPerDay; // 10명 도달 → 자동 마감
 
     let cls = 'cal-cell';
     if (dow === 0) cls += ' sun';
     if (dow === 6) cls += ' sat';
+    if (mode === 'driver') cls += ' cal-cell-leave';
+
     let statusText = '';
     let disabled = false;
+    let ariaState = '';
 
     if (isPast) {
       cls += ' disabled';
       statusText = '지난날';
       disabled = true;
+      ariaState = '지난날';
     } else if (mode === 'driver') {
       if (isClosed) {
         cls += ' closed-driver';
         statusText = '마감';
         disabled = true;
+        ariaState = `수동 마감 ${count}/${maxPerDay}`;
+      } else if (isFull) {
+        cls += ' closed-driver auto-closed';
+        statusText = `${count}/${maxPerDay} 마감`;
+        disabled = true;
+        ariaState = `자동 마감 ${count}/${maxPerDay}`;
       } else if (selectedDate === ds) {
         cls += ' selected';
         statusText = '선택됨';
+        ariaState = `${count}/${maxPerDay} 선택됨`;
       } else {
         cls += ' open';
         statusText = '가능';
+        ariaState = `${count}/${maxPerDay} 신청 가능`;
       }
+    } else if (isFull) {
+      cls += ' admin-closed auto-closed';
+      statusText = '자동 마감 (10명)';
+      ariaState = `자동 마감 ${count}/${maxPerDay} · 반려로 자리가 나야 열림`;
     } else if (isClosed) {
       cls += ' admin-closed';
-      statusText = '마감';
+      statusText = '수동 마감';
+      ariaState = `수동 마감 ${count}/${maxPerDay} · 누르면 열림`;
     } else {
       cls += ' admin-open';
       statusText = '열림';
+      ariaState = `열림 ${count}/${maxPerDay} · 누르면 마감`;
     }
 
     cells.push(
@@ -85,14 +112,19 @@ export function MonthCalendar({
         className={cls}
         disabled={disabled}
         aria-disabled={disabled || undefined}
-        aria-label={`${month}월 ${day}일 ${statusText}`}
+        aria-label={`${month}월 ${day}일 ${ariaState}`}
         onClick={() => {
           if (disabled) return;
           if (mode === 'driver') onSelectDate?.(ds);
-          else onToggleClosed?.(ds);
+          else onToggleClosed?.(ds); // 10명 도달 시 ApprovalsPage에서 안내 후 변경 유지
         }}
       >
         <span className="c-num">{day}</span>
+        {!isPast && (
+          <span className="c-count">
+            {count}/{maxPerDay}
+          </span>
+        )}
         <span className="c-status">{statusText}</span>
       </button>,
     );
@@ -147,11 +179,11 @@ export function MonthCalendar({
           <>
             <span>
               <i className="legend-dot" style={{ background: 'var(--green)' }} />
-              신청 가능
+              신청 가능 (인원/10)
             </span>
             <span>
               <i className="legend-dot" style={{ background: 'var(--red)' }} />
-              마감(클릭 불가)
+              마감 · 10/10 자동 마감(클릭 불가)
             </span>
             <span>
               <i className="legend-dot" style={{ background: 'var(--bus-red)' }} />
@@ -167,6 +199,10 @@ export function MonthCalendar({
             <span>
               <i className="legend-dot" style={{ background: 'var(--red)' }} />
               마감(누르면 열림)
+            </span>
+            <span>
+              <i className="legend-dot" style={{ background: 'var(--amber)' }} />
+              자동 마감(10명) — 반려 전엔 유지
             </span>
           </>
         )}

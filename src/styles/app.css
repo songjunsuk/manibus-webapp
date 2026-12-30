@@ -1923,3 +1923,88 @@ html[data-theme='dark'] .gap-tile-me .gap-label {
     font-size: 15px;
   }
 }
+
+/* ── 화면 켜짐 유지 (Screen Wake Lock) 칩 ─────────────────── */
+.wakelock-row {
+  display: flex;
+  justify-content: flex-end;
+  margin: -8px 0 8px;
+}
+.wakelock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: var(--fill);
+  color: var(--quiet);
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.wakelock-chip.on {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.wakelock-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+  flex-shrink: 0;
+}
+.wakelock-chip.on .wakelock-dot {
+  background: var(--green);
+}
+
+/* ── 공지 수정/삭제 (인라인) ──────────────────────────────── */
+.notice-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.notice-row.editing {
+  display: block;
+}
+.notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.notice-actions .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.notice-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.notice-edit .notice-actions {
+  justify-content: flex-end;
+}
+
+/* ── 휴무 달력: N/10 인원 표시 + 자동 마감 ────────────────── */
+.cal-cell .c-count {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  opacity: 0.9;
+}
+.cal-cell.cal-cell-leave {
+  min-height: 60px;
+  padding: 4px 1px;
+  gap: 1px;
+}
+.cal-cell .c-status {
+  text-align: center;
+  max-width: 100%;
+}
+.cal-cell.auto-closed .c-status {
+  font-weight: 800;
+}

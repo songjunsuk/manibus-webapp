@@ -1,5 +1,6 @@
 import { SEED_DISPATCH } from '../../data/seedDispatch';
 import { INITIAL_PASSWORD } from '../../data/seedStore';
+import { MAX_LEAVE_PER_DAY } from '../../types';
 import {
   dateKeyToDow,
   formatShortDateTime,
@@ -384,6 +385,26 @@ export function createSupabaseStore(): ManibusStore {
 
     async createLeaveRequest(input: CreateLeaveInput): Promise<void> {
       const sb = getSupabase();
+      // 제출 직전 10명 정원·중복 신청 확인
+      const { count, error: countError } = await sb
+        .from('leave_requests')
+        .select('id', { count: 'exact', head: true })
+        .eq('date', input.date)
+        .neq('status', '반려');
+      assertOk(countError, '연차·휴무 인원 확인');
+      if ((count ?? 0) >= MAX_LEAVE_PER_DAY) {
+        throw new Error(`${input.date}는 ${MAX_LEAVE_PER_DAY}명 정원이 마감되었어요. (반려로 자리가 나면 다시 열립니다)`);
+      }
+      const { data: mine } = await sb
+        .from('leave_requests')
+        .select('id')
+        .eq('date', input.date)
+        .neq('status', '반려')
+        .or(`driver_id.eq.${input.driver_id},driver_name.eq.${input.driver_name}`)
+        .limit(1);
+      if (mine && mine.length > 0) {
+        throw new Error(`${input.date}에는 이미 신청한 내역이 있어요.`);
+      }
       const { error } = await sb.from('leave_requests').insert({
         driver_id: input.driver_id,
         driver_name: input.driver_name,
@@ -448,6 +469,21 @@ export function createSupabaseStore(): ManibusStore {
         body: input.body,
       });
       assertOk(error, '공지 등록');
+    },
+
+    async updateNotice(id: string, input: CreateNoticeInput): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb
+        .from('notices')
+        .update({ title: input.title, body: input.body })
+        .eq('id', id);
+      assertOk(error, '공지 수정');
+    },
+
+    async deleteNotice(id: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.from('notices').delete().eq('id', id);
+      assertOk(error, '공지 삭제');
     },
 
     async savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void> {

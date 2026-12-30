@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
 import { useApp } from '../../context/AppContext';
-import { ROUTE_NAMES } from '../../types';
+import { ROUTE_NAMES, type Notice } from '../../types';
 
 export function DispatchAdminPage() {
   const { snapshot, store, refresh, notify } = useApp();
@@ -11,6 +11,12 @@ export function DispatchAdminPage() {
   const [selectedDate, setSelectedDate] = useState('');
   const [routeFilter, setRouteFilter] = useState('전체');
   const [query, setQuery] = useState('');
+  // 최근 공지 인라인 수정/삭제 (window.confirm 금지: 인라인 확인 버튼 사용)
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [noticeBusy, setNoticeBusy] = useState(false);
 
   const dates = snapshot ? Object.keys(snapshot.dispatch.byDate).sort() : [];
 
@@ -44,6 +50,55 @@ export function DispatchAdminPage() {
       notify(error instanceof Error ? error.message : '공지 등록에 실패했어요.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const startEditNotice = (notice: Notice) => {
+    setDeletingId(null);
+    setEditingId(notice.id);
+    setEditTitle(notice.title);
+    setEditBody(notice.body);
+  };
+
+  const cancelEditNotice = () => {
+    setEditingId(null);
+    setEditTitle('');
+    setEditBody('');
+  };
+
+  const saveEditNotice = async (id: string) => {
+    if (!editTitle.trim()) {
+      notify('공지 제목을 입력해 주세요.');
+      return;
+    }
+    setNoticeBusy(true);
+    try {
+      await store.updateNotice(id, {
+        title: editTitle.trim(),
+        body: editBody.trim() || '기사님 확인 부탁드립니다.',
+      });
+      await refresh();
+      notify('공지를 수정했어요. 기사님 화면에도 바로 반영됩니다.');
+      cancelEditNotice();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '공지 수정에 실패했어요.');
+    } finally {
+      setNoticeBusy(false);
+    }
+  };
+
+  const confirmDeleteNotice = async (id: string) => {
+    setNoticeBusy(true);
+    try {
+      await store.deleteNotice(id);
+      await refresh();
+      notify('공지를 삭제했어요. 기사님 화면에서도 바로 사라집니다.');
+      setDeletingId(null);
+      if (editingId === id) cancelEditNotice();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '공지 삭제에 실패했어요.');
+    } finally {
+      setNoticeBusy(false);
     }
   };
 
@@ -103,16 +158,103 @@ export function DispatchAdminPage() {
         {snapshot.notices.length === 0 ? (
           <p className="empty-msg">등록된 공지가 없어요.</p>
         ) : (
-          snapshot.notices.slice(0, 4).map((notice) => (
-            <div className="list-row" key={notice.id}>
-              <div className="row-main">
-                <div className="row-title">{notice.title}</div>
-                <div className="row-sub">
-                  {notice.date} · {notice.body}
+          snapshot.notices.map((notice) => {
+            const isEditing = editingId === notice.id;
+            const isDeleting = deletingId === notice.id;
+            if (isEditing) {
+              return (
+                <div className="list-row notice-row editing" key={notice.id}>
+                  <div className="notice-edit">
+                    <input
+                      className="field"
+                      type="text"
+                      aria-label="공지 제목 수정"
+                      placeholder="공지 제목"
+                      value={editTitle}
+                      onChange={(event) => setEditTitle(event.target.value)}
+                    />
+                    <textarea
+                      className="field"
+                      aria-label="공지 내용 수정"
+                      placeholder="공지 내용"
+                      value={editBody}
+                      onChange={(event) => setEditBody(event.target.value)}
+                    />
+                    <div className="notice-actions">
+                      <button
+                        type="button"
+                        className="btn btn-fill btn-sm"
+                        disabled={noticeBusy}
+                        onClick={cancelEditNotice}
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-green btn-sm"
+                        disabled={noticeBusy}
+                        onClick={() => void saveEditNotice(notice.id)}
+                      >
+                        저장
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div className="list-row notice-row" key={notice.id}>
+                <div className="row-main">
+                  <div className="row-title">{notice.title}</div>
+                  <div className="row-sub">
+                    {notice.date} · {notice.body}
+                  </div>
+                </div>
+                <div className="notice-actions">
+                  {isDeleting ? (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-fill btn-sm"
+                        disabled={noticeBusy}
+                        onClick={() => setDeletingId(null)}
+                      >
+                        취소
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-red btn-sm"
+                        disabled={noticeBusy}
+                        onClick={() => void confirmDeleteNotice(notice.id)}
+                      >
+                        삭제 확인
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-fill btn-sm"
+                        onClick={() => startEditNotice(notice)}
+                      >
+                        수정
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-red btn-sm"
+                        onClick={() => {
+                          if (editingId) cancelEditNotice();
+                          setDeletingId(notice.id);
+                        }}
+                      >
+                        삭제
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
-            </div>
-          ))
+            );
+          })
         )}
       </section>
 

@@ -3,6 +3,7 @@ import { MonthCalendar } from '../../components/MonthCalendar';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { parseDateKey, todayKey } from '../../lib/date';
+import { MAX_LEAVE_PER_DAY } from '../../types';
 
 const SUB_KEY = 'manibus.admin.approvalsub';
 
@@ -37,6 +38,12 @@ export function ApprovalsPage() {
   };
 
   const pendingCount = snapshot.leaves.filter((item) => item.status === '대기').length;
+  // 날짜별 유효 신청 인원 (승인 + 대기, 반려 제외) — 10명 도달 시 자동 마감
+  const leaveCounts: Record<string, number> = {};
+  snapshot.leaves.forEach((item) => {
+    if (item.status === '반려') return;
+    leaveCounts[item.date] = (leaveCounts[item.date] ?? 0) + 1;
+  });
 
   const decide = async (id: string, status: '승인' | '반려', driverName: string) => {
     setBusyId(id);
@@ -53,6 +60,13 @@ export function ApprovalsPage() {
 
   const toggleClosed = async (dateKey: string) => {
     const isClosed = Boolean(snapshot.closedDates[dateKey]);
+    const count = leaveCounts[dateKey] ?? 0;
+    if (!isClosed && count >= MAX_LEAVE_PER_DAY) {
+      notify(
+        `${dateKey}는 ${count}/${MAX_LEAVE_PER_DAY}명으로 자동 마감 상태예요. 반려로 자리가 나기 전엔 열 수 없어요.`,
+      );
+      return;
+    }
     setTogglingDate(dateKey);
     try {
       await store.setClosedDate(dateKey, !isClosed, profile.id);
@@ -152,6 +166,8 @@ export function ApprovalsPage() {
             mode="admin"
             today={today}
             closedDates={snapshot.closedDates}
+            leaveCounts={leaveCounts}
+            maxPerDay={MAX_LEAVE_PER_DAY}
             year={calYear}
             month={calMonth}
             onToggleClosed={(ds) => {
@@ -164,8 +180,9 @@ export function ApprovalsPage() {
             }}
           />
           <p className="caption">
-            여기서 마감으로 바꾼 날짜는 기사님 달력에서 빨간 취소선 + ‘마감’ 배지로 표시되며 클릭
-            자체가 막힙니다. 다시 누르면 열립니다.
+            날짜별 <strong>N/10명</strong>(승인 + 대기, 반려 제외)이 표시됩니다. 10명에 도달한 날짜는
+            <strong> 자동 마감 (10명)</strong>으로 표시되며, 반려로 자리가 나기 전엔 수동으로 열 수
+            없습니다. 10명 미만일 때만 누르면 수동 마감↔열림이 전환됩니다.
           </p>
         </section>
       )}

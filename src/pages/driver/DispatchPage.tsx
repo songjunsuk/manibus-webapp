@@ -1,8 +1,14 @@
 import { useEffect, useState } from 'react';
-import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
+import { DispatchBoard, countDayRows } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
-import { ddayLabel, parseTrip, subtractMinutes, todayKey } from '../../lib/date';
+import {
+  ddayLabel,
+  formatShortDateTime,
+  parseTrip,
+  subtractMinutes,
+  todayKey,
+} from '../../lib/date';
 import { ROUTE_NAMES, type MyDay } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
@@ -10,8 +16,12 @@ const DATE_KEY = 'manibus.driver.date';
 export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const { profile, snapshot, store, refresh, alarm, setAlarmEnabled, notify } = useApp();
   const [selectedDate, setSelectedDate] = useState('');
-  const [query, setQuery] = useState('');
-  const [routeFilter, setRouteFilter] = useState<string>('전체');
+  // 전체 탭 없음 — 로그인 기사의 소속 노선을 기본 선택(맨 앞)으로 둔다.
+  const myRoute: string =
+    profile?.route && (ROUTE_NAMES as string[]).includes(profile.route)
+      ? profile.route
+      : '9500번';
+  const [routeFilter, setRouteFilter] = useState<string>(myRoute);
 
   const today = todayKey();
   const myDates = snapshot?.dispatch.myDates ?? [];
@@ -83,11 +93,15 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
       ? snapshot.dispatch.routeOrder
       : [...ROUTE_NAMES];
+  // 로그인 기사의 노선을 맨 앞으로 정렬 (없으면 기본 순서 9500·1000·1400·1500)
+  const driverRouteOrder = [
+    myRoute,
+    ...routeOrder.filter((name) => name !== myRoute),
+  ];
   const dayBoard = cur
     ? snapshot.dispatch.dates?.find((d) => d.key === cur.key)
     : undefined;
-  const totalRows = countDayRows(dayBoard, routeOrder);
-  const matchedRows = countMatchedRows(dayBoard, routeOrder, routeFilter, query);
+  const totalRows = countDayRows(dayBoard, [routeFilter]);
 
   const handleMarkRead = async (id: string) => {
     try {
@@ -108,6 +122,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             <div className="alert-banner-body">
               {item.admin_note || `${item.category} 정비가 완료되었습니다.`} · 고정차(
               {item.car})로 복귀 가능합니다.
+              {item.updated_at ? ` (${formatShortDateTime(item.updated_at)})` : ''}
             </div>
           </div>
           <button
@@ -232,28 +247,51 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           <p className="empty-msg">등록된 마감 일정이 없어요.</p>
         ) : (
           snapshot.deadlines.slice(0, 2).map((dl) => {
-          const label = ddayLabel(dl.due, today);
-          const urgent = label === 'D-DAY' || label === 'D-1';
-          return (
-            <div className="list-row" key={dl.id}>
-              <div className="row-main">
-                <div className="row-title">{dl.title}</div>
-                <div className="row-sub">
-                  {dl.due} 마감 · {dl.desc}
+            const label = ddayLabel(dl.due, today);
+            const urgent = label === 'D-DAY' || label === 'D-1';
+            return (
+              <div className="list-row" key={dl.id}>
+                <div className="row-main">
+                  <div className="row-title">{dl.title}</div>
+                  <div className="row-sub">
+                    {dl.due} 마감 · {dl.desc}
+                  </div>
+                </div>
+                <div className="row-right">
+                  <span className={`tag ${urgent ? 'tag-red' : 'tag-blue'}`}>{label}</span>
                 </div>
               </div>
-              <div className="row-right">
-                <span className={`tag ${urgent ? 'tag-red' : 'tag-blue'}`}>{label}</span>
+            );
+          })
+        )}
+      </section>
+
+      <section className="card">
+        <div className="section-head">
+          <h2>최근 공지</h2>
+          <button type="button" className="link-btn" onClick={onOpenNotices}>
+            전체 보기
+          </button>
+        </div>
+        {snapshot.notices.length === 0 ? (
+          <p className="empty-msg">등록된 공지가 없어요.</p>
+        ) : (
+          snapshot.notices.slice(0, 3).map((notice) => (
+            <div className="list-row" key={notice.id}>
+              <div className="row-main">
+                <div className="row-title">{notice.title}</div>
+                <div className="row-sub">
+                  {notice.date} · {notice.body}
+                </div>
               </div>
             </div>
-          );
-        })
+          ))
         )}
       </section>
 
       <section className="card card-dispatch">
         <div className="section-head">
-          <h2>전체 노선 배차표{cur ? ` (${cur.label})` : ''}</h2>
+          <h2>노선별 배차표{cur ? ` (${cur.label})` : ''}</h2>
           <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
         </div>
 
@@ -266,11 +304,14 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           ))}
         </div>
 
-        <div className="chip-row">
-          {['전체', ...ROUTE_NAMES].map((name) => (
+        {/* 전체 탭 없음: 9500·1000·1400·1500 노선 탭만, 로그인 기사의 노선이 맨 앞·기본 활성 */}
+        <div className="chip-row" role="tablist" aria-label="노선 선택">
+          {driverRouteOrder.map((name) => (
             <button
               key={name}
               type="button"
+              role="tab"
+              aria-selected={routeFilter === name}
               className={`chip${routeFilter === name ? ' active' : ''}`}
               onClick={() => setRouteFilter(name)}
             >
@@ -279,34 +320,20 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           ))}
         </div>
 
-        <div className="search-wrap">
-          <Icon name="search" size={18} />
-          <input
-            className="search-input"
-            type="search"
-            aria-label="배차표 검색"
-            placeholder="이름·차량·순번 검색 (예: 송준석, 4559, 03)"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
-
         {dayBoard && (
           <div className="search-count">
-            {matchedRows}건 / 전체 {totalRows}건 · 내 이름({profile.name})은 진하게 표시됩니다
+            {routeFilter} {totalRows}건 · 내 이름({profile.name})은 진하게 표시됩니다
           </div>
         )}
 
         {!dayBoard ? (
           <p className="empty-msg">이 날짜의 전 노선 배차표는 아직 등록되지 않았어요.</p>
-        ) : matchedRows === 0 && query.trim() !== '' ? (
-          <p className="empty-msg">검색 결과가 없어요.</p>
         ) : (
           <DispatchBoard
             day={dayBoard}
-            routeOrder={routeOrder}
+            routeOrder={driverRouteOrder}
             routeFilter={routeFilter}
-            query={query}
+            query=""
             highlightName={profile.name}
           />
         )}

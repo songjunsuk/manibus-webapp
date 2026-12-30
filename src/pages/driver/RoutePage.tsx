@@ -13,7 +13,7 @@ import {
 } from '../../lib/busApi';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import { showLocalNotification } from '../../lib/notifications';
-import { ROUTES, ROUTE_RESERVES, ROUTE_SOURCE_LABEL } from '../../data/routes';
+import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
 import { ROUTE_NAMES, type RouteName, type RouteStop } from '../../types';
 
 const ROUTE_SESSION_KEY = 'manibus.route';
@@ -111,9 +111,6 @@ export function RoutePage() {
   };
 
   const naverRouteUrl = buildNaverRouteUrl(route);
-  const isMyRoute = Boolean(
-    profile?.fixed_car && profile.role === 'driver' && profile.route === route,
-  );
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;
   const currentStop =
@@ -291,70 +288,6 @@ export function RoutePage() {
         carLabel={profile?.fixed_car ?? '-'}
         demoGap={demoGap}
       />
-
-      {/* 노선 정보 (실제 기준 데이터) */}
-      <section className="card">
-        <div className="section-head">
-          <h2>{route} 노선 정보</h2>
-          <span className="tag tag-neutral">예비차 {ROUTE_RESERVES[route]}</span>
-        </div>
-
-        <div className="route-info">
-          <div className="info-row">
-            <div className="info-label">기점</div>
-            <div className="info-val">{data.origin}</div>
-            <div className="info-sub">{data.originDetail}</div>
-          </div>
-          <div className="info-row">
-            <div className="info-label">종점</div>
-            <div className="info-val">{data.terminus}</div>
-            <div className="info-sub">{data.terminusDetail}</div>
-          </div>
-          <div className="info-row">
-            <div className="info-label">회차</div>
-            <div className="info-val">{data.turnaround}</div>
-          </div>
-          <div className="info-row">
-            <div className="info-label">첫차 · 막차</div>
-            <div className="info-val">
-              기점 {data.firstBus} / {data.lastBus} · 종점 {data.firstBusFromTerminus} /{' '}
-              {data.lastBusFromTerminus}
-            </div>
-          </div>
-          <div className="info-row">
-            <div className="info-label">배차 간격</div>
-            <div className="info-val">{data.interval}</div>
-          </div>
-          <div className="info-row">
-            <div className="info-label">운수사</div>
-            <div className="info-val">{data.operator}</div>
-            <div className="info-sub">{data.operatorNote}</div>
-          </div>
-          {isMyRoute && profile?.fixed_car && (
-            <div className="info-row">
-              <div className="info-label">내 차량</div>
-              <div className="info-val">{profile.fixed_car}</div>
-            </div>
-          )}
-        </div>
-
-        <div className="route-meta-row">
-          <span className="count">{BIS_GAP_NOTICE}.</span>
-        </div>
-
-        <details className="route-notes">
-          <summary>노선 참고사항</summary>
-          <ul>
-            {data.notes.map((note, index) => (
-              <li key={index}>{note}</li>
-            ))}
-          </ul>
-        </details>
-
-        <p className="caption">
-          출처: <strong>{ROUTE_SOURCE_LABEL}</strong>
-        </p>
-      </section>
 
       {/* 실제 정류장 목록 (상행/하행) */}
       <section className="card">

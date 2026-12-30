@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useApp } from '../context/AppContext';
 import { useTheme } from '../hooks/useTheme';
+import { useWakeLock } from '../hooks/useWakeLock';
 import { Icon, type IconName } from './Icons';
 import { ProfileModal } from './ProfileModal';
 
@@ -21,6 +22,7 @@ interface AppShellProps {
 export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: AppShellProps) {
   const { profile, signOut, storeMode } = useApp();
   const { theme, toggleTheme } = useTheme();
+  const wakeLock = useWakeLock();
   const [profileOpen, setProfileOpen] = useState(false);
 
   return (
@@ -76,6 +78,26 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
             </button>
           </div>
         </header>
+
+        <div className="wakelock-row">
+          <button
+            type="button"
+            className={`wakelock-chip${wakeLock.enabled ? ' on' : ''}`}
+            aria-pressed={wakeLock.enabled}
+            title="앱 사용 중 핸드폰 화면이 꺼지지 않게 유지합니다 (Screen Wake Lock)"
+            onClick={wakeLock.toggle}
+          >
+            <span className="wakelock-dot" aria-hidden="true" />
+            <span>
+              화면 켜짐 유지
+              {!wakeLock.supported
+                ? ' · 미지원'
+                : wakeLock.enabled && !wakeLock.active
+                  ? ' · 대기'
+                  : ''}
+            </span>
+          </button>
+        </div>
 
         {profile && !profile.password_changed && (
           <div className="pw-notice" role="note">

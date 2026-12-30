@@ -9,20 +9,18 @@ import {
   SEED_MAINTENANCE,
   SEED_NOTICES,
 } from '../../data/seedStore';
-import {
-  dateKeyToDow,
-  shortLabel,
-  todayKey,
-} from '../date';
+import { shortLabel, todayKey } from '../date';
 import { newId } from '../id';
+import { MAX_LEAVE_PER_DAY } from '../../types';
 import type {
-  DispatchRow,
+  DispatchDetailRow,
   LeaveRequest,
   MaintenanceRequest,
   MyDay,
   Notice,
   Profile,
   PushSubscriptionPayload,
+  ShiftType,
 } from '../../types';
 import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, MaintenancePatch, ManibusStore } from './types';
 
@@ -92,31 +90,70 @@ function decorateProfile(profile: Profile): Profile {
   return { ...profile, password_changed: current !== INITIAL_PASSWORD };
 }
 
-/** 시드 `byDate` 에서 특정 기사님의 날짜별 배차를 만들어 준다 (송준석 외 데모 계정용) */
-function buildMyDatesForDriver(name: string, byDate: Record<string, DispatchRow[]>): MyDay[] {
+/**
+ * 밴드 승무지시서 상세(`dates`)에서 특정 기사님의 날짜별 배차를 만들어 준다 (송준석 외 기사님 계정용).
+ * - 근무일: 노선·순번·차량·회차 시간을 그대로 옮긴다.
+ * - 고정 근무자 휴무일: 휴무 카드로 표시한다.
+ */
+function buildMyDatesForDriver(name: string): MyDay[] {
   const result: MyDay[] = [];
-  Object.keys(byDate)
-    .sort()
-    .forEach((dateKey) => {
-      byDate[dateKey]
-        .filter((row) => row.driver === name)
-        .forEach((row) => {
-          const start = row.time.split('~')[0] || row.time;
-          result.push({
-            key: dateKey,
-            label: shortLabel(dateKey),
-            dow: dateKeyToDow(dateKey),
-            type: row.shift,
-            route: row.route,
-            order: row.order,
-            car: row.car,
-            firstStart: start,
-            trips: [`1회차 ${row.time}`],
-            note: `순번 ${row.order} · ${row.shift} 근무`,
-          });
-        });
+  const routeOrder =
+    SEED_DISPATCH.routeOrder && SEED_DISPATCH.routeOrder.length > 0
+      ? SEED_DISPATCH.routeOrder
+      : ['9500번', '1000번', '1400번', '1500번'];
+  (SEED_DISPATCH.dates ?? []).forEach((day) => {
+    let found: { route: string; shift: ShiftType; row: DispatchDetailRow } | null = null;
+    let offRoute = '';
+    routeOrder.forEach((route) => {
+      const rd = day.routes[route];
+      if (!rd) return;
+      (['오전', '오후'] as const).forEach((shift) => {
+        const row = rd.shifts[shift]?.rows.find((r) => r.driver === name);
+        if (row) found = { route, shift, row };
+      });
+      if (rd.offDuty.includes(name) && !offRoute) offRoute = route;
     });
+    if (found) {
+      const f: { route: string; shift: ShiftType; row: DispatchDetailRow } = found;
+      const rd = day.routes[f.route];
+      const row = f.row;
+      const trips = (rd?.shifts[f.shift]?.tripLabels ?? []).map((label, index) => {
+        const trip = row.trips[index];
+        if (!trip || !trip.start) return `${label} 없음`;
+        return `${label} ${trip.start}${trip.end ? `~${trip.end}` : ''}`;
+      });
+      result.push({
+        key: day.key,
+        label: day.label,
+        dow: day.dow,
+        type: f.shift,
+        route: f.route,
+        order: row.seq,
+        car: row.car.endsWith('호') ? row.car : `${row.car}호`,
+        firstStart: row.trips[0]?.start || undefined,
+        trips,
+        note: `예비차 ${rd?.reserve ?? '-'} · 밴드 승무지시서 기준`,
+      });
+    } else if (offRoute || day.spOffDuty.includes(name)) {
+      result.push({
+        key: day.key,
+        label: day.label,
+        dow: day.dow,
+        type: '휴무',
+        route: offRoute || '9500번',
+        order: '-',
+        car: '-',
+        trips: [],
+        note: '고정 근무자 휴무',
+      });
+    }
+  });
   return result;
+}
+
+/** 날짜별 유효 신청 인원 (승인 + 대기 합계, 반려 제외) */
+export function countLeavesForDate(leaves: LeaveRequest[], date: string): number {
+  return leaves.filter((item) => item.date === date && item.status !== '반려').length;
 }
 
 export function createLocalStore(): ManibusStore {
@@ -157,6 +194,7 @@ export function createLocalStore(): ManibusStore {
       if (expected !== password) {
         throw new Error('비밀번호가 일치하지 않아요. (초기 비밀번호: 0000)');
       }
+      // 세션은 만료 없이 localStorage에 영구 보관한다. (직접 '로그아웃' 버튼을 눌렀을 때만 삭제)
       try {
         localStorage.setItem(K.session, target.id);
       } catch {
@@ -205,7 +243,7 @@ export function createLocalStore(): ManibusStore {
         profile.role === 'driver'
           ? profile.name === '송준석'
             ? clone(SEED_DISPATCH.myDates)
-            : buildMyDatesForDriver(profile.name, SEED_DISPATCH.byDate)
+            : buildMyDatesForDriver(profile.name)
           : [];
       return {
         dispatch: {
@@ -234,6 +272,19 @@ export function createLocalStore(): ManibusStore {
 
     async createLeaveRequest(input: CreateLeaveInput): Promise<void> {
       const leaves = readJSON<LeaveRequest[]>(K.leaves, SEED_LEAVES);
+      // 제출 직전 한 번 더 10명 정원과 중복 신청을 확인한다 (동시/중복 신청 방지)
+      if (countLeavesForDate(leaves, input.date) >= MAX_LEAVE_PER_DAY) {
+        throw new Error(`${input.date}는 ${MAX_LEAVE_PER_DAY}명 정원이 마감되었어요. (반려로 자리가 나면 다시 열립니다)`);
+      }
+      const duplicate = leaves.some(
+        (item) =>
+          item.date === input.date &&
+          item.status !== '반려' &&
+          (item.driver_id === input.driver_id || item.driver_name === input.driver_name),
+      );
+      if (duplicate) {
+        throw new Error(`${input.date}에는 이미 신청한 내역이 있어요.`);
+      }
       const now = new Date().toISOString();
       const item: LeaveRequest = {
         id: newId('lv'),
@@ -323,6 +374,24 @@ export function createLocalStore(): ManibusStore {
       };
       notices.unshift(item);
       writeJSON(K.notices, notices);
+      emit();
+    },
+
+    async updateNotice(id: string, input: CreateNoticeInput): Promise<void> {
+      const notices = readJSON<Notice[]>(K.notices, SEED_NOTICES);
+      const next = notices.map((item) =>
+        item.id === id ? { ...item, title: input.title, body: input.body } : item,
+      );
+      writeJSON(K.notices, next);
+      emit();
+    },
+
+    async deleteNotice(id: string): Promise<void> {
+      const notices = readJSON<Notice[]>(K.notices, SEED_NOTICES);
+      writeJSON(
+        K.notices,
+        notices.filter((item) => item.id !== id),
+      );
       emit();
     },
 

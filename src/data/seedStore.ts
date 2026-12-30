@@ -4,41 +4,117 @@ import type {
   MaintenanceRequest,
   Notice,
   Profile,
+  RouteName,
 } from '../types';
+import { ROUTE_NAMES } from '../types';
+import { SEED_DISPATCH } from './seedDispatch';
 
 /**
  * 로컬(데모) 모드에서 처음 열었을 때 채워지는 기본 데이터.
  * - 로그인: 아이디는 각자 이름, 초기 비밀번호는 모두 0000
+ *   · 배차표(2026-12-29~31 밴드 승무지시서)에 있는 모든 기사님 실명으로 로그인할 수 있습니다.
  *   · 송준석 / 0000  (9500번 기사님, 고정차 4559호)
- *   · 이*동 / 0000   (9500번 데모 샘플 기사님 · 배차 명단 마스킹 그대로)
  *   · 관리자 / 0000  (배차·정비 관리자 · '배차관리자'로도 로그인 가능)
- * - 다른 기사님 성함은 `*` 마스킹 정책을 유지합니다.
+ * - 각 기사님의 소속 노선은 오늘(12/30) 배차 → 12/31 → 12/29 순으로 가장 최근 배차 노선을 자동 배정합니다.
+ *   소속 노선이 없으면 첫 노선(9500번)을 기본으로 씁니다.
+ * - 2026-12-30 사용자 승인으로 배차표 전 기사님 실명을 그대로 표시합니다. (마스킹 없음)
  * - 정비 담당자 개인 전화번호 등 민감 정보는 넣지 않습니다.
  * - 2026-12-30 초기 운영 리셋: 마감일·연차/휴무·정비/대차·공지·마감 일정은 모두 비워 둡니다.
  *   (실제 운영하면서 관리자/기사님이 화면에서 등록·신청한 내용만 쌓입니다.)
  */
 export const INITIAL_PASSWORD = '0000';
 
+interface DriverSeedRow {
+  route: string;
+  order: string;
+  driver: string;
+  car: string;
+  shift: string;
+  time: string;
+}
+
+function isRouteName(value: string): value is RouteName {
+  return (ROUTE_NAMES as string[]).includes(value);
+}
+
+/** 날짜별 배차표에서 기사님 이름 목록(등장 순)과 최근 배차(노선·차량)를 뽑는다. */
+function buildDriverProfiles(): Profile[] {
+  const routeOrder =
+    SEED_DISPATCH.routeOrder && SEED_DISPATCH.routeOrder.length > 0
+      ? SEED_DISPATCH.routeOrder
+      : [...ROUTE_NAMES];
+  const dates = SEED_DISPATCH.dates ?? [];
+  // 오늘(12/30) 기준 → 내일(12/31) → 어제(12/29) 순으로 우선
+  const priority = ['2026-12-30', '2026-12-31', '2026-12-29'];
+  const orderedDays = [...dates].sort((a, b) => {
+    const ia = priority.indexOf(a.key);
+    const ib = priority.indexOf(b.key);
+    return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+  });
+
+  const names: string[] = [];
+  const latest = new Map<string, { route: RouteName; car: string }>();
+
+  orderedDays.forEach((day) => {
+    routeOrder.forEach((route) => {
+      const rd = day.routes[route];
+      if (!rd) return;
+      (['오전', '오후'] as const).forEach((shift) => {
+        rd.shifts[shift]?.rows.forEach((row) => {
+          if (!names.includes(row.driver)) names.push(row.driver);
+          if (!latest.has(row.driver)) {
+            latest.set(row.driver, {
+              route: isRouteName(route) ? route : '9500번',
+              car: row.car.endsWith('호') ? row.car : `${row.car}호`,
+            });
+          }
+        });
+      });
+    });
+  });
+  // 고정 근무자 휴무에만 있는 기사님도 계정을 만든다.
+  orderedDays.forEach((day) => {
+    routeOrder.forEach((route) => {
+      const rd = day.routes[route];
+      if (!rd) return;
+      rd.offDuty.forEach((name) => {
+        if (!names.includes(name)) names.push(name);
+        if (!latest.has(name)) {
+          latest.set(name, { route: isRouteName(route) ? route : '9500번', car: '' });
+        }
+      });
+    });
+    day.spOffDuty.forEach((name) => {
+      if (!names.includes(name)) names.push(name);
+      if (!latest.has(name)) latest.set(name, { route: '9500번', car: '' });
+    });
+  });
+
+  // 송준석 기사님을 항상 맨 앞에 둔다.
+  if (names.includes('송준석')) {
+    names.splice(names.indexOf('송준석'), 1);
+    names.unshift('송준석');
+  }
+
+  return names.map((name, index) => {
+    const info = latest.get(name) ?? { route: '9500번' as RouteName, car: '' };
+    const isSong = name === '송준석';
+    return {
+      id: isSong ? 'u-driver-song' : `u-driver-${name}`,
+      name,
+      employee_no: isSong ? 'M-09503' : `D-${String(index + 1).padStart(3, '0')}`,
+      phone: isSong ? '010-****-8415' : undefined,
+      role: 'driver',
+      route: info.route,
+      fixed_car: isSong ? '4559호' : info.car || undefined,
+      password_changed: false,
+    };
+  });
+}
+
+/** 기사님 계정 목록 (배차표 전 기사 실명 + 송준석) + 관리자 계정 */
 export const DEMO_PROFILES: Profile[] = [
-  {
-    id: 'u-driver-song',
-    name: '송준석',
-    employee_no: 'M-09503',
-    phone: '010-****-8415',
-    role: 'driver',
-    route: '9500번',
-    fixed_car: '4559호',
-    password_changed: false,
-  },
-  {
-    id: 'u-driver-lee',
-    name: '이*동',
-    employee_no: 'M-09501',
-    role: 'driver',
-    route: '9500번',
-    fixed_car: '4591호',
-    password_changed: false,
-  },
+  ...buildDriverProfiles(),
   {
     id: 'u-admin-dispatch',
     name: '관리자',
@@ -47,6 +123,13 @@ export const DEMO_PROFILES: Profile[] = [
     password_changed: false,
   },
 ];
+
+/** 로그인 화면 테스트 버튼에 쓸 대표 다른 노선 기사님 (1000번) */
+export const SAMPLE_OTHER_DRIVER: Profile | undefined = DEMO_PROFILES.find(
+  (p) => p.role === 'driver' && p.name !== '송준석' && p.route === '1000번',
+);
+
+export type { DriverSeedRow };
 
 /** 관리자 로그인 시 함께 허용하는 이름 */
 export const ADMIN_LOGIN_ALIASES = ['배차관리자'];
