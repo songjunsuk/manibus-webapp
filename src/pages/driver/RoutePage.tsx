@@ -101,10 +101,9 @@ export function RoutePage() {
   };
 
   const naverRouteUrl = buildNaverRouteUrl(route);
-  const myCarLabel =
-    profile?.fixed_car && profile.role === 'driver'
-      ? profile.fixed_car
-      : `${data.operator} 운행`;
+  const isMyRoute = Boolean(
+    profile?.fixed_car && profile.role === 'driver' && profile.route === route,
+  );
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;
   const currentStop =
@@ -285,14 +284,16 @@ export function RoutePage() {
             <div className="info-val">{data.interval}</div>
           </div>
           <div className="info-row">
-            <div className="info-label">내 차량</div>
-            <div className="info-val">{myCarLabel}</div>
-            {profile?.fixed_car && profile.role === 'driver' && (
-              <div className="info-sub">
-                {data.operator} · {data.operatorNote}
-              </div>
-            )}
+            <div className="info-label">운수사</div>
+            <div className="info-val">{data.operator}</div>
+            <div className="info-sub">{data.operatorNote}</div>
           </div>
+          {isMyRoute && profile?.fixed_car && (
+            <div className="info-row">
+              <div className="info-label">내 차량</div>
+              <div className="info-val">{profile.fixed_car}</div>
+            </div>
+          )}
         </div>
 
         <div className="route-meta-row">
@@ -380,6 +381,7 @@ export function RoutePage() {
 
             if (!node.stops) {
               const kindLabel = node.kind === 'virtual' ? '(가상)' : '(미정차)';
+              const displayName = node.name.replace(/\s*\((?:미정차|가상)\)\s*$/, '');
               return (
                 <div
                   key={`${direction}-${node.seq}-${node.id}`}
@@ -390,7 +392,7 @@ export function RoutePage() {
                     <div className="stop-dot" />
                   </div>
                   <div className="stop-main">
-                    <div className="stop-name">{node.name}</div>
+                    <div className="stop-name">{displayName}</div>
                     <div className="stop-meta">
                       정류소 {node.id} · 승하차 불가 경유 노드
                     </div>
