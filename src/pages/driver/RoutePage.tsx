@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import { useLiveNavigation, type NavStop } from '../../hooks/useLiveNavigation';
@@ -11,7 +11,6 @@ import {
 import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
-import { showLocalNotification } from '../../lib/notifications';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
 import { ROUTE_NAMES, type RouteName, type RouteStop } from '../../types';
 
@@ -118,19 +117,9 @@ export function RoutePage() {
     [rows],
   );
 
-  const handleArrive = useCallback(
-    (stop: NavStop) => {
-      notify(`${stop.name} 정류소 도착(150m 이내)`);
-      void showLocalNotification(
-        '정류소 도착 안내',
-        `${stop.name} 정류소 150m 이내입니다.`,
-        `stop-arrive-${stop.id}`,
-      );
-    },
-    [notify],
-  );
-
-  const { progress, startGps, stop } = useLiveNavigation(navStops, handleArrive);
+  // 실시간 내비 중에는 정류장 도착 알림·진동·소리·브라우저 알림을 보내지 않는다.
+  // 화면의 현재/다음 정류장·거리 표시와 GPS 추적만 갱신한다.
+  const { progress, startGps, stop } = useLiveNavigation(navStops);
 
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
@@ -240,8 +229,7 @@ export function RoutePage() {
                   </div>
                 </div>
                 <p className="caption" style={{ marginTop: 8 }}>
-                  직선거리 기준 예상 시간(약 28km/h, 정차·신호 미반영) ·{' '}
-                  GPS 위치가 정류소 150m 이내이면 도착 알림을 보냅니다.
+                  직선거리 기준 예상 시간(약 28km/h, 정차·신호 미반영) · GPS 위치가 정류소 150m 이내이면 도착으로 표시합니다.
                 </p>
               </>
             ) : (
@@ -259,8 +247,8 @@ export function RoutePage() {
             ) : (
               <p className="nav-hint">
                 <Icon name="navigation" size={16} /> 내비를 시작하면 현재 위치에서 가장 가까운
-                실정차 정류장과 다음 정류장까지 직선 거리·예상 시간·도착 알림(150m 이내)을
-                안내합니다.
+                실정차 정류장과 다음 정류장까지 직선 거리·예상 시간·도착 여부(150m 이내)를
+                안내합니다. 내비 중에는 알림·진동·소리를 보내지 않습니다.
               </p>
             )}
           </div>

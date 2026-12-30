@@ -29,12 +29,10 @@ const ARRIVE_THRESHOLD_M = 150;
 /**
  * 인앱 실시간 GPS 내비 훅.
  * - `startGps()`: navigator.geolocation.watchPosition 으로 현재 위치 추적
- * - 가장 가까운 정류장·다음 정류장까지 직선 거리와 도착 알림(150m 이내)을 계산
+ * - 가장 가까운 정류장·다음 정류장까지 직선 거리와 150m 이내 도착 여부를 계산만 한다.
+ * - 내비 실행 중에는 도착 알림·진동·소리·브라우저 Notification 을 보내지 않는다.
  */
-export function useLiveNavigation(
-  stops: NavStop[],
-  onArrive?: (stop: NavStop, index: number) => void,
-) {
+export function useLiveNavigation(stops: NavStop[]) {
   const [mode, setMode] = useState<NavMode>('idle');
   const [position, setPosition] = useState<GeoPoint | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
@@ -42,12 +40,6 @@ export function useLiveNavigation(
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
-  const arrivedRef = useRef<Set<string>>(new Set());
-  const onArriveRef = useRef(onArrive);
-
-  useEffect(() => {
-    onArriveRef.current = onArrive;
-  }, [onArrive]);
 
   const clearTimers = useCallback(() => {
     if (watchIdRef.current !== null) {
@@ -75,7 +67,6 @@ export function useLiveNavigation(
     if (prevStopsKeyRef.current !== stopsKey) {
       prevStopsKeyRef.current = stopsKey;
       clearTimers();
-      arrivedRef.current = new Set();
       setMode('idle');
       setPosition(null);
       setAccuracy(null);
@@ -90,7 +81,6 @@ export function useLiveNavigation(
     setAccuracy(null);
     setLastUpdated(null);
     setPosition(null);
-    arrivedRef.current = new Set();
 
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
       setMode('idle');
@@ -169,17 +159,6 @@ export function useLiveNavigation(
       lastUpdated,
     };
   }, [mode, position, accuracy, gpsError, lastUpdated, stops]);
-
-  // 정류장 150m 이내 진입 시 1회 도착 알림
-  useEffect(() => {
-    if (mode === 'idle' || !position || stops.length === 0) return;
-    if (progress.currentIndex === null || progress.distanceToNearestM === null) return;
-    if (progress.distanceToNearestM > ARRIVE_THRESHOLD_M) return;
-    const target = stops[progress.currentIndex];
-    if (arrivedRef.current.has(target.id)) return;
-    arrivedRef.current.add(target.id);
-    onArriveRef.current?.(target, progress.currentIndex);
-  }, [mode, position, stops, progress.currentIndex, progress.distanceToNearestM]);
 
   return { progress, startGps, stop };
 }
