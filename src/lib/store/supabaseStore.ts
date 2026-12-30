@@ -3,7 +3,9 @@ import { buildMyDatesForDriver, INITIAL_PASSWORD } from '../../data/seedStore';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import {
   dateKeyToDow,
+  daysUntilKey,
   formatShortDateTime,
+  LEAVE_CANCEL_MIN_DAYS,
   shortLabel,
 } from '../date';
 import { getSupabase } from '../supabase';
@@ -446,6 +448,28 @@ export function createSupabaseStore(): ManibusStore {
         })
         .eq('id', id);
       assertOk(error, '신청 처리');
+    },
+
+    async cancelLeaveRequest(id: string, requester: { id: string; name: string }): Promise<void> {
+      const sb = getSupabase();
+      const { data, error } = await sb.from('leave_requests').select('*').eq('id', id).maybeSingle();
+      assertOk(error, '신청 취소 확인');
+      if (!data) throw new Error('신청 내역을 찾을 수 없어요.');
+      const row = data as LeaveRecord;
+      if (row.driver_id !== requester.id && row.driver_name !== requester.name) {
+        throw new Error('본인 신청만 취소할 수 있어요.');
+      }
+      if (row.status !== '대기' && row.status !== '승인') {
+        throw new Error('대기·승인 상태의 신청만 취소할 수 있어요.');
+      }
+      const remaining = daysUntilKey(row.date.slice(0, 10));
+      if (remaining < LEAVE_CANCEL_MIN_DAYS) {
+        throw new Error(
+          `취소 불가 (5일 전 마감) · ${row.date.slice(0, 10)}까지 ${Math.max(0, remaining)}일 남았어요.`,
+        );
+      }
+      const { error: deleteError } = await sb.from('leave_requests').delete().eq('id', id);
+      assertOk(deleteError, '신청 취소');
     },
 
     async createMaintenanceRequest(input: CreateMaintenanceInput): Promise<void> {

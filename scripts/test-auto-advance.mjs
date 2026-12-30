@@ -20,6 +20,7 @@ writeFileSync(
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { buildMyDatesForDriver } from '${join('src/data/seedStore.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
+    `export { createLocalStore, countLeavesForDate } from '${join('src/lib/store/localStore.ts')}';`,
   ].join('\n'),
 );
 
@@ -45,6 +46,10 @@ const {
   SEED_DISPATCH,
   buildMyDatesForDriver,
   ROUTES,
+  createLocalStore,
+  countLeavesForDate,
+  daysUntilKey,
+  LEAVE_CANCEL_MIN_DAYS,
 } = mod;
 
 const results = [];
@@ -191,6 +196,60 @@ check('6-3 미리보기 06:00 시각에 운행 차량 존재', previewBuses.leng
 // ── 7. 자정 넘김(전날 24:xx 회차) 보조 계산 ──────────────────────
 const prevBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 10, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, collectRouteTrips(day30, '9500번'));
 check('7-1 전날 24:xx 회차가 00:10에도 잡히는지(보조)', prevBuses.some((b) => b.car === '4541호' && b.seq === '07' && b.direction === 'down'), JSON.stringify(prevBuses.map((b) => `${b.car}:${b.direction}`)));
+
+// ── 8. 연차·휴무 취소 경계: D-5 가능, D-4 불가, 10명 카운트·자동 마감 해제 ──
+const todayD = new Date();
+todayD.setHours(0, 0, 0, 0);
+const pad2 = (n) => String(n).padStart(2, '0');
+const keyOffset = (days) => {
+  const d = new Date(todayD.getFullYear(), todayD.getMonth(), todayD.getDate() + days);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+};
+const d5 = keyOffset(5);
+const d4 = keyOffset(4);
+const todayStr = keyOffset(0);
+check('8-1 D-5 = 5일 남음, D-4 = 4일 남음', daysUntilKey(d5, todayStr) === 5 && daysUntilKey(d4, todayStr) === 4 && LEAVE_CANCEL_MIN_DAYS === 5, `${d5}:${daysUntilKey(d5, todayStr)} ${d4}:${daysUntilKey(d4, todayStr)}`);
+
+const memStore = {};
+globalThis.localStorage = {
+  getItem: (k) => (Object.prototype.hasOwnProperty.call(memStore, k) ? memStore[k] : null),
+  setItem: (k, v) => { memStore[k] = String(v); },
+  removeItem: (k) => { delete memStore[k]; },
+};
+const makeLeaves = (date) =>
+  Array.from({ length: 10 }, (_, i) => ({
+    id: `lv_${date}_${i}`,
+    driver_id: i === 0 ? 'u-driver-song' : `u-driver-${i}`,
+    driver_name: i === 0 ? '송준석' : `기사${i}`,
+    route: '9500번',
+    date,
+    kind: '연차',
+    reason: '취소 경계 테스트',
+    status: i === 0 ? '승인' : '대기',
+    admin_note: null,
+    created_at: new Date().toISOString(),
+  }));
+const seeded = [...makeLeaves(d5), ...makeLeaves(d4)];
+memStore['manibus.v1.leaves'] = JSON.stringify(seeded);
+const localStore = createLocalStore();
+let cancelD5Error = null;
+try {
+  await localStore.cancelLeaveRequest(`lv_${d5}_0`, { id: 'u-driver-song', name: '송준석' });
+} catch (e) { cancelD5Error = e; }
+const afterD5 = JSON.parse(memStore['manibus.v1.leaves']);
+check('8-2 D-5 본인 신청 취소 성공', cancelD5Error === null && afterD5.length === 19 && !afterD5.some((x) => x.id === `lv_${d5}_0`), cancelD5Error ? cancelD5Error.message : `left=${afterD5.length}`);
+check('8-3 취소 후 10명 카운트 9명으로 감소·자동 마감 해제', countLeavesForDate(afterD5, d5) === 9 && countLeavesForDate(seeded, d5) === 10, `before=10 after=${countLeavesForDate(afterD5, d5)}`);
+let cancelD4Error = null;
+try {
+  await localStore.cancelLeaveRequest(`lv_${d4}_0`, { id: 'u-driver-song', name: '송준석' });
+} catch (e) { cancelD4Error = e; }
+const afterD4 = JSON.parse(memStore['manibus.v1.leaves']);
+check('8-4 D-4 취소 불가 (Store 레벨 재검증)', cancelD4Error !== null && String(cancelD4Error.message).includes('5일 전 마감') && afterD4.length === 19 && countLeavesForDate(afterD4, d4) === 10, cancelD4Error ? cancelD4Error.message : 'no error');
+let otherUserError = null;
+try {
+  await localStore.cancelLeaveRequest(`lv_${d5}_1`, { id: 'u-driver-song', name: '송준석' });
+} catch (e) { otherUserError = e; }
+check('8-5 남의 신청은 취소 불가', otherUserError !== null && String(otherUserError.message).includes('본인 신청만'), otherUserError ? otherUserError.message : 'no error');
 
 rmSync(tempDir, { recursive: true, force: true });
 

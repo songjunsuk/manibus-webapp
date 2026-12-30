@@ -10,7 +10,7 @@ import {
   SEED_MAINTENANCE,
   SEED_NOTICES,
 } from '../../data/seedStore';
-import { shortLabel, todayKey } from '../date';
+import { daysUntilKey, LEAVE_CANCEL_MIN_DAYS, shortLabel, todayKey } from '../date';
 import { newId } from '../id';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import type {
@@ -257,6 +257,29 @@ export function createLocalStore(): ManibusStore {
           : item,
       );
       writeJSON(K.leaves, next);
+      emit();
+    },
+
+    async cancelLeaveRequest(id: string, requester: { id: string; name: string }): Promise<void> {
+      const leaves = readJSON<LeaveRequest[]>(K.leaves, SEED_LEAVES);
+      const target = leaves.find((item) => item.id === id);
+      if (!target) throw new Error('신청 내역을 찾을 수 없어요.');
+      if (target.driver_id !== requester.id && target.driver_name !== requester.name) {
+        throw new Error('본인 신청만 취소할 수 있어요.');
+      }
+      if (target.status !== '대기' && target.status !== '승인') {
+        throw new Error('대기·승인 상태의 신청만 취소할 수 있어요.');
+      }
+      const remaining = daysUntilKey(target.date);
+      if (remaining < LEAVE_CANCEL_MIN_DAYS) {
+        throw new Error(
+          `취소 불가 (5일 전 마감) · ${target.date}까지 ${Math.max(0, remaining)}일 남았어요.`,
+        );
+      }
+      writeJSON(
+        K.leaves,
+        leaves.filter((item) => item.id !== id),
+      );
       emit();
     },
 

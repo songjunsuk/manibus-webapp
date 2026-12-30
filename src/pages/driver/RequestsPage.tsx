@@ -3,7 +3,7 @@ import { MonthCalendar } from '../../components/MonthCalendar';
 import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
-import { parseDateKey, todayKey } from '../../lib/date';
+import { daysUntilKey, LEAVE_CANCEL_MIN_DAYS, parseDateKey, todayKey } from '../../lib/date';
 import { compressImageFile } from '../../lib/image';
 import { MAX_LEAVE_PER_DAY, type LeaveKind } from '../../types';
 
@@ -37,6 +37,7 @@ export function RequestsPage() {
   const [maintPhotos, setMaintPhotos] = useState<string[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [zoomPhoto, setZoomPhoto] = useState<ZoomPhoto | null>(null);
+  const [cancelingLeaveId, setCancelingLeaveId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (!profile || !snapshot) {
@@ -110,6 +111,21 @@ export function RequestsPage() {
       setReason('');
     } catch (error) {
       notify(error instanceof Error ? error.message : '신청에 실패했어요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelLeave = async (id: string) => {
+    setBusy(true);
+    try {
+      await store.cancelLeaveRequest(id, { id: profile.id, name: profile.name });
+      await refresh();
+      notify('연차·휴무 신청을 취소했어요.');
+      setCancelingLeaveId(null);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '취소에 실패했어요.');
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -292,21 +308,69 @@ export function RequestsPage() {
             {myLeaves.length === 0 ? (
               <p className="empty-msg">아직 신청한 내역이 없어요.</p>
             ) : (
-              myLeaves.map((item) => (
-                <div className="list-row" key={item.id}>
-                  <div className="row-main">
-                    <div className="row-title">
-                      {item.date} · {item.kind}
+              myLeaves.map((item) => {
+                const canCancelStatus = item.status === '대기' || item.status === '승인';
+                const remainingDays = daysUntilKey(item.date, today);
+                const cancellable = canCancelStatus && remainingDays >= LEAVE_CANCEL_MIN_DAYS;
+                const isCanceling = cancelingLeaveId === item.id;
+                return (
+                  <div className="list-row leave-row" key={item.id}>
+                    <div className="row-main">
+                      <div className="row-title">
+                        {item.date} · {item.kind}
+                      </div>
+                      <div className="row-sub">
+                        {item.route} · {item.reason}
+                      </div>
+                      {canCancelStatus && !cancellable && (
+                        <div className="leave-cancel-note">취소 불가 (5일 전 마감)</div>
+                      )}
                     </div>
-                    <div className="row-sub">
-                      {item.route} · {item.reason}
+                    <div className="row-right leave-actions">
+                      <StatusTag status={item.status} />
+                      {canCancelStatus &&
+                        (isCanceling ? (
+                          <div className="leave-cancel-confirm">
+                            <button
+                              type="button"
+                              className="btn btn-fill btn-sm"
+                              disabled={busy}
+                              onClick={() => setCancelingLeaveId(null)}
+                            >
+                              돌아가기
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-red btn-sm"
+                              disabled={busy}
+                              onClick={() => void handleCancelLeave(item.id)}
+                            >
+                              취소 확인
+                            </button>
+                          </div>
+                        ) : cancellable ? (
+                          <button
+                            type="button"
+                            className="btn btn-red btn-sm"
+                            disabled={busy}
+                            onClick={() => setCancelingLeaveId(item.id)}
+                          >
+                            취소
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-fill btn-sm"
+                            disabled
+                            title="신청일 5일 전까지만 취소할 수 있어요"
+                          >
+                            취소
+                          </button>
+                        ))}
                     </div>
                   </div>
-                  <div className="row-right">
-                    <StatusTag status={item.status} />
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </section>
         </>

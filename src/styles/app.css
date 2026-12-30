@@ -2176,3 +2176,38 @@ html[data-theme='dark'] .off-chip.is-me {
   object-fit: cover;
   display: block;
 }
+
+/* ── 연차·휴무 신청 취소 (신청일 5일 전까지만) ───────────── */
+.leave-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.leave-cancel-confirm {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.leave-cancel-confirm .btn,
+.leave-actions > .btn {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.leave-cancel-note {
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--bus-red-strong);
+}
+html[data-theme='dark'] .leave-cancel-note {
+  color: var(--accent);
+}
+
+/* ── 스크롤바 화살표·버튼 숨김 (스크롤 시 위/아래 화살표 제거) ── */
+html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
+*::-webkit-scrollbar { display: none; width: 0; height: 0; }
+*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }

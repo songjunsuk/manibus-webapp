@@ -81,6 +81,8 @@ export interface ManibusStore {
   // 연차·휴무
   createLeaveRequest(input: CreateLeaveInput): Promise<void>;
   updateLeaveStatus(id: string, status: LeaveStatus, adminNote?: string): Promise<void>;
+  /** 본인 신청 취소 (대기·승인 상태, 신청일 - 오늘 >= 5일만 허용) */
+  cancelLeaveRequest(id: string, requester: { id: string; name: string }): Promise<void>;
 
   // 정비·대차
   createMaintenanceRequest(input: CreateMaintenanceInput): Promise<void>;

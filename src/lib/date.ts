@@ -160,6 +160,16 @@ export function isPastDate(key: string, today: string = todayKey()): boolean {
   return key < today;
 }
 
+/** 연차·휴무 신청 취소 가능 최소 잔여일 (신청 대상일 - 오늘 >= 5일) */
+export const LEAVE_CANCEL_MIN_DAYS = 5;
+
+/** 신청 대상일까지 남은 일수 (오늘 기준, 자정 단위) */
+export function daysUntilKey(dateKey: string, today: string = todayKey()): number {
+  return Math.round(
+    (Date.parse(`${dateKey}T00:00:00`) - Date.parse(`${today}T00:00:00`)) / 86_400_000,
+  );
+}
+
 /** ISO/타임스탬프 문자열을 'M/D HH:MM' 로 짧게 표시 */
 export function formatShortDateTime(value?: string | null): string {
   if (!value) return '';
