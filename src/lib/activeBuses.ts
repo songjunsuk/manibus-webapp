@@ -32,8 +32,10 @@ export interface ActiveBus extends RouteTrip {
   direction: 'up' | 'down';
   /** 해당 방향 구간 안에서의 진행률 0~1 */
   legFrac: number;
-  /** 실정차(stops: true) 정류장 목록에서의 인덱스 */
+  /** 실정차(stops: true) 정류장 목록에서의 인덱스 (GPS 내비·실정차 기준) */
   stopIndex: number;
+  /** 전체 노드(실정차 + 미정차·경유) 목록에서의 인덱스 — 정류장 목록의 차량 배지 위치 */
+  nodeIndex: number;
 }
 
 export const BUS_SOURCE_NOTICE = '배차 시간표 기준 운행 위치 추정 · 실시간 BIS 연동 전';
@@ -120,11 +122,10 @@ function actualStops(stops: RouteStop[]): RouteStop[] {
 }
 
 /**
- * 방향 구간 진행률(0~1)을 실정차 정류장 인덱스로 매핑한다.
- * 정류장 사이 누적 직선거리 기준으로 가장 가까운 정류장에 배치한다.
+ * 방향 구간 진행률(0~1)을 주어진 노드 목록의 인덱스로 매핑한다.
+ * 노드 사이 누적 직선거리 기준으로 가장 가까운 노드에 배치한다.
  */
-export function stopIndexForLegFrac(stops: RouteStop[], frac: number): number {
-  const list = actualStops(stops);
+function indexForLegFrac(list: RouteStop[], frac: number): number {
   if (list.length === 0) return 0;
   if (list.length === 1) return 0;
   const clamped = Math.max(0, Math.min(1, frac));
@@ -147,6 +148,22 @@ export function stopIndexForLegFrac(stops: RouteStop[], frac: number): number {
     }
   }
   return best;
+}
+
+/**
+ * 방향 구간 진행률(0~1)을 실정차 정류장 인덱스로 매핑한다.
+ * 정류장 사이 누적 직선거리 기준으로 가장 가까운 정류장에 배치한다.
+ */
+export function stopIndexForLegFrac(stops: RouteStop[], frac: number): number {
+  return indexForLegFrac(actualStops(stops), frac);
+}
+
+/**
+ * 방향 구간 진행률(0~1)을 전체 노드(실정차 + 미정차·경유) 인덱스로 매핑한다.
+ * 미정차 구간에서도 차량이 어느 칸에 있는지 보여 주기 위한 위치다.
+ */
+export function nodeIndexForLegFrac(stops: RouteStop[], frac: number): number {
+  return indexForLegFrac(stops, frac);
 }
 
 /**
@@ -190,6 +207,7 @@ export function collectActiveBuses(
       direction,
       legFrac,
       stopIndex: stopIndexForLegFrac(stops, legFrac),
+      nodeIndex: nodeIndexForLegFrac(stops, legFrac),
     });
   };
   todayTrips.forEach((trip) => evaluate(trip, nowMinutes));

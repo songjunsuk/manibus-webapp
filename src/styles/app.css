@@ -1130,15 +1130,41 @@ html[data-theme='dark'] .stop-line {
   border-color: var(--bus-red);
   color: var(--bus-red-strong);
 }
-/* 경유 노드(미정차·가상) — 번호 원 없이 작고 연하게 */
+/* 경유 노드(미정차·가상) — 번호 원 없이 작고 연하게, 차량 배지만 선명하게 */
 .stop-node {
-  min-height: 38px;
+  min-height: 44px;
+}
+.stop-node .stop-rail,
+.stop-node .stop-meta,
+.stop-node .stop-badges {
   opacity: 0.68;
 }
 .stop-node .stop-name {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--quiet);
+}
+.stop-node .stop-name-text {
+  opacity: 0.82;
+}
+.stop-node.has-bus .stop-name-text {
+  opacity: 1;
+}
+.stop-node.has-bus .stop-dot {
+  border-color: var(--bus-red);
+}
+.stop-node .bus-badge {
+  opacity: 1;
+}
+.stop-line.via-line {
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--faint) 0,
+    var(--faint) 4px,
+    transparent 4px,
+    transparent 8px
+  );
+  opacity: 0.55;
 }
 .stop-node .stop-meta {
   font-size: 11px;
@@ -1480,6 +1506,19 @@ html[data-theme='dark'] .stop-line {
 }
 .action-pair .btn:only-child {
   grid-column: 1 / -1;
+}
+.nav-voice-btn.on {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.nav-voice-btn:disabled {
+  opacity: 0.55;
+}
+.nav-voice-note {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--quiet);
 }
 .empty-msg {
   padding: 18px 0;

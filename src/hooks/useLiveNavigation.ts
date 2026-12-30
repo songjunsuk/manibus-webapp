@@ -24,7 +24,7 @@ export interface NavProgress {
   lastUpdated: number | null;
 }
 
-const ARRIVE_THRESHOLD_M = 150;
+export const ARRIVE_THRESHOLD_M = 150;
 
 /**
  * 인앱 실시간 GPS 내비 훅.

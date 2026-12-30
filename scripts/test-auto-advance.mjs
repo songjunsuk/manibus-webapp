@@ -17,6 +17,7 @@ writeFileSync(
   [
     `export * from '${join('src/lib/date.ts')}';`,
     `export * from '${join('src/lib/activeBuses.ts')}';`,
+    `export * from '${join('src/lib/voice.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { buildMyDatesForDriver } from '${join('src/data/seedStore.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
@@ -41,6 +42,9 @@ const {
   formatClockMinutes,
   collectRouteTrips,
   collectActiveBuses,
+  stageForDistance,
+  stageAnnouncement,
+  cleanVoiceName,
   SEED_DISPATCH,
   buildMyDatesForDriver,
   ROUTES,
@@ -174,9 +178,20 @@ SEED_DISPATCH.routeOrder.forEach((route) => {
   const trips = collectRouteTrips(day30, route);
   const data = ROUTES[route];
   const buses = collectActiveBuses(trips, 23 * 60 + 30, data.upStops, data.downStops, []);
-  byRoute[route] = buses.map((b) => `${b.car}·${b.seq}번·${b.direction}·stop${b.stopIndex}`);
+  byRoute[route] = buses.map((b) => `${b.car}·${b.seq}번·${b.direction}·stop${b.stopIndex}·node${b.nodeIndex}`);
   totalActive += buses.length;
-  check(`5-1 ${route} 23:30 운행 차량 위치 매핑`, buses.length > 0 && buses.every((b) => b.stopIndex >= 0 && b.stopIndex < (b.direction === 'up' ? data.upStops : data.downStops).filter((s) => s.stops).length), `${buses.length}대 ${byRoute[route].join(' | ')}`);
+  check(
+    `5-1 ${route} 23:30 운행 차량 위치 매핑 (실정차 stopIndex·전체 노드 nodeIndex) · 미정차 칸 포함`,
+    buses.length > 0 &&
+      buses.every(
+        (b) =>
+          b.stopIndex >= 0 &&
+          b.stopIndex < (b.direction === 'up' ? data.upStops : data.downStops).filter((s) => s.stops).length &&
+          b.nodeIndex >= 0 &&
+          b.nodeIndex < (b.direction === 'up' ? data.upStops : data.downStops).length,
+      ),
+    `${buses.length}대 ${byRoute[route].join(' | ')}`,
+  );
 });
 check('5-2 4개 노선 합계 17대 (23:30) — 9500번 오후 2회차 7대가 23:50~25:40까지 부평 복귀 중', totalActive === 17, String(totalActive));
 const b9500 = collectActiveBuses(collectRouteTrips(day30, '9500번'), 23 * 60 + 30, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
@@ -192,6 +207,49 @@ check(
 );
 
 // ── 6. 시간표 기준 06:00 운행 차량 ────────────────────────────────
+const up9500 = ROUTES['9500번'].upStops;
+const down9500 = ROUTES['9500번'].downStops;
+const b1030 = collectActiveBuses(collectRouteTrips(day30, '9500번'), 10 * 60 + 30, up9500, down9500, []);
+const onNonStop = b1030.filter((b) => !(b.direction === 'up' ? up9500 : down9500)[b.nodeIndex].stops);
+check(
+  '5-4 9500번 10:30 미정차 노드(고촌IC~반포대교남단)에 차량 배지가 개별 매핑됨',
+  onNonStop.length > 0 &&
+    onNonStop.every((b) => (b.direction === 'up' ? up9500 : down9500)[b.nodeIndex].kind === 'nonStop') &&
+    new Set(onNonStop.map((b) => `${b.direction}:${b.nodeIndex}`)).size === onNonStop.length,
+  `${onNonStop.length}대 ` + onNonStop.map((b) => `${b.car}:${b.direction}:node${b.nodeIndex}:${(b.direction === 'up' ? up9500 : down9500)[b.nodeIndex].name}`).join(' | '),
+);
+check(
+  '5-5 음성 3단계 거리 구간: 500m(350<d<=550) → 300m(160<d<=350) → 잠시 후(d<=150), 밖은 null',
+  stageForDistance(550) === '500' &&
+    stageForDistance(351) === '500' &&
+    stageForDistance(350) === '300' &&
+    stageForDistance(161) === '300' &&
+    stageForDistance(150) === 'soon' &&
+    stageForDistance(0) === 'soon' &&
+    stageForDistance(551) === null &&
+    stageForDistance(155) === null,
+  [550, 351, 350, 161, 150, 0, 551, 155].map((d) => `${d}:${stageForDistance(d)}`).join(' '),
+);
+const allLines = [
+  stageAnnouncement('계산역', 'stop', '500'),
+  stageAnnouncement('계산역', 'stop', '300'),
+  stageAnnouncement('계산역', 'stop', 'soon'),
+  stageAnnouncement('고촌IC', 'waypoint', '500'),
+  stageAnnouncement('고촌IC', 'waypoint', '300'),
+  stageAnnouncement('고촌IC', 'waypoint', 'soon'),
+];
+check(
+  '5-6 음성 멘트: 실정차 정류장 / 미정차 구간 통과, 좌·우회전 추측 없음',
+  allLines[0] === '계산역 500미터 전입니다.' &&
+    allLines[1] === '계산역 300미터 전입니다.' &&
+    allLines[2] === '잠시 후 계산역 정류장입니다.' &&
+    allLines[3] === '고촌IC 500미터 전입니다.' &&
+    allLines[4] === '고촌IC 300미터 전입니다.' &&
+    allLines[5] === '잠시 후 고촌IC 구간을 통과합니다.' &&
+    !/좌회전|우회전/.test(allLines.join(' ')) &&
+    cleanVoiceName('고촌IC(미정차)') === '고촌IC',
+  allLines.join(' / '),
+);
 const sixOClockBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 6 * 60, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
 check('6-1 06:00 시각에 운행 차량 존재', sixOClockBuses.length > 0, `${sixOClockBuses.length}대`);
 

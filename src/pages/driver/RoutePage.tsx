@@ -1,7 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
-import { useLiveNavigation, type NavStop } from '../../hooks/useLiveNavigation';
+import {
+  useLiveNavigation,
+  type NavStop,
+} from '../../hooks/useLiveNavigation';
 import {
   BUS_SOURCE_NOTICE,
   collectActiveBuses,
@@ -10,14 +13,51 @@ import {
 } from '../../lib/activeBuses';
 import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
-import { estimateMinutes, formatDistance } from '../../lib/geo';
+import { estimateMinutes, formatDistance, haversineMeters } from '../../lib/geo';
+import {
+  cancelSpeech,
+  cleanVoiceName,
+  isSpeechSupported,
+  loadVoiceEnabled,
+  saveVoiceEnabled,
+  speakKorean,
+  stageAnnouncement,
+  stageForDistance,
+  type VoiceStage,
+} from '../../lib/voice';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
 import { ROUTE_NAMES, type RouteName, type RouteStop } from '../../types';
 
 const ROUTE_SESSION_KEY = 'manibus.route';
 
+/** 음성 안내 중복 방지 기록 (내비 시작·노선/방향 변경 때 초기화) */
+interface VoiceLog {
+  /** 마지막으로 "다음 정류장은 …"을 읽은 실정차 정류장 인덱스 */
+  nextAnnouncedActual: number | null;
+  /** 노드별로 이미 읽은 단계 (500 / 300 / soon) */
+  stages: Map<number, Set<VoiceStage>>;
+  /** 노드별 직전 직선거리(m) — 가까워질 때만 발화하기 위한 기록 */
+  lastDist: Map<number, number>;
+  /** 150m 이내 도착을 안내한 실정차 정류장 인덱스 */
+  arrived: Set<number>;
+  /** 종점 도착 안내까지 끝났는지 */
+  finished: boolean;
+}
+
+function emptyVoiceLog(): VoiceLog {
+  return {
+    nextAnnouncedActual: null,
+    stages: new Map<number, Set<VoiceStage>>(),
+    lastDist: new Map<number, number>(),
+    arrived: new Set<number>(),
+    finished: false,
+  };
+}
+
 interface StopRow {
   node: RouteStop;
+  /** 전체 노드(실정차 + 미정차·경유) 속 인덱스 — 차량 배지 위치 */
+  nodeIndex: number;
   /** 실정차 정류장 순번 (1부터). 경유 노드는 null */
   stopNo: number | null;
   /** 내비용 실정차 정류장 인덱스. 경유 노드는 null */
@@ -36,8 +76,14 @@ export function RoutePage() {
     return profile?.route ?? '9500번';
   });
   const [direction, setDirection] = useState<'up' | 'down'>('up');
-  const [showPassNodes, setShowPassNodes] = useState(true);
   const [now, setNow] = useState(() => new Date());
+  const [voiceOn, setVoiceOn] = useState<boolean>(() => loadVoiceEnabled());
+  const speechSupported = isSpeechSupported();
+  // 같은 안내를 두 번 읽지 않기 위한 기록 (내비 시작·노선/방향 변경 때 초기화)
+  const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
+  const resetVoiceLog = () => {
+    voiceRef.current = emptyVoiceLog();
+  };
 
   // 30초마다 + 화면 복귀 시 현재 시각 기준 운행 차량 위치를 다시 계산
   useEffect(() => {
@@ -58,22 +104,26 @@ export function RoutePage() {
   const data = ROUTES[route];
   const orderedNodes: RouteStop[] = direction === 'up' ? data.upStops : data.downStops;
 
-  // 정류장 목록 행: 실정차 정류장은 순번(번호 원)을 매기고, 경유 노드는 번호 없이 표시
+  // 정류장 목록 행: 실정차 정류장은 순번(번호 원)을 매기고, 경유 노드는 번호 없이 개별 행으로 표시
   const rows = useMemo<StopRow[]>(() => {
     let stopNo = 0;
     let actualIndex = -1;
-    return orderedNodes.map((node) => {
+    return orderedNodes.map((node, nodeIndex) => {
       if (node.stops) {
         stopNo += 1;
         actualIndex += 1;
-        return { node, stopNo, actualIndex };
+        return { node, nodeIndex, stopNo, actualIndex };
       }
-      return { node, stopNo: null, actualIndex: null };
+      return { node, nodeIndex, stopNo: null, actualIndex: null };
     });
   }, [orderedNodes]);
 
   const actualCount = rows.filter((row) => row.actualIndex !== null).length;
   const passCount = rows.length - actualCount;
+  const nonStopCount = rows.filter(
+    (row) => row.actualIndex === null && row.node.kind !== 'virtual',
+  ).length;
+  const virtualCount = passCount - nonStopCount;
 
   // ===== 정류장별 운행 차량 배지 (오늘 실제 배차표의 회차 시간 기준 위치 추정) =====
   const dispatchDates = snapshot?.dispatch.dates ?? [];
@@ -92,13 +142,14 @@ export function RoutePage() {
 
   const upBusCount = activeBuses.filter((bus) => bus.direction === 'up').length;
   const downBusCount = activeBuses.filter((bus) => bus.direction === 'down').length;
-  const busesByStop = useMemo(() => {
+  // 차량 배지는 실정차 정류장과 미정차·경유 노드 모두에 개별로 붙는다(전체 노드 인덱스 기준).
+  const busesByNode = useMemo(() => {
     const map = new Map<number, ActiveBus[]>();
     activeBuses.forEach((bus) => {
       if (bus.direction !== direction) return;
-      const list = map.get(bus.stopIndex) ?? [];
+      const list = map.get(bus.nodeIndex) ?? [];
       list.push(bus);
-      map.set(bus.stopIndex, list);
+      map.set(bus.nodeIndex, list);
     });
     return map;
   }, [activeBuses, direction]);
@@ -116,14 +167,21 @@ export function RoutePage() {
         })),
     [rows],
   );
+  /** 실정차 인덱스 → 전체 노드 인덱스 (음성 안내 시 현재 기준 노드 찾기용) */
+  const nodeIndexByActual = useMemo(
+    () => rows.filter((row) => row.actualIndex !== null).map((row) => row.nodeIndex),
+    [rows],
+  );
 
-  // 실시간 내비 중에는 정류장 도착 알림·진동·소리·브라우저 알림을 보내지 않는다.
-  // 화면의 현재/다음 정류장·거리 표시와 GPS 추적만 갱신한다.
+  // 실시간 내비 중에는 팝업·토스트·진동·브라우저 알림을 보내지 않는다.
+  // 화면의 현재/다음 정류장·거리 표시와 GPS 추적을 갱신하고, 음성이 켜져 있으면 음성 안내만 읽어 준다.
   const { progress, startGps, stop } = useLiveNavigation(navStops);
 
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
     stop();
+    cancelSpeech();
+    resetVoiceLog();
     setRoute(next);
     try {
       sessionStorage.setItem(ROUTE_SESSION_KEY, next);
@@ -135,6 +193,8 @@ export function RoutePage() {
   const changeDirection = (next: 'up' | 'down') => {
     if (next === direction) return;
     stop();
+    cancelSpeech();
+    resetVoiceLog();
     setDirection(next);
   };
 
@@ -145,7 +205,123 @@ export function RoutePage() {
     progress.currentIndex !== null ? navStops[progress.currentIndex] : null;
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
 
-  const displayedRows = showPassNodes ? rows : rows.filter((row) => row.node.stops);
+  // 내비 시작: 사용자 탭 이벤트 안에서 바로 첫 음성을 읽어 모바일 브라우저의 음성 잠금을 푼다.
+  const handleStartGps = () => {
+    resetVoiceLog();
+    startGps();
+    if (voiceOn) {
+      speakKorean(
+        `${route} ${direction === 'up' ? '상행' : '하행'} 실시간 안내를 시작합니다.`,
+        true,
+      );
+    }
+  };
+
+  const handleStopGps = () => {
+    stop();
+    cancelSpeech();
+    resetVoiceLog();
+  };
+
+  const toggleVoice = () => {
+    const next = !voiceOn;
+    setVoiceOn(next);
+    saveVoiceEnabled(next);
+    if (!next) cancelSpeech();
+  };
+
+  // 화면을 떠나면 진행 중인 음성 안내를 멈춘다.
+  useEffect(() => () => cancelSpeech(), []);
+
+  // ===== 실시간 내비 음성 안내 (3단계 거리: 500m → 300m → 잠시 후 · 각 노드·단계당 1회) =====
+  useEffect(() => {
+    if (!voiceOn || !speechSupported) return;
+    if (progress.mode !== 'gps' || !progress.position) return;
+    if (progress.currentIndex === null) return;
+    const log = voiceRef.current;
+    if (log.finished) return;
+
+    const position = progress.position;
+    const anchorActual = progress.currentIndex;
+    const anchorNodeIndex = nodeIndexByActual[anchorActual] ?? -1;
+
+    // 1) 종점 도착
+    if (progress.isAtLastStop && currentStop) {
+      if (!log.arrived.has(anchorActual)) {
+        log.arrived.add(anchorActual);
+        log.finished = true;
+        speakKorean(`종점 ${currentStop.name}에 도착했습니다. 안내를 종료합니다.`, true);
+      }
+      return;
+    }
+
+    // 2) 3단계 거리 안내 — 실정차 정류장 + 미정차·경유 지점(IC/JC 등)
+    const stageMessages: string[] = [];
+    let arrivedNow = false;
+    rows.forEach(({ node, nodeIndex, actualIndex }) => {
+      const isStop = actualIndex !== null;
+      if (isStop) {
+        // 이미 지난 정류장은 안내하지 않음
+        if (actualIndex < anchorActual) return;
+        if (log.arrived.has(actualIndex)) return;
+      } else {
+        // 가상 정류소(BIS 위치 표시용)는 안내하지 않고, 현재 기준 정류장보다 뒤의 노드도 건너뜀
+        if (node.kind === 'virtual') return;
+        if (nodeIndex <= anchorNodeIndex) return;
+      }
+
+      const distance = haversineMeters(position, node);
+      const prev = log.lastDist.get(nodeIndex);
+      log.lastDist.set(nodeIndex, distance);
+      // 멀어지는 중이면(역주행·이미 지나침) 발화하지 않음
+      if (prev !== undefined && distance > prev + 10) return;
+
+      const stage = stageForDistance(distance);
+      if (!stage) return;
+      const done = log.stages.get(nodeIndex) ?? new Set<VoiceStage>();
+      if (done.has(stage)) return;
+      done.add(stage);
+      log.stages.set(nodeIndex, done);
+
+      const name = cleanVoiceName(node.name);
+      if (isStop && actualIndex !== null) {
+        if (stage === 'soon') {
+          log.arrived.add(actualIndex);
+          arrivedNow = true;
+        }
+        stageMessages.push(stageAnnouncement(name, 'stop', stage));
+      } else {
+        // 미정차·경유 지점: 좌·우회전 추측 없이 "구간을 통과합니다"만 안내
+        stageMessages.push(stageAnnouncement(name, 'waypoint', stage));
+      }
+    });
+
+    // 3) 다음 실정차 정류장이 바뀔 때 (이미 지난 정류장은 다시 안내하지 않음)
+    let nextMessage: string | null = null;
+    if (
+      nextStop &&
+      progress.nextIndex !== null &&
+      log.nextAnnouncedActual !== progress.nextIndex &&
+      !log.arrived.has(progress.nextIndex)
+    ) {
+      log.nextAnnouncedActual = progress.nextIndex;
+      nextMessage = `다음 정류장은 ${nextStop.name}입니다.`;
+    }
+
+    // 도착 안내가 있으면 도착을 먼저, 그 밖에는 "다음 정류장은 …"을 먼저 읽는다.
+    const queue: string[] = arrivedNow
+      ? [...stageMessages, ...(nextMessage ? [nextMessage] : [])]
+      : [...(nextMessage ? [nextMessage] : []), ...stageMessages];
+    queue.slice(0, 3).forEach((text, i) => speakKorean(text, i === 0));
+  }, [
+    progress,
+    voiceOn,
+    speechSupported,
+    currentStop,
+    nextStop,
+    rows,
+    nodeIndexByActual,
+  ]);
 
   return (
     <>
@@ -162,30 +338,12 @@ export function RoutePage() {
         ))}
       </div>
 
-      {/* 노선·내비: 네이버 실제 노선도 버튼 + 인앱 GPS 내비 */}
+      {/* 노선·내비: 인앱 GPS 내비(위) → 네이버 실제 노선도 버튼(아래) */}
       <section className="card card-nav">
         <div className="section-head">
           <h2>{route} 노선·내비</h2>
           <span className="tag tag-neutral">{data.origin} ↔ {data.terminus}</span>
         </div>
-
-        <a
-          className="btn btn-naver btn-block"
-          href={naverRouteUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => notify(`네이버 지도에서 ${route} 버스 노선도를 엽니다.`)}
-        >
-          <Icon name="map-pin" size={18} />
-          네이버 노선표·지도 열기
-          <Icon name="external" size={15} />
-        </a>
-        <p className="caption">
-          네이버 지도 실시간 노선도({data.routeNumber}번 · 노선 ID {data.naverBusId})로
-          연결됩니다. 정류장을 누르면 해당 정류장의 네이버 지도 검색이 열려요.
-        </p>
-
-        <div className="nav-divider" />
 
         {progress.mode !== 'idle' ? (
           <div className="nav-live">
@@ -230,6 +388,15 @@ export function RoutePage() {
                 </div>
                 <p className="caption" style={{ marginTop: 8 }}>
                   직선거리 기준 예상 시간(약 28km/h, 정차·신호 미반영) · GPS 위치가 정류소 150m 이내이면 도착으로 표시합니다.
+                  {speechSupported
+                    ? voiceOn
+                      ? ' 음성 안내가 켜져 있습니다.'
+                      : ' 음성 안내가 꺼져 있습니다.'
+                    : ' 이 브라우저는 음성 안내를 지원하지 않습니다.'}
+                </p>
+                <p className="caption nav-voice-note">
+                  음성 안내는 500m → 300m → 잠시 후 3단계 거리 기준입니다. · 좌·우회전 실제 도로
+                  안내는 미지원(네이버 지도 병행 권장)
                 </p>
               </>
             ) : (
@@ -245,26 +412,65 @@ export function RoutePage() {
                 <Icon name="alert" size={16} /> {progress.gpsError}
               </p>
             ) : (
-              <p className="nav-hint">
-                <Icon name="navigation" size={16} /> 내비를 시작하면 현재 위치에서 가장 가까운
-                실정차 정류장과 다음 정류장까지 직선 거리·예상 시간·도착 여부(150m 이내)를
-                안내합니다. 내비 중에는 알림·진동·소리를 보내지 않습니다.
-              </p>
+              <>
+                <p className="nav-hint">
+                  <Icon name="navigation" size={16} /> 내비를 시작하면 현재 위치에서 가장 가까운
+                  실정차 정류장과 다음 정류장까지 직선 거리·예상 시간·도착 여부(150m 이내)를
+                  안내합니다. 내비 중에는 팝업·진동·알림 없이 음성 안내만 들려드립니다.
+                  {!speechSupported && ' (이 브라우저는 음성 안내를 지원하지 않습니다.)'}
+                </p>
+                <p className="caption nav-voice-note">
+                  음성 안내는 500m → 300m → 잠시 후 3단계 거리 기준입니다. · 좌·우회전 실제 도로
+                  안내는 미지원(네이버 지도 병행 권장)
+                </p>
+              </>
             )}
           </div>
         )}
 
         <div className="action-pair">
           {progress.mode === 'gps' ? (
-            <button type="button" className="btn btn-red" onClick={stop}>
+            <button type="button" className="btn btn-red" onClick={handleStopGps}>
               <Icon name="stop" size={15} /> GPS 내비 종료
             </button>
           ) : (
-            <button type="button" className="btn btn-key" onClick={startGps}>
+            <button type="button" className="btn btn-key" onClick={handleStartGps}>
               <Icon name="navigation" size={16} /> 실시간 GPS 내비 시작
             </button>
           )}
+          <button
+            type="button"
+            className={`btn btn-fill nav-voice-btn${voiceOn && speechSupported ? ' on' : ''}`}
+            onClick={toggleVoice}
+            disabled={!speechSupported}
+            aria-pressed={voiceOn && speechSupported}
+            title={
+              speechSupported
+                ? '실시간 내비 음성 안내를 켜거나 끕니다.'
+                : '이 브라우저는 음성 안내를 지원하지 않습니다.'
+            }
+          >
+            {!speechSupported ? '🔇 음성 미지원' : voiceOn ? '🔊 음성 ON' : '🔇 음성 OFF'}
+          </button>
         </div>
+
+        <div className="nav-divider" />
+
+        <a
+          className="btn btn-naver btn-block"
+          href={naverRouteUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => notify(`네이버 지도에서 ${route} 버스 노선도를 엽니다.`)}
+        >
+          <Icon name="map-pin" size={18} />
+          네이버 노선표·지도 열기
+          <Icon name="external" size={15} />
+        </a>
+        <p className="caption">
+          네이버 지도 실시간 노선도({data.routeNumber}번 · 노선 ID {data.naverBusId})로
+          연결됩니다. 정류장을 누르면 해당 정류장의 네이버 지도 검색이 열려요.
+        </p>
       </section>
 
       {/* 실제 정류장 목록 (상행/하행) */}
@@ -272,8 +478,9 @@ export function RoutePage() {
         <div className="section-head">
           <h2>정류장 안내</h2>
           <span className="count">
-            {direction === 'up' ? '상행' : '하행'} · 실정차 {actualCount}개
-            {passCount > 0 ? ` · 경유 노드 ${passCount}개` : ''}
+            {direction === 'up' ? '상행' : '하행'} · 전체 {rows.length}개 (정차 {actualCount} ·
+            미정차 {nonStopCount}
+            {virtualCount > 0 ? ` · 가상 ${virtualCount}` : ''})
           </span>
         </div>
 
@@ -322,23 +529,16 @@ export function RoutePage() {
             <i className="legend-dot" style={{ background: 'var(--bus-red)' }} />
             실정차 정류장 {actualCount}
           </span>
-          <span>
-            <i className="legend-dot legend-dot-soft" />
-            미정차·가상 경유 노드 {passCount}
-          </span>
           {passCount > 0 && (
-            <button
-              type="button"
-              className="link-btn stop-toggle"
-              onClick={() => setShowPassNodes((prev) => !prev)}
-            >
-              {showPassNodes ? '경유 노드 숨기기' : `경유 노드 보기 (${passCount})`}
-            </button>
+            <span>
+              <i className="legend-dot legend-dot-soft" />
+              미정차·가상 경유 노드 {passCount}
+            </span>
           )}
         </div>
 
         <div className="route-list">
-          {displayedRows.map(({ node, stopNo, actualIndex }) => {
+          {rows.map(({ node, nodeIndex, stopNo, actualIndex }) => {
             const isCurrent = actualIndex !== null && progress.currentIndex === actualIndex;
             const isPassed =
               actualIndex !== null &&
@@ -346,7 +546,7 @@ export function RoutePage() {
               actualIndex < progress.currentIndex;
             const isNext =
               actualIndex !== null && progress.nextIndex === actualIndex && !isCurrent;
-            const busList = actualIndex !== null ? busesByStop.get(actualIndex) ?? [] : [];
+            const busList = busesByNode.get(nodeIndex) ?? [];
 
             if (!node.stops) {
               const kindLabel = node.kind === 'virtual' ? '(가상)' : '(미정차)';
@@ -354,14 +554,25 @@ export function RoutePage() {
               return (
                 <div
                   key={`${direction}-${node.seq}-${node.id}`}
-                  className="stop-row stop-node"
+                  className={`stop-row stop-node${busList.length > 0 ? ' has-bus' : ''}`}
                 >
                   <div className="stop-rail">
-                    <div className="stop-line" />
+                    <div className="stop-line via-line" />
                     <div className="stop-dot" />
                   </div>
                   <div className="stop-main">
-                    <div className="stop-name">{displayName}</div>
+                    <div className="stop-name">
+                      <span className="stop-name-text">{displayName}</span>
+                      {busList.map((bus) => (
+                        <span
+                          key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
+                          className="tag bus-badge"
+                          title={`${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`}
+                        >
+                          🚌 {bus.car} · {bus.seq}번
+                        </span>
+                      ))}
+                    </div>
                     <div className="stop-meta">
                       정류소 {node.id} · 승하차 불가 경유 노드
                     </div>
