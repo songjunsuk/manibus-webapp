@@ -1,6 +1,7 @@
 import { SEED_DISPATCH } from '../../data/seedDispatch';
 import {
   ADMIN_LOGIN_ALIASES,
+  buildMyDatesForDriver,
   DEMO_PROFILES,
   INITIAL_PASSWORD,
   SEED_CLOSED_DATES,
@@ -13,14 +14,12 @@ import { shortLabel, todayKey } from '../date';
 import { newId } from '../id';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import type {
-  DispatchDetailRow,
+  AmendedDispatch,
   LeaveRequest,
   MaintenanceRequest,
-  MyDay,
   Notice,
   Profile,
   PushSubscriptionPayload,
-  ShiftType,
 } from '../../types';
 import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, MaintenancePatch, ManibusStore } from './types';
 
@@ -29,6 +28,7 @@ const K = {
   leaves: 'manibus.v1.leaves',
   maintenance: 'manibus.v1.maintenance',
   notices: 'manibus.v1.notices',
+  amendedDispatches: 'manibus.v1.amended_dispatches',
   legacyDeadlines: 'manibus.v1.deadlines',
   cleanSeed: 'manibus.v2.clean_seed',
   passwords: 'manibus.v1.passwords',
@@ -88,67 +88,6 @@ function decorateProfile(profile: Profile): Profile {
   const passwords = readPasswords();
   const current = passwords[profile.id] ?? INITIAL_PASSWORD;
   return { ...profile, password_changed: current !== INITIAL_PASSWORD };
-}
-
-/**
- * 밴드 승무지시서 상세(`dates`)에서 특정 기사님의 날짜별 배차를 만들어 준다 (송준석 외 기사님 계정용).
- * - 근무일: 노선·순번·차량·회차 시간을 그대로 옮긴다.
- * - 고정 근무자 휴무일: 휴무 카드로 표시한다.
- */
-function buildMyDatesForDriver(name: string): MyDay[] {
-  const result: MyDay[] = [];
-  const routeOrder =
-    SEED_DISPATCH.routeOrder && SEED_DISPATCH.routeOrder.length > 0
-      ? SEED_DISPATCH.routeOrder
-      : ['9500번', '1000번', '1400번', '1500번'];
-  (SEED_DISPATCH.dates ?? []).forEach((day) => {
-    let found: { route: string; shift: ShiftType; row: DispatchDetailRow } | null = null;
-    let offRoute = '';
-    routeOrder.forEach((route) => {
-      const rd = day.routes[route];
-      if (!rd) return;
-      (['오전', '오후'] as const).forEach((shift) => {
-        const row = rd.shifts[shift]?.rows.find((r) => r.driver === name);
-        if (row) found = { route, shift, row };
-      });
-      if (rd.offDuty.includes(name) && !offRoute) offRoute = route;
-    });
-    if (found) {
-      const f: { route: string; shift: ShiftType; row: DispatchDetailRow } = found;
-      const rd = day.routes[f.route];
-      const row = f.row;
-      const trips = (rd?.shifts[f.shift]?.tripLabels ?? []).map((label, index) => {
-        const trip = row.trips[index];
-        if (!trip || !trip.start) return `${label} 없음`;
-        return `${label} ${trip.start}${trip.end ? `~${trip.end}` : ''}`;
-      });
-      result.push({
-        key: day.key,
-        label: day.label,
-        dow: day.dow,
-        type: f.shift,
-        route: f.route,
-        order: row.seq,
-        car: row.car.endsWith('호') ? row.car : `${row.car}호`,
-        firstStart: row.trips[0]?.start || undefined,
-        trips,
-        note: '밴드 승무지시서 기준',
-      });
-    } else if (offRoute || day.spOffDuty.includes(name)) {
-      result.push({
-        key: day.key,
-        label: day.label,
-        dow: day.dow,
-        type: '휴무',
-        route: offRoute || '9500번',
-        order: '-',
-        car: '-',
-        trips: [],
-        note: '고정 근무자 휴무',
-      });
-    }
-  });
-  return result;
 }
 
 /** 날짜별 유효 신청 인원 (승인 + 대기 합계, 반려 제외) */
@@ -255,6 +194,7 @@ export function createLocalStore(): ManibusStore {
         maintenance: readJSON<MaintenanceRequest[]>(K.maintenance, SEED_MAINTENANCE),
         notices: readJSON<Notice[]>(K.notices, SEED_NOTICES),
         deadlines: clone(SEED_DEADLINES),
+        amendedDispatches: readJSON<AmendedDispatch[]>(K.amendedDispatches, []),
       };
     },
 
@@ -337,9 +277,14 @@ export function createLocalStore(): ManibusStore {
         unread_for_driver: false,
         updated_at: now,
         created_at: now,
+        photos: input.photos ?? [],
       };
       maintenance.unshift(item);
-      writeJSON(K.maintenance, maintenance);
+      try {
+        localStorage.setItem(K.maintenance, JSON.stringify(maintenance));
+      } catch {
+        throw new Error('저장 공간이 부족해요. 사진을 줄이거나 기존 정비 요청을 정리해 주세요.');
+      }
       emit();
     },
 
@@ -391,6 +336,40 @@ export function createLocalStore(): ManibusStore {
       writeJSON(
         K.notices,
         notices.filter((item) => item.id !== id),
+      );
+      emit();
+    },
+
+    async addAmendedDispatch(input: {
+      date: string;
+      memo: string;
+      images: string[];
+      created_by?: string;
+    }): Promise<void> {
+      const list = readJSON<AmendedDispatch[]>(K.amendedDispatches, []);
+      const item: AmendedDispatch = {
+        id: newId('ad'),
+        date: input.date,
+        memo: input.memo,
+        images: input.images,
+        created_at: new Date().toISOString(),
+        created_by: input.created_by,
+      };
+      try {
+        localStorage.setItem(K.amendedDispatches, JSON.stringify([item, ...list]));
+      } catch {
+        throw new Error(
+          '저장 공간이 부족해요. 이미지를 더 작게 올리거나 기존 수정 배차표를 삭제해 주세요.',
+        );
+      }
+      emit();
+    },
+
+    async deleteAmendedDispatch(id: string): Promise<void> {
+      const list = readJSON<AmendedDispatch[]>(K.amendedDispatches, []);
+      writeJSON(
+        K.amendedDispatches,
+        list.filter((item) => item.id !== id),
       );
       emit();
     },

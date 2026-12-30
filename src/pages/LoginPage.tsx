@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
-import { SAMPLE_OTHER_DRIVER } from '../data/seedStore';
 
 export function LoginPage() {
   const { signIn, storeMode } = useApp();
@@ -129,20 +128,6 @@ export function LoginPage() {
               }}
             >
               관리자 / 0000 · 관리자
-            </button>
-            <button
-              type="button"
-              className="btn btn-fill btn-sm"
-              disabled={busy}
-              onClick={() => {
-                const name = SAMPLE_OTHER_DRIVER?.name ?? '이수동';
-                setIdentifier(name);
-                setPassword('0000');
-                void doLogin(name, '0000');
-              }}
-            >
-              {SAMPLE_OTHER_DRIVER?.name ?? '이수동'} / 0000 ·{' '}
-              {SAMPLE_OTHER_DRIVER?.route ?? '1000번'} 기사님
             </button>
           </div>
         </section>

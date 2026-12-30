@@ -136,6 +136,8 @@ export interface MaintenanceRequest {
   unread_for_driver: boolean;
   updated_at: string;
   created_at?: string | null;
+  /** 증상 사진 (Canvas 리사이즈·JPEG 압축 Data URL, 최대 3장) */
+  photos?: string[];
 }
 
 export interface Notice {
@@ -144,6 +146,19 @@ export interface Notice {
   title: string;
   body: string;
   created_at?: string | null;
+}
+
+/** 관리자가 직접 올린 수정 배차표 이미지 (Canvas 리사이즈·JPEG 압축 Data URL) */
+export interface AmendedDispatch {
+  id: string;
+  /** 적용 날짜 YYYY-MM-DD */
+  date: string;
+  /** 한 줄 메모 (선택) */
+  memo: string;
+  /** 압축된 JPEG Data URL 목록 */
+  images: string[];
+  created_at: string;
+  created_by?: string;
 }
 
 export interface Deadline {

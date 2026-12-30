@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { AmendedDispatchModal } from '../../components/AmendedDispatchModal';
 import { DispatchBoard, visibleNoteText } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
@@ -6,54 +7,61 @@ import {
   ddayLabel,
   formatShortDateTime,
   parseTrip,
+  resolveAutoDisplayDate,
+  shortLabel,
   subtractMinutes,
-  todayKey,
+  toDateKey,
 } from '../../lib/date';
-import { ROUTE_NAMES, type MyDay } from '../../types';
+import { noticeContent } from '../../lib/notice';
+import { ROUTE_NAMES, type AmendedDispatch, type MyDay } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
 
 export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const { profile, snapshot, store, refresh, alarm, setAlarmEnabled, notify } = useApp();
-  const [selectedDate, setSelectedDate] = useState('');
+  const [now, setNow] = useState(() => new Date());
+  // 사용자가 날짜 칩으로 직접 고른 날짜(세션 동안 유지). 없으면 자동 표시 날짜를 따른다.
+  const [manualDate, setManualDate] = useState<string>(() => {
+    try {
+      return sessionStorage.getItem(DATE_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  });
   // 전체 탭 없음 — 로그인 기사의 소속 노선을 기본 선택(맨 앞)으로 둔다.
   const myRoute: string =
     profile?.route && (ROUTE_NAMES as string[]).includes(profile.route)
       ? profile.route
       : '9500번';
   const [routeFilter, setRouteFilter] = useState<string>(myRoute);
+  const [zoomSheet, setZoomSheet] = useState<AmendedDispatch | null>(null);
 
-  const today = todayKey();
-  const myDates = snapshot?.dispatch.myDates ?? [];
-
+  // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 종료 후 다음 날로 자동 전환
   useEffect(() => {
-    if (myDates.length === 0) return;
-    if (selectedDate && myDates.some((d) => d.key === selectedDate)) return;
+    const tick = () => setNow(new Date());
+    const timer = window.setInterval(tick, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, []);
 
-    let saved = '';
-    try {
-      saved = sessionStorage.getItem(DATE_KEY) ?? '';
-    } catch {
-      saved = '';
-    }
-    if (saved && myDates.some((d) => d.key === saved)) {
-      setSelectedDate(saved);
-      return;
-    }
-    if (myDates.some((d) => d.key === today)) {
-      setSelectedDate(today);
-      return;
-    }
-    const upcoming = myDates.find((d) => d.key >= today);
-    setSelectedDate(upcoming ? upcoming.key : myDates[myDates.length - 1].key);
-  }, [myDates, selectedDate, today]);
+  const today = toDateKey(now);
+  const myDates = useMemo(() => snapshot?.dispatch.myDates ?? [], [snapshot]);
+  const autoDisplay = useMemo(() => resolveAutoDisplayDate(myDates, now), [myDates, now]);
 
   if (!profile || !snapshot) {
     return <p className="empty-msg">배차 정보를 불러오는 중…</p>;
   }
 
   const selectDate = (key: string) => {
-    setSelectedDate(key);
+    setManualDate(key);
     try {
       sessionStorage.setItem(DATE_KEY, key);
     } catch {
@@ -61,8 +69,15 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     }
   };
 
-  const cur: MyDay | undefined =
-    myDates.find((d) => d.key === selectedDate) ?? myDates[0];
+  const manualValid = Boolean(manualDate && myDates.some((d) => d.key === manualDate));
+  const curKey = manualValid ? manualDate : autoDisplay.key;
+  const cur: MyDay | undefined = myDates.find((d) => d.key === curKey) ?? myDates[0];
+  // 자동 전환으로 다음 날 일정을 보여 주는 중인지 (작은 배지로 오늘과 구분)
+  const showNextBadge = Boolean(
+    autoDisplay.autoAdvanced && cur && cur.key === autoDisplay.key && cur.key !== today,
+  );
+  // 관리자가 올린 최신 수정 배차표 이미지
+  const latestAmended = snapshot.amendedDispatches?.[0] ?? null;
 
   const myMaintenance = snapshot.maintenance.filter(
     (m) => m.driver_id === profile.id || m.driver_name === profile.name,
@@ -153,6 +168,34 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         </div>
       )}
 
+      {latestAmended && (
+        <section className="card amended-card">
+          <div className="section-head">
+            <h2>수정 배차표</h2>
+            <span className="count">
+              {shortLabel(latestAmended.date)}
+              {latestAmended.memo ? ` · ${latestAmended.memo}` : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="amended-photo-btn"
+            onClick={() => setZoomSheet(latestAmended)}
+            aria-label={`${shortLabel(latestAmended.date)} 수정 배차표 크게 보기`}
+          >
+            <img
+              src={latestAmended.images[0]}
+              alt={`${shortLabel(latestAmended.date)} 수정 배차표`}
+              className="amended-photo"
+            />
+            {latestAmended.images.length > 1 && (
+              <span className="amended-count-badge">+{latestAmended.images.length - 1}장</span>
+            )}
+          </button>
+          <p className="caption">탭하면 크게 볼 수 있어요.</p>
+        </section>
+      )}
+
       {cur ? (
         <section className="card card-hero">
           <div className="hero-top">
@@ -160,7 +203,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               <Icon name="calendar" size={16} />
               {cur.label}({cur.dow}) · {cur.route}
             </div>
-            <span className="tag pill-soft">{heroBadge}</span>
+            <div className="hero-badges">
+              {showNextBadge && <span className="tag pill-next">다음 일정</span>}
+              <span className="tag pill-soft">{heroBadge}</span>
+            </div>
           </div>
           <div className="hero-time">{cur.firstStart ?? cur.type}</div>
           <div className="hero-meta">
@@ -279,10 +325,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           snapshot.notices.slice(0, 3).map((notice) => (
             <div className="list-row" key={notice.id}>
               <div className="row-main">
-                <div className="row-title">{notice.title}</div>
-                <div className="row-sub">
-                  {notice.date} · {notice.body}
-                </div>
+                <div className="row-title notice-content">{noticeContent(notice)}</div>
+                <div className="row-sub">{notice.date}</div>
               </div>
             </div>
           ))
@@ -323,6 +367,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           />
         )}
       </section>
+
+      <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
     </>
   );
 }

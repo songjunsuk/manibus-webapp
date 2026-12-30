@@ -1,10 +1,13 @@
 import type {
   Deadline,
+  DispatchDetailRow,
   LeaveRequest,
   MaintenanceRequest,
+  MyDay,
   Notice,
   Profile,
   RouteName,
+  ShiftType,
 } from '../types';
 import { ROUTE_NAMES } from '../types';
 import { SEED_DISPATCH } from './seedDispatch';
@@ -148,3 +151,65 @@ export const SEED_DEADLINES: Deadline[] = [];
 
 /** 기본 공지: 없음 */
 export const SEED_NOTICES: Notice[] = [];
+
+/**
+ * 밴드 승무지시서 상세(`dates`)에서 특정 기사님의 날짜별 배차를 만들어 준다 (송준석 외 기사님 계정용).
+ * - 근무일: 노선·순번·차량·회차 시간을 그대로 옮긴다.
+ * - 고정 근무자 휴무일: 휴무 카드로 표시한다.
+ * - 모든 150명 기사 계정이 본인 배차·회차 종료 시각을 기준으로 동작하도록 한다.
+ */
+export function buildMyDatesForDriver(name: string): MyDay[] {
+  const result: MyDay[] = [];
+  const routeOrder =
+    SEED_DISPATCH.routeOrder && SEED_DISPATCH.routeOrder.length > 0
+      ? SEED_DISPATCH.routeOrder
+      : ['9500번', '1000번', '1400번', '1500번'];
+  (SEED_DISPATCH.dates ?? []).forEach((day) => {
+    let found: { route: string; shift: ShiftType; row: DispatchDetailRow } | null = null;
+    let offRoute = '';
+    routeOrder.forEach((route) => {
+      const rd = day.routes[route];
+      if (!rd) return;
+      (['오전', '오후'] as const).forEach((shift) => {
+        const row = rd.shifts[shift]?.rows.find((r) => r.driver === name);
+        if (row) found = { route, shift, row };
+      });
+      if (rd.offDuty.includes(name) && !offRoute) offRoute = route;
+    });
+    if (found) {
+      const f: { route: string; shift: ShiftType; row: DispatchDetailRow } = found;
+      const rd = day.routes[f.route];
+      const row = f.row;
+      const trips = (rd?.shifts[f.shift]?.tripLabels ?? []).map((label, index) => {
+        const trip = row.trips[index];
+        if (!trip || !trip.start) return `${label} 없음`;
+        return `${label} ${trip.start}${trip.end ? `~${trip.end}` : ''}`;
+      });
+      result.push({
+        key: day.key,
+        label: day.label,
+        dow: day.dow,
+        type: f.shift,
+        route: f.route,
+        order: row.seq,
+        car: row.car.endsWith('호') ? row.car : `${row.car}호`,
+        firstStart: row.trips[0]?.start || undefined,
+        trips,
+        note: '밴드 승무지시서 기준',
+      });
+    } else if (offRoute || day.spOffDuty.includes(name)) {
+      result.push({
+        key: day.key,
+        label: day.label,
+        dow: day.dow,
+        type: '휴무',
+        route: offRoute || '9500번',
+        order: '-',
+        car: '-',
+        trips: [],
+        note: '고정 근무자 휴무',
+      });
+    }
+  });
+  return result;
+}

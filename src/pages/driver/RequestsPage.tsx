@@ -1,13 +1,16 @@
 import { useState, type FormEvent } from 'react';
 import { MonthCalendar } from '../../components/MonthCalendar';
+import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { parseDateKey, todayKey } from '../../lib/date';
+import { compressImageFile } from '../../lib/image';
 import { MAX_LEAVE_PER_DAY, type LeaveKind } from '../../types';
 
 const SUB_KEY = 'manibus.driver.reqsub';
 const MAINT_CATEGORIES = ['브레이크·하체', '타이어', '에어컨·히터', '전기·등화', '기타'];
 const LEAVE_KINDS: LeaveKind[] = ['연차', '휴무', '대체휴무'];
+const MAX_MAINT_PHOTOS = 3;
 
 export function RequestsPage() {
   const { profile, snapshot, store, refresh, notify } = useApp();
@@ -31,6 +34,9 @@ export function RequestsPage() {
   const [car, setCar] = useState(profile?.fixed_car ?? '4559호');
   const [category, setCategory] = useState(MAINT_CATEGORIES[2]);
   const [maintNote, setMaintNote] = useState('');
+  const [maintPhotos, setMaintPhotos] = useState<string[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [zoomPhoto, setZoomPhoto] = useState<ZoomPhoto | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (!profile || !snapshot) {
@@ -109,6 +115,31 @@ export function RequestsPage() {
     }
   };
 
+  const handleMaintPhotoPick = async (picked: File[]) => {
+    const images = picked.filter((file) => file.type.startsWith('image/'));
+    if (images.length === 0) return;
+    const room = MAX_MAINT_PHOTOS - maintPhotos.length;
+    if (room <= 0) {
+      notify(`사진은 최대 ${MAX_MAINT_PHOTOS}장까지 첨부할 수 있어요.`);
+      return;
+    }
+    if (images.length > room) {
+      notify(`사진은 최대 ${MAX_MAINT_PHOTOS}장까지 첨부돼요.`);
+    }
+    setPhotoBusy(true);
+    try {
+      const urls: string[] = [];
+      for (const file of images.slice(0, room)) {
+        urls.push(await compressImageFile(file));
+      }
+      setMaintPhotos((prev) => [...prev, ...urls].slice(0, MAX_MAINT_PHOTOS));
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '사진을 처리하지 못했어요.');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
   const handleMaintSubmit = async (event: FormEvent) => {
     event.preventDefault();
     const note = maintNote.trim();
@@ -125,10 +156,12 @@ export function RequestsPage() {
         category,
         note,
         date: today,
+        photos: maintPhotos,
       });
       await refresh();
       notify('정비 요청이 접수됐어요.');
       setMaintNote('');
+      setMaintPhotos([]);
     } catch (error) {
       notify(error instanceof Error ? error.message : '접수에 실패했어요.');
     } finally {
@@ -330,7 +363,49 @@ export function RequestsPage() {
                   onChange={(event) => setMaintNote(event.target.value)}
                 />
               </div>
-              <button type="submit" className="btn btn-brand btn-block" disabled={busy}>
+              <div className="form-row">
+                <label className="field-label" htmlFor="maint-photos">
+                  사진 첨부 (선택 · 최대 {MAX_MAINT_PHOTOS}장)
+                </label>
+                <input
+                  id="maint-photos"
+                  className="field maint-photo-input"
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={photoBusy || maintPhotos.length >= MAX_MAINT_PHOTOS}
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? []);
+                    event.target.value = '';
+                    void handleMaintPhotoPick(files);
+                  }}
+                />
+                {maintPhotos.length > 0 && (
+                  <div className="maint-photo-previews">
+                    {maintPhotos.map((src, index) => (
+                      <div className="maint-photo-thumb" key={index}>
+                        <img src={src} alt={`첨부 사진 ${index + 1}`} />
+                        <button
+                          type="button"
+                          className="maint-photo-remove"
+                          aria-label={`첨부 사진 ${index + 1} 제거`}
+                          onClick={() =>
+                            setMaintPhotos((prev) => prev.filter((_, i) => i !== index))
+                          }
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="caption maint-photo-hint">
+                  {photoBusy
+                    ? '사진을 압축하는 중…'
+                    : '사진은 자동으로 리사이즈·압축(최대 폭 1280px)되어 저장됩니다.'}
+                </p>
+              </div>
+              <button type="submit" className="btn btn-brand btn-block" disabled={busy || photoBusy}>
                 {busy ? '접수 중…' : '정비팀·관리자에게 요청 접수하기'}
               </button>
             </form>
@@ -351,12 +426,29 @@ export function RequestsPage() {
                 }
                 if (item.admin_note) metaLines.push(`관리자 안내: ${item.admin_note}`);
                 return (
-                  <div className="list-row" key={item.id}>
+                  <div className={`list-row maint-row${item.photos && item.photos.length > 0 ? ' has-photos' : ''}`} key={item.id}>
                     <div className="row-main">
                       <div className="row-title">
                         {item.car} · {item.category}
                       </div>
                       <div className="row-sub">{metaLines.join(' · ')}</div>
+                      {item.photos && item.photos.length > 0 && (
+                        <div className="maint-photos-row">
+                          {item.photos.map((src, index) => (
+                            <button
+                              key={index}
+                              type="button"
+                              className="maint-thumb-btn"
+                              aria-label={`${item.car} 정비 사진 ${index + 1} 크게 보기`}
+                              onClick={() =>
+                                setZoomPhoto({ src, title: `${item.car} · ${item.category} 사진 ${index + 1}` })
+                              }
+                            >
+                              <img src={src} alt={`${item.car} 정비 사진 ${index + 1}`} />
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="row-right">
                       <StatusTag status={item.status} />
@@ -368,6 +460,7 @@ export function RequestsPage() {
           </section>
         </>
       )}
+      <PhotoZoomModal photo={zoomPhoto} onClose={() => setZoomPhoto(null)} />
     </>
   );
 }

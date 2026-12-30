@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { formatShortDateTime } from '../../lib/date';
@@ -40,6 +41,7 @@ function MaintAdminCard({ item }: { item: MaintenanceRequest }) {
   const [repCar, setRepCar] = useState(item.replace_car);
   const [memo, setMemo] = useState(item.admin_note);
   const [busy, setBusy] = useState(false);
+  const [zoomPhoto, setZoomPhoto] = useState<ZoomPhoto | null>(null);
 
   useEffect(() => {
     setRepCar(item.replace_car);
@@ -83,6 +85,7 @@ function MaintAdminCard({ item }: { item: MaintenanceRequest }) {
   };
 
   return (
+    <>
     <section className="card">
       <div className="list-row" style={{ paddingTop: 0 }}>
         <div className="row-main">
@@ -93,6 +96,26 @@ function MaintAdminCard({ item }: { item: MaintenanceRequest }) {
             {item.date} · {item.note}
             {item.updated_at ? ` · ${formatShortDateTime(item.updated_at)} 갱신` : ''}
           </div>
+          {item.photos && item.photos.length > 0 && (
+            <div className="maint-photos-row">
+              {item.photos.map((src, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  className="maint-thumb-btn"
+                  aria-label={`${item.car} ${item.driver_name} 정비 사진 ${index + 1} 크게 보기`}
+                  onClick={() =>
+                    setZoomPhoto({
+                      src,
+                      title: `${item.car} · ${item.driver_name} 정비 사진 ${index + 1}`,
+                    })
+                  }
+                >
+                  <img src={src} alt={`${item.car} 정비 사진 ${index + 1}`} />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="row-right">
           <StatusTag status={item.status} />
@@ -146,5 +169,7 @@ function MaintAdminCard({ item }: { item: MaintenanceRequest }) {
         </button>
       </div>
     </section>
+    <PhotoZoomModal photo={zoomPhoto} onClose={() => setZoomPhoto(null)} />
+    </>
   );
 }

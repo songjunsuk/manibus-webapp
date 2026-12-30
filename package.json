@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test:auto": "node scripts/test-auto-advance.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

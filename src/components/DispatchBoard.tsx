@@ -8,15 +8,15 @@ export function formatCar(car: string): string {
 }
 
 /**
- * 밴드 원본 메모에서 배차표 화면에 표시하지 않는 문구(충전 %, 예비차)를 솎아낸다.
- * 예) "예비차 4613호 · 정비휴차 카톡 공지방 확인" → "정비휴차 카톡 공지방 확인"
+ * 밴드 원본 메모에서 배차표 화면에 표시하지 않는 문구(충전 %, 예비차, 정비휴차·카톡 공지방 안내)를 솎아낸다.
+ * 예) "예비차 4613호 · 정비휴차 카톡 공지방 확인" → "" (남는 메모가 없으면 메모 줄도 숨김)
  */
 export function visibleNoteText(note: string | undefined): string {
   if (!note) return '';
   return note
     .split('·')
     .map((part) => part.trim())
-    .filter((part) => part.length > 0 && !/충전|%|예비차/.test(part))
+    .filter((part) => part.length > 0 && !/충전|%|예비차|정비휴차|카톡\s*공지방|카톡/.test(part))
     .join(' · ');
 }
 
@@ -241,7 +241,7 @@ export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightNa
       {day.spOffDuty.length > 0 && (
         <div className="sp-off-block">
           <div className="rb-block-head">
-            <span className="rb-block-label">SP근무자</span>
+            <span className="rb-block-label">SP 근무자 휴무</span>
             <span className="rb-block-count">{day.spOffDuty.length}명</span>
           </div>
           <div className="off-chips">

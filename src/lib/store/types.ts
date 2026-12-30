@@ -1,4 +1,5 @@
 import type {
+  AmendedDispatch,
   Deadline,
   DispatchData,
   LeaveKind,
@@ -21,6 +22,8 @@ export interface AppSnapshot {
   maintenance: MaintenanceRequest[];
   notices: Notice[];
   deadlines: Deadline[];
+  /** 관리자가 올린 수정 배차표 이미지 (localStorage 보관) */
+  amendedDispatches: AmendedDispatch[];
 }
 
 export interface CreateLeaveInput {
@@ -39,6 +42,8 @@ export interface CreateMaintenanceInput {
   category: string;
   note: string;
   date: string;
+  /** 증상 사진 (압축된 Data URL, 선택) */
+  photos?: string[];
 }
 
 export interface MaintenancePatch {
@@ -86,6 +91,10 @@ export interface ManibusStore {
   createNotice(input: CreateNoticeInput): Promise<void>;
   updateNotice(id: string, input: CreateNoticeInput): Promise<void>;
   deleteNotice(id: string): Promise<void>;
+
+  // 수정 배차표 이미지 (관리자 업로드 · localStorage 보관)
+  addAmendedDispatch(input: { date: string; memo: string; images: string[]; created_by?: string }): Promise<void>;
+  deleteAmendedDispatch(id: string): Promise<void>;
 
   // 웹 푸시 구독
   savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void>;

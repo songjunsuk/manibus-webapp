@@ -1,16 +1,17 @@
-import { useCallback, useMemo, useState } from 'react';
-import { HeadwayGapCard } from '../../components/HeadwayGapCard';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import { useLiveNavigation, type NavStop } from '../../hooks/useLiveNavigation';
 import {
-  BIS_GAP_NOTICE,
-  alongPathMeters,
-  buildNaverRouteUrl,
-  buildNaverStopUrl,
-  computeDemoGaps,
-  cumulativeDistances,
-} from '../../lib/busApi';
+  BUS_SOURCE_NOTICE,
+  advancePreviewMinute,
+  collectActiveBuses,
+  collectRouteTrips,
+  tripMinuteRange,
+  type ActiveBus,
+} from '../../lib/activeBuses';
+import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
+import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import { showLocalNotification } from '../../lib/notifications';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
@@ -27,7 +28,7 @@ interface StopRow {
 }
 
 export function RoutePage() {
-  const { profile, notify } = useApp();
+  const { profile, notify, snapshot } = useApp();
   const [route, setRoute] = useState<RouteName>(() => {
     try {
       const saved = sessionStorage.getItem(ROUTE_SESSION_KEY);
@@ -39,6 +40,27 @@ export function RoutePage() {
   });
   const [direction, setDirection] = useState<'up' | 'down'>('up');
   const [showPassNodes, setShowPassNodes] = useState(true);
+  const [now, setNow] = useState(() => new Date());
+  const [preview, setPreview] = useState<{ active: boolean; minute: number }>({
+    active: false,
+    minute: 0,
+  });
+
+  // 30초마다 + 화면 복귀 시 현재 시각 기준 운행 차량 위치를 다시 계산
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const timer = window.setInterval(tick, 30000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, []);
 
   const data = ROUTES[route];
   const orderedNodes: RouteStop[] = direction === 'up' ? data.upStops : data.downStops;
@@ -59,6 +81,64 @@ export function RoutePage() {
 
   const actualCount = rows.filter((row) => row.actualIndex !== null).length;
   const passCount = rows.length - actualCount;
+
+  // ===== 정류장별 운행 차량 배지 (오늘 실제 배차표의 회차 시간 기준 위치 추정) =====
+  const dispatchDates = snapshot?.dispatch.dates ?? [];
+  const todayKeyStr = toDateKey(now);
+  const prevKeyStr = toDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
+  const todayDay = dispatchDates.find((d) => d.key === todayKeyStr);
+  const prevDay = dispatchDates.find((d) => d.key === prevKeyStr);
+  const todayTrips = useMemo(() => collectRouteTrips(todayDay, route), [todayDay, route]);
+  const prevTrips = useMemo(() => collectRouteTrips(prevDay, route), [prevDay, route]);
+  // 시간표 미리보기는 오늘 배차표가 없으면 가장 최근 배차일을 사용
+  const previewDay = todayDay ?? dispatchDates[dispatchDates.length - 1];
+  const previewTrips = useMemo(() => collectRouteTrips(previewDay, route), [previewDay, route]);
+  const previewRange = useMemo(() => tripMinuteRange(previewTrips), [previewTrips]);
+
+  useEffect(() => {
+    if (!preview.active) return undefined;
+    const timer = window.setInterval(() => {
+      setPreview((prev) =>
+        prev.active
+          ? { active: true, minute: advancePreviewMinute(prev.minute, previewTrips, 4) }
+          : prev,
+      );
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [preview.active, previewTrips]);
+
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const activeBuses = useMemo<ActiveBus[]>(() => {
+    if (preview.active) {
+      return collectActiveBuses(previewTrips, preview.minute, data.upStops, data.downStops, []);
+    }
+    return collectActiveBuses(todayTrips, nowMinutes, data.upStops, data.downStops, prevTrips);
+  }, [preview.active, preview.minute, previewTrips, todayTrips, nowMinutes, prevTrips, data]);
+
+  const upBusCount = activeBuses.filter((bus) => bus.direction === 'up').length;
+  const downBusCount = activeBuses.filter((bus) => bus.direction === 'down').length;
+  const busesByStop = useMemo(() => {
+    const map = new Map<number, ActiveBus[]>();
+    activeBuses.forEach((bus) => {
+      if (bus.direction !== direction) return;
+      const list = map.get(bus.stopIndex) ?? [];
+      list.push(bus);
+      map.set(bus.stopIndex, list);
+    });
+    return map;
+  }, [activeBuses, direction]);
+
+  const togglePreview = () => {
+    if (preview.active) {
+      setPreview({ active: false, minute: 0 });
+      return;
+    }
+    if (!previewRange) {
+      notify('오늘 이 노선의 배차표가 없어 시간표 미리보기를 열 수 없어요.');
+      return;
+    }
+    setPreview({ active: true, minute: previewRange.min });
+  };
 
   // GPS 내비·데모 재생은 실정차(stops: true) 정류장의 실제 좌표만 따라 이동합니다.
   const navStops: NavStop[] = useMemo(
@@ -96,6 +176,7 @@ export function RoutePage() {
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
     stop();
+    setPreview({ active: false, minute: 0 });
     setRoute(next);
     try {
       sessionStorage.setItem(ROUTE_SESSION_KEY, next);
@@ -117,28 +198,7 @@ export function RoutePage() {
     progress.currentIndex !== null ? navStops[progress.currentIndex] : null;
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
 
-  // 데모 이동 재생 중 모의 앞차·뒤차 간격 (공식 배차간격을 28km/h로 환산해 같은 경로 위에 배치)
-  const stopCum = useMemo(() => cumulativeDistances(navStops), [navStops]);
-  const demoGap = useMemo(() => {
-    if (progress.mode !== 'sim' || !progress.position || navStops.length === 0) return null;
-    const myAlong = alongPathMeters(navStops, stopCum, progress.position);
-    return computeDemoGaps(route, navStops, myAlong);
-  }, [progress.mode, progress.position, navStops, stopCum, route]);
-  const gapAheadIdx =
-    demoGap?.ahead &&
-    !demoGap.ahead.outOfRange &&
-    demoGap.aheadStopIndex !== null &&
-    demoGap.aheadStopIndex !== progress.currentIndex
-      ? demoGap.aheadStopIndex
-      : null;
-  const gapBehindIdx =
-    demoGap?.behind &&
-    !demoGap.behind.outOfRange &&
-    demoGap.behindStopIndex !== null &&
-    demoGap.behindStopIndex !== progress.currentIndex
-      ? demoGap.behindStopIndex
-      : null;
-
+  // 데모 이동 재생 중 모의 앞차·뒤차 간격 계산은 정류장별 운행 차량 배지로 대체되었습니다.
   const displayedRows = showPassNodes ? rows : rows.filter((row) => row.node.stops);
 
   return (
@@ -279,16 +339,6 @@ export function RoutePage() {
         </div>
       </section>
 
-      {/* 앞차 · 내차 · 뒤차 간격 (기준 배차간격 / 데모 이동 재생 시 모의 간격) */}
-      <HeadwayGapCard
-        route={route}
-        interval={data.interval}
-        mode={progress.mode}
-        currentStopName={currentStop?.name ?? null}
-        carLabel={profile?.fixed_car ?? '-'}
-        demoGap={demoGap}
-      />
-
       {/* 실제 정류장 목록 (상행/하행) */}
       <section className="card">
         <div className="section-head">
@@ -322,6 +372,49 @@ export function RoutePage() {
           </button>
         </div>
 
+        {/* 운행 차량 위치 추정 출처 + 시간표 기준 미리보기 */}
+        <div className="bus-source-row">
+          <span className="tag tag-neutral bus-source-chip">{BUS_SOURCE_NOTICE}</span>
+          {previewRange ? (
+            <button
+              type="button"
+              className={`btn btn-sm ${preview.active ? 'btn-red' : 'btn-fill'}`}
+              onClick={togglePreview}
+            >
+              <Icon name={preview.active ? 'stop' : 'play'} size={14} />{' '}
+              {preview.active
+                ? `미리보기 정지 (${formatClockMinutes(preview.minute)})`
+                : '시간표 기준 미리보기'}
+            </button>
+          ) : null}
+        </div>
+        <div
+          className={`bus-status${activeBuses.length === 0 && !preview.active ? ' empty' : ''}`}
+          role="status"
+        >
+          {preview.active ? (
+            <>
+              <span className="tag tag-amber">미리보기 · 실제 시각 아님</span>
+              <span>
+                {formatClockMinutes(preview.minute)} 시간표 기준 · 운행 {activeBuses.length}대
+                (상행 {upBusCount} · 하행 {downBusCount})
+              </span>
+            </>
+          ) : activeBuses.length > 0 ? (
+            <span>
+              지금 운행 중인 차량 {activeBuses.length}대 · 상행 {upBusCount} · 하행 {downBusCount}
+            </span>
+          ) : (
+            <span>현재 시각 운행 중인 차량 없음</span>
+          )}
+        </div>
+        {activeBuses.length === 0 && !preview.active && previewRange ? (
+          <p className="caption bus-empty-hint">
+            운행 시간 외입니다. 「시간표 기준 미리보기」를 누르면 오늘 배차표의 차량들이
+            정류장마다 움직이는 모습을 확인할 수 있어요.
+          </p>
+        ) : null}
+
         <div className="stop-legend">
           <span>
             <i className="legend-dot" style={{ background: 'var(--bus-red)' }} />
@@ -351,8 +444,7 @@ export function RoutePage() {
               actualIndex < progress.currentIndex;
             const isNext =
               actualIndex !== null && progress.nextIndex === actualIndex && !isCurrent;
-            const isGapAhead = actualIndex !== null && gapAheadIdx === actualIndex;
-            const isGapBehind = actualIndex !== null && gapBehindIdx === actualIndex;
+            const busList = actualIndex !== null ? busesByStop.get(actualIndex) ?? [] : [];
 
             if (!node.stops) {
               const kindLabel = node.kind === 'virtual' ? '(가상)' : '(미정차)';
@@ -402,16 +494,15 @@ export function RoutePage() {
                     {node.name}
                     {isCurrent && <span className="tag tag-red">현재</span>}
                     {isNext && <span className="tag tag-neutral">다음</span>}
-                    {isGapAhead && demoGap?.ahead && (
-                      <span className="tag gap-badge gap-badge-ahead">
-                        앞차 · 약 {demoGap.ahead.minutes}분
+                    {busList.map((bus) => (
+                      <span
+                        key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
+                        className="tag bus-badge"
+                        title={`${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`}
+                      >
+                        🚌 {bus.car} · {bus.seq}번
                       </span>
-                    )}
-                    {isGapBehind && demoGap?.behind && (
-                      <span className="tag gap-badge gap-badge-behind">
-                        뒤차 · 약 {demoGap.behind.minutes}분
-                      </span>
-                    )}
+                    ))}
                   </div>
                   <div className="stop-meta">{metaParts.join(' · ')}</div>
                 </div>
@@ -427,8 +518,8 @@ export function RoutePage() {
 
         <p className="caption">
           정류장을 누르면 네이버 지도에서 해당 정류장 검색이 열립니다. · 정류장 목록·좌표는{' '}
-          <strong>{ROUTE_SOURCE_LABEL}</strong>이며, {BIS_GAP_NOTICE}. (데모 이동 재생 중에는{' '}
-          <strong>데모</strong> 배지와 함께 모의 앞차·뒤차 간격을 표시합니다)
+          <strong>{ROUTE_SOURCE_LABEL}</strong> 기준입니다. · 운행 중 차량 배지는 오늘 배차표의 회차
+          출발~종료 시각으로 위치를 추정한 것이며 실시간 BIS 연동 전입니다.
         </p>
       </section>
     </>

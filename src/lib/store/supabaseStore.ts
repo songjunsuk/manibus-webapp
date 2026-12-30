@@ -1,5 +1,5 @@
 import { SEED_DISPATCH } from '../../data/seedDispatch';
-import { INITIAL_PASSWORD } from '../../data/seedStore';
+import { buildMyDatesForDriver, INITIAL_PASSWORD } from '../../data/seedStore';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import {
   dateKeyToDow,
@@ -8,6 +8,7 @@ import {
 } from '../date';
 import { getSupabase } from '../supabase';
 import type {
+  AmendedDispatch,
   DispatchData,
   DispatchRow,
   LeaveKind,
@@ -185,7 +186,12 @@ function buildDispatchData(
   if (records.length === 0) {
     return {
       ...SEED_DISPATCH,
-      myDates: profile.role === 'driver' ? SEED_DISPATCH.myDates : [],
+      myDates:
+        profile.role === 'driver'
+          ? profile.name === '송준석'
+            ? SEED_DISPATCH.myDates
+            : buildMyDatesForDriver(profile.name)
+          : [],
       source: '시드 데이터 (Supabase dispatches 비어 있음)',
     };
   }
@@ -246,6 +252,17 @@ function buildDispatchData(
 }
 
 export function createSupabaseStore(): ManibusStore {
+  const AMENDED_KEY = 'manibus.v1.amended_dispatches';
+  const readAmended = (): AmendedDispatch[] => {
+    try {
+      const raw = localStorage.getItem(AMENDED_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as AmendedDispatch[]) : [];
+    } catch {
+      return [];
+    }
+  };
   async function fetchProfileById(userId: string): Promise<Profile | null> {
     const sb = getSupabase();
     const { data, error } = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
@@ -367,6 +384,7 @@ export function createSupabaseStore(): ManibusStore {
         maintenance,
         notices,
         deadlines,
+        amendedDispatches: readAmended(),
       };
     },
 
@@ -486,6 +504,40 @@ export function createSupabaseStore(): ManibusStore {
       assertOk(error, '공지 삭제');
     },
 
+    async addAmendedDispatch(input: {
+      date: string;
+      memo: string;
+      images: string[];
+      created_by?: string;
+    }): Promise<void> {
+      const item: AmendedDispatch = {
+        id: `ad_${Date.now()}`,
+        date: input.date,
+        memo: input.memo,
+        images: input.images,
+        created_at: new Date().toISOString(),
+        created_by: input.created_by,
+      };
+      try {
+        localStorage.setItem(AMENDED_KEY, JSON.stringify([item, ...readAmended()]));
+      } catch {
+        throw new Error(
+          '저장 공간이 부족해요. 이미지를 더 작게 올리거나 기존 수정 배차표를 삭제해 주세요.',
+        );
+      }
+    },
+
+    async deleteAmendedDispatch(id: string): Promise<void> {
+      try {
+        localStorage.setItem(
+          AMENDED_KEY,
+          JSON.stringify(readAmended().filter((item) => item.id !== id)),
+        );
+      } catch {
+        // 저장이 막힌 환경에서는 조용히 무시
+      }
+    },
+
     async savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void> {
       const sb = getSupabase();
       const { error } = await sb.from('push_subscriptions').upsert(
@@ -523,7 +575,12 @@ export function createSupabaseStore(): ManibusStore {
         );
       });
       channel.subscribe();
+      const onStorage = (event: StorageEvent) => {
+        if (event.key === AMENDED_KEY) onChange();
+      };
+      window.addEventListener('storage', onStorage);
       return () => {
+        window.removeEventListener('storage', onStorage);
         void sb.removeChannel(channel);
       };
     },

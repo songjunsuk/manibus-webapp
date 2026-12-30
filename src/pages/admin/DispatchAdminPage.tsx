@@ -1,11 +1,14 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AmendedDispatchModal } from '../../components/AmendedDispatchModal';
 import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
 import { useApp } from '../../context/AppContext';
-import { ROUTE_NAMES, type Notice } from '../../types';
+import { formatShortDateTime, shortLabel, toDateKey } from '../../lib/date';
+import { compressImageFile } from '../../lib/image';
+import { noticeContent } from '../../lib/notice';
+import { ROUTE_NAMES, type AmendedDispatch, type Notice } from '../../types';
 
 export function DispatchAdminPage() {
-  const { snapshot, store, refresh, notify } = useApp();
-  const [title, setTitle] = useState('');
+  const { profile, snapshot, store, refresh, notify } = useApp();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [selectedDate, setSelectedDate] = useState('');
@@ -13,10 +16,23 @@ export function DispatchAdminPage() {
   const [query, setQuery] = useState('');
   // 최근 공지 인라인 수정/삭제 (window.confirm 금지: 인라인 확인 버튼 사용)
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState('');
   const [editBody, setEditBody] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [noticeBusy, setNoticeBusy] = useState(false);
+
+  // 수정 배차표 이미지 업로드
+  const nowDate = new Date();
+  const todayStr = toDateKey(nowDate);
+  const tomorrowStr = toDateKey(
+    new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate() + 1),
+  );
+  const [sheetDate, setSheetDate] = useState(todayStr);
+  const [sheetMemo, setSheetMemo] = useState('');
+  const [sheetFiles, setSheetFiles] = useState<File[]>([]);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const [deletingSheetId, setDeletingSheetId] = useState<string | null>(null);
+  const [zoomSheet, setZoomSheet] = useState<AmendedDispatch | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const dates = snapshot ? Object.keys(snapshot.dispatch.byDate).sort() : [];
 
@@ -32,19 +48,18 @@ export function DispatchAdminPage() {
 
   const handleNoticeSubmit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!title.trim()) {
-      notify('공지 제목을 입력해 주세요.');
+    if (!body.trim()) {
+      notify('공지 내용을 입력해 주세요.');
       return;
     }
     setBusy(true);
     try {
       await store.createNotice({
-        title: title.trim(),
-        body: body.trim() || '기사님 확인 부탁드립니다.',
+        title: '',
+        body: body.trim(),
       });
       await refresh();
       notify('공지가 등록됐어요. 기사님 공지 탭에 바로 보입니다.');
-      setTitle('');
       setBody('');
     } catch (error) {
       notify(error instanceof Error ? error.message : '공지 등록에 실패했어요.');
@@ -56,26 +71,26 @@ export function DispatchAdminPage() {
   const startEditNotice = (notice: Notice) => {
     setDeletingId(null);
     setEditingId(notice.id);
-    setEditTitle(notice.title);
-    setEditBody(notice.body);
+    setEditBody(noticeContent(notice));
   };
 
   const cancelEditNotice = () => {
     setEditingId(null);
-    setEditTitle('');
     setEditBody('');
   };
 
   const saveEditNotice = async (id: string) => {
-    if (!editTitle.trim()) {
-      notify('공지 제목을 입력해 주세요.');
+    if (!editBody.trim()) {
+      notify('공지 내용을 입력해 주세요.');
       return;
     }
     setNoticeBusy(true);
     try {
+      const original = snapshot.notices.find((notice) => notice.id === id);
       await store.updateNotice(id, {
-        title: editTitle.trim(),
-        body: editBody.trim() || '기사님 확인 부탁드립니다.',
+        // 기존 공지의 제목이 있으면 버리지 않고 그대로 보존합니다.
+        title: original?.title ?? '',
+        body: editBody.trim(),
       });
       await refresh();
       notify('공지를 수정했어요. 기사님 화면에도 바로 반영됩니다.');
@@ -84,6 +99,54 @@ export function DispatchAdminPage() {
       notify(error instanceof Error ? error.message : '공지 수정에 실패했어요.');
     } finally {
       setNoticeBusy(false);
+    }
+  };
+
+  const handleSheetFiles = (files: FileList | null) => {
+    const next = files ? Array.from(files).filter((file) => file.type.startsWith('image/')) : [];
+    setSheetFiles(next);
+  };
+
+  const handleSheetUpload = async () => {
+    if (sheetFiles.length === 0) {
+      notify('업로드할 이미지를 선택해 주세요.');
+      return;
+    }
+    setSheetBusy(true);
+    try {
+      const images: string[] = [];
+      for (const file of sheetFiles) {
+        images.push(await compressImageFile(file));
+      }
+      await store.addAmendedDispatch({
+        date: sheetDate,
+        memo: sheetMemo.trim(),
+        images,
+        created_by: profile?.name,
+      });
+      await refresh();
+      notify('수정 배차표가 등록됐어요. 기사님 배차 탭에 바로 표시됩니다.');
+      setSheetMemo('');
+      setSheetFiles([]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '수정 배차표 업로드에 실패했어요.');
+    } finally {
+      setSheetBusy(false);
+    }
+  };
+
+  const confirmDeleteSheet = async (id: string) => {
+    setSheetBusy(true);
+    try {
+      await store.deleteAmendedDispatch(id);
+      await refresh();
+      notify('수정 배차표를 삭제했어요.');
+      setDeletingSheetId(null);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '수정 배차표 삭제에 실패했어요.');
+    } finally {
+      setSheetBusy(false);
     }
   };
 
@@ -116,22 +179,9 @@ export function DispatchAdminPage() {
     <>
       <section className="card">
         <div className="section-head">
-          <h2>새 공지·배차 알림 올리기</h2>
+          <h2>새 공지</h2>
         </div>
         <form onSubmit={handleNoticeSubmit}>
-          <div className="form-row">
-            <label className="field-label" htmlFor="notice-title">
-              공지 제목
-            </label>
-            <input
-              id="notice-title"
-              className="field"
-              type="text"
-              placeholder="예: 1/1(금) 배차표 업로드 완료"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-            />
-          </div>
           <div className="form-row">
             <label className="field-label" htmlFor="notice-body">
               내용
@@ -150,6 +200,140 @@ export function DispatchAdminPage() {
         </form>
       </section>
 
+      <section className="card card-amended-admin">
+        <div className="section-head">
+          <h2>수정 배차표</h2>
+          <span className="count">이미지 업로드 · 최대 폭 1280px JPEG 압축</span>
+        </div>
+        <div className="chip-row" role="group" aria-label="적용 날짜">
+          {[
+            { key: todayStr, label: '오늘' },
+            { key: tomorrowStr, label: '내일' },
+          ].map((option) => (
+            <button
+              key={option.key}
+              type="button"
+              className={`chip${sheetDate === option.key ? ' active' : ''}`}
+              onClick={() => setSheetDate(option.key)}
+            >
+              {option.label} {shortLabel(option.key)}
+            </button>
+          ))}
+        </div>
+        <div className="form-row">
+          <label className="field-label" htmlFor="amended-memo">
+            한 줄 메모 (선택)
+          </label>
+          <input
+            id="amended-memo"
+            className="field"
+            type="text"
+            placeholder="예: 12/31 오전조 05번 차량 변경"
+            value={sheetMemo}
+            onChange={(event) => setSheetMemo(event.target.value)}
+          />
+        </div>
+        <div className="form-row">
+          <label className="field-label" htmlFor="amended-files">
+            수정 배차표 이미지 (여러 장 선택 가능)
+          </label>
+          <input
+            id="amended-files"
+            ref={fileInputRef}
+            className="field amended-file-input"
+            type="file"
+            accept="image/*"
+            multiple
+            onChange={(event) => handleSheetFiles(event.target.files)}
+          />
+          <p className="caption amended-file-info">
+            {sheetFiles.length > 0
+              ? `${sheetFiles.length}장 선택됨 · ${sheetFiles.map((f) => f.name).join(', ')}`
+              : '이미지를 선택하면 자동으로 리사이즈·압축해 저장합니다.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          className="btn btn-brand btn-block"
+          disabled={sheetBusy}
+          onClick={() => void handleSheetUpload()}
+        >
+          {sheetBusy ? '업로드 중…' : '수정 배차표 업로드'}
+        </button>
+
+        <div className="amended-admin-list">
+          <div className="amended-list-head">
+            등록된 수정 배차표 {snapshot.amendedDispatches.length}건
+          </div>
+          {snapshot.amendedDispatches.length === 0 ? (
+            <p className="empty-msg">등록된 수정 배차표가 없어요.</p>
+          ) : (
+            snapshot.amendedDispatches.map((sheet) => {
+              const isDeleting = deletingSheetId === sheet.id;
+              return (
+                <div className="amended-row" key={sheet.id}>
+                  <div className="amended-row-head">
+                    <div className="row-main">
+                      <div className="row-title">
+                        {shortLabel(sheet.date)} 수정 배차표
+                        {sheet.memo ? ` · ${sheet.memo}` : ''}
+                      </div>
+                      <div className="row-sub">
+                        {formatShortDateTime(sheet.created_at)}
+                        {sheet.created_by ? ` · ${sheet.created_by}` : ''}
+                      </div>
+                    </div>
+                    <div className="notice-actions">
+                      {isDeleting ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-fill btn-sm"
+                            disabled={sheetBusy}
+                            onClick={() => setDeletingSheetId(null)}
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-red btn-sm"
+                            disabled={sheetBusy}
+                            onClick={() => void confirmDeleteSheet(sheet.id)}
+                          >
+                            삭제 확인
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-red btn-sm"
+                          onClick={() => setDeletingSheetId(sheet.id)}
+                        >
+                          삭제
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="amended-thumbs">
+                    {sheet.images.map((src, index) => (
+                      <button
+                        key={`${sheet.id}-${index}`}
+                        type="button"
+                        className="amended-thumb-btn"
+                        onClick={() => setZoomSheet(sheet)}
+                        aria-label={`${shortLabel(sheet.date)} 수정 배차표 ${index + 1} 크게 보기`}
+                      >
+                        <img src={src} alt={`${shortLabel(sheet.date)} 수정 배차표 ${index + 1}`} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </section>
+
       <section className="card">
         <div className="section-head">
           <h2>최근 공지</h2>
@@ -165,14 +349,6 @@ export function DispatchAdminPage() {
               return (
                 <div className="list-row notice-row editing" key={notice.id}>
                   <div className="notice-edit">
-                    <input
-                      className="field"
-                      type="text"
-                      aria-label="공지 제목 수정"
-                      placeholder="공지 제목"
-                      value={editTitle}
-                      onChange={(event) => setEditTitle(event.target.value)}
-                    />
                     <textarea
                       className="field"
                       aria-label="공지 내용 수정"
@@ -205,10 +381,8 @@ export function DispatchAdminPage() {
             return (
               <div className="list-row notice-row" key={notice.id}>
                 <div className="row-main">
-                  <div className="row-title">{notice.title}</div>
-                  <div className="row-sub">
-                    {notice.date} · {notice.body}
-                  </div>
+                  <div className="row-title notice-content">{noticeContent(notice)}</div>
+                  <div className="row-sub">{notice.date}</div>
                 </div>
                 <div className="notice-actions">
                   {isDeleting ? (
@@ -319,6 +493,8 @@ export function DispatchAdminPage() {
           />
         )}
       </section>
+
+      <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
     </>
   );
 }

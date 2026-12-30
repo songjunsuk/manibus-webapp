@@ -1,0 +1,200 @@
+// 자동 다음 날 전환 · 정류장별 운행 차량 배치 경계값 단위 테스트
+// 실행: npm run test:auto  (node scripts/test-auto-advance.mjs)
+import { build } from 'esbuild';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tempDir = path.join(root, '.test-tmp');
+mkdirSync(tempDir, { recursive: true });
+const entryFile = path.join(tempDir, 'entry.ts');
+const outFile = path.join(tempDir, 'bundle.mjs');
+
+const join = (rel) => path.join(root, rel).replace(/\\/g, '/');
+writeFileSync(
+  entryFile,
+  [
+    `export * from '${join('src/lib/date.ts')}';`,
+    `export * from '${join('src/lib/activeBuses.ts')}';`,
+    `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
+    `export { buildMyDatesForDriver } from '${join('src/data/seedStore.ts')}';`,
+    `export { ROUTES } from '${join('src/data/routes.ts')}';`,
+  ].join('\n'),
+);
+
+await build({
+  entryPoints: [entryFile],
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  outfile: outFile,
+  logLevel: 'silent',
+});
+
+const mod = await import(pathToFileURL(outFile).href);
+const {
+  resolveAutoDisplayDate,
+  lastTripEndMinutes,
+  parseTripRange,
+  formatClockMinutes,
+  collectRouteTrips,
+  collectActiveBuses,
+  tripMinuteRange,
+  advancePreviewMinute,
+  SEED_DISPATCH,
+  buildMyDatesForDriver,
+  ROUTES,
+} = mod;
+
+const results = [];
+function check(name, cond, extra) {
+  results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra !== undefined && extra !== '' ? ` :: ${extra}` : ''}`);
+}
+const pad = (n) => String(n).padStart(2, '0');
+const dt = (y, m, d, h, mi) => new Date(y, m - 1, d, h, mi, 0, 0);
+
+// ── 1. 송준석 12/30 (오전, 마지막 2회차 09:50~12:10) ──────────────
+const song = SEED_DISPATCH.myDates;
+const songAt = (h, mi) => resolveAutoDisplayDate(song, dt(2026, 12, 30, h, mi));
+check('1-1 12:09 → 12/30 유지', songAt(12, 9).key === '2026-12-30' && songAt(12, 9).autoAdvanced === false, JSON.stringify(songAt(12, 9)));
+check('1-2 12:10 → 12/31 자동 전환', songAt(12, 10).key === '2026-12-31' && songAt(12, 10).autoAdvanced === true, JSON.stringify(songAt(12, 10)));
+check('1-3 23:29 → 12/31 자동 전환', songAt(23, 29).key === '2026-12-31' && songAt(23, 29).autoAdvanced === true, JSON.stringify(songAt(23, 29)));
+check('1-4 05:30 (1회차 출발) → 12/30', songAt(5, 30).key === '2026-12-30', JSON.stringify(songAt(5, 30)));
+check('1-5 07:41 (1회차 종료 후·2회차 전) → 12/30', songAt(7, 41).key === '2026-12-30', JSON.stringify(songAt(7, 41)));
+check('1-6 마지막 종료 시각 12:10 = 730분', lastTripEndMinutes(song.find((d) => d.key === '2026-12-30')) === 12 * 60 + 10);
+
+// ── 2. 24:30 야간 회차 기사 (예: 4회차 22:40~24:30) ──────────────
+const nightDays = [
+  { key: '2026-12-30', label: '12/30', dow: '수', type: '오후', route: '9500번', order: '07', car: '4541호', trips: ['1회차 10:00~12:10', '2회차 14:00~16:00', '3회차 18:00~20:00', '4회차 22:40~24:30'] },
+  { key: '2026-12-31', label: '12/31', dow: '목', type: '오후', route: '9500번', order: '05', car: '4541호', trips: ['4회차 22:40~24:30'] },
+];
+const nightAt = (h, mi) => resolveAutoDisplayDate(nightDays, dt(2026, 12, 30, h, mi));
+check('2-1 24:30 표기 → 1470분 계산', parseTripRange('4회차 22:40~24:30')?.end === 24 * 60 + 30, String(parseTripRange('4회차 22:40~24:30')?.end));
+check('2-2 23:29 야간 근무 중 → 12/30 당일 유지', nightAt(23, 29).key === '2026-12-30' && nightAt(23, 29).autoAdvanced === false, JSON.stringify(nightAt(23, 29)));
+check('2-3 23:59 야간 근무 중 → 12/30 당일 유지', nightAt(23, 59).key === '2026-12-30' && nightAt(23, 59).autoAdvanced === false, JSON.stringify(nightAt(23, 59)));
+check('2-4 22:39 (4회차 출발 전) → 12/30', nightAt(22, 39).key === '2026-12-30', JSON.stringify(nightAt(22, 39)));
+
+// ── 3. 휴무 / 종료 시각 없음 → 오늘 유지 ─────────────────────────
+const offDays = [
+  { key: '2026-12-30', label: '12/30', dow: '수', type: '휴무', route: '9500번', order: '-', car: '-', trips: [] },
+  { key: '2026-12-31', label: '12/31', dow: '목', type: '오전', route: '9500번', order: '01', car: '4559호', trips: ['1회차 05:00~07:10'] },
+];
+check('3-1 오늘 휴무 → 23:59에도 12/30 유지', resolveAutoDisplayDate(offDays, dt(2026, 12, 30, 23, 59)).key === '2026-12-30');
+const noEndDays = [
+  { key: '2026-12-30', label: '12/30', dow: '수', type: '오전', route: '9500번', order: '01', car: '4559호', trips: ['1회차 08:30', '2회차 없음'] },
+  { key: '2026-12-31', label: '12/31', dow: '목', type: '오전', route: '9500번', order: '01', car: '4559호', trips: ['1회차 05:00~07:10'] },
+];
+check('3-2 회차 종료 시각 없음 → 23:59에도 12/30 유지', resolveAutoDisplayDate(noEndDays, dt(2026, 12, 30, 23, 59)).key === '2026-12-30' && lastTripEndMinutes(noEndDays[0]) === null);
+check('3-3 오늘 배차 없음 → 다음 배차일', resolveAutoDisplayDate(song, dt(2026, 12, 28, 12, 0)).key === '2026-12-29');
+
+// ── 4. 150명 전 기사 계정: 각자 본인 trips 마지막 회차 end 기준 ──
+const driverNames = new Set();
+SEED_DISPATCH.dates.forEach((day) => {
+  SEED_DISPATCH.routeOrder.forEach((route) => {
+    const rd = day.routes[route];
+    if (!rd) return;
+    ['오전', '오후'].forEach((shift) => (rd.shifts[shift]?.rows ?? []).forEach((row) => driverNames.add(row.driver)));
+    rd.offDuty.forEach((n) => driverNames.add(n));
+  });
+  day.spOffDuty.forEach((n) => driverNames.add(n));
+});
+let perDriverOk = 0;
+let perDriverFail = [];
+let nightDriversKept = 0;
+let dayDriversAdvanced = 0;
+let offDriversKept = 0;
+driverNames.forEach((name) => {
+  const myDates = name === '송준석' ? SEED_DISPATCH.myDates : buildMyDatesForDriver(name);
+  const todayDay = myDates.find((d) => d.key === '2026-12-30');
+  const nextDay = myDates.find((d) => d.key > '2026-12-30');
+  const lastEnd = lastTripEndMinutes(todayDay);
+  if (!todayDay) {
+    perDriverFail.push(`${name}:12/30 없음`);
+    return;
+  }
+  let ok = true;
+  if (todayDay.type === '휴무' || lastEnd === null) {
+    // 종료 시각이 없으면 23:59에도 오늘 유지
+    const r = resolveAutoDisplayDate(myDates, dt(2026, 12, 30, 23, 59));
+    ok = r.key === '2026-12-30' && r.autoAdvanced === false;
+    if (ok) offDriversKept += 1;
+  } else if (lastEnd >= 1440) {
+    // 24:xx 야간 회차: 23:59까지 당일 유지
+    const r = resolveAutoDisplayDate(myDates, dt(2026, 12, 30, 23, 59));
+    ok = r.key === '2026-12-30' && r.autoAdvanced === false;
+    if (ok) nightDriversKept += 1;
+  } else if (nextDay) {
+    const before = resolveAutoDisplayDate(myDates, new Date(2026, 11, 30, Math.floor((lastEnd - 1) / 60), (lastEnd - 1) % 60));
+    const atEnd = resolveAutoDisplayDate(myDates, new Date(2026, 11, 30, Math.floor(lastEnd / 60), lastEnd % 60));
+    ok = before.key === '2026-12-30' && atEnd.key === nextDay.key && atEnd.autoAdvanced === true;
+    if (ok) dayDriversAdvanced += 1;
+  } else {
+    // 다음 날 배차 데이터가 없으면 당일 유지
+    const r = resolveAutoDisplayDate(myDates, dt(2026, 12, 30, 23, 59));
+    ok = r.key === '2026-12-30' && r.autoAdvanced === false;
+  }
+  if (ok) perDriverOk += 1;
+  else perDriverFail.push(name);
+});
+check(
+  '4-1 150명 전 기사 계정 각자 마지막 회차 종료 기준 동작',
+  driverNames.size === 150 && perDriverOk === 150,
+  `accounts=${driverNames.size} ok=${perDriverOk} nightKept=${nightDriversKept} dayAdvanced=${dayDriversAdvanced} offKept=${offDriversKept} fail=${perDriverFail.slice(0, 8).join(',')}`,
+);
+const leeCheolBeom = buildMyDatesForDriver('이철범');
+check(
+  '4-2 이철범(9500번 오후 4회차 23:00~24:30) 23:29 → 당일 유지',
+  resolveAutoDisplayDate(leeCheolBeom, dt(2026, 12, 30, 23, 29)).key === '2026-12-30',
+  JSON.stringify(leeCheolBeom.find((d) => d.key === '2026-12-30')?.trips),
+);
+const leeSooDong = buildMyDatesForDriver('이수동');
+check(
+  '4-3 다른 기사(이수동 9500번 오전 05:00~06:50, 09:10~11:30) 본인 회차로 생성·11:30 전환',
+  JSON.stringify(leeSooDong.find((d) => d.key === '2026-12-30')?.trips) === JSON.stringify(['1회차 05:00~06:50', '2회차 09:10~11:30']) &&
+    resolveAutoDisplayDate(leeSooDong, dt(2026, 12, 30, 11, 29)).key === '2026-12-30' &&
+    resolveAutoDisplayDate(leeSooDong, dt(2026, 12, 30, 11, 30)).key === '2026-12-31',
+  JSON.stringify(leeSooDong.find((d) => d.key === '2026-12-30')?.trips),
+);
+
+// ── 5. 정류장별 운행 차량 배치 (2026-12-30 23:30 기준) ────────────
+const day30 = SEED_DISPATCH.dates.find((d) => d.key === '2026-12-30');
+check('5-0 formatClockMinutes(1470)=24:30', formatClockMinutes(1470) === '24:30', formatClockMinutes(1470));
+let totalActive = 0;
+const byRoute = {};
+SEED_DISPATCH.routeOrder.forEach((route) => {
+  const trips = collectRouteTrips(day30, route);
+  const data = ROUTES[route];
+  const buses = collectActiveBuses(trips, 23 * 60 + 30, data.upStops, data.downStops, []);
+  byRoute[route] = buses.map((b) => `${b.car}·${b.seq}번·${b.direction}·stop${b.stopIndex}`);
+  totalActive += buses.length;
+  check(`5-1 ${route} 23:30 운행 차량 위치 매핑`, buses.length > 0 && buses.every((b) => b.stopIndex >= 0 && b.stopIndex < (b.direction === 'up' ? data.upStops : data.downStops).filter((s) => s.stops).length), `${buses.length}대 ${byRoute[route].join(' | ')}`);
+});
+check('5-2 4개 노선 합계 13대 (23:30)', totalActive === 13, String(totalActive));
+const b9500 = collectActiveBuses(collectRouteTrips(day30, '9500번'), 23 * 60 + 30, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
+check(
+  '5-3 9500번 23:30 = 4590호·05번(하행), 4721호·06번(하행), 4541호·07번(상행)',
+  b9500.length === 3 &&
+    b9500.some((b) => b.car === '4590호' && b.seq === '05' && b.direction === 'down') &&
+    b9500.some((b) => b.car === '4721호' && b.seq === '06' && b.direction === 'down') &&
+    b9500.some((b) => b.car === '4541호' && b.seq === '07' && b.direction === 'up'),
+  JSON.stringify(b9500.map((b) => ({ car: b.car, seq: b.seq, dir: b.direction, p: Number(b.progress.toFixed(3)), stop: b.stopIndex }))),
+);
+
+// ── 6. 시간표 미리보기 범위 & 순환 ────────────────────────────────
+const range9500 = tripMinuteRange(collectRouteTrips(day30, '9500번'));
+check('6-1 9500번 배차 범위 05:00~24:30', range9500?.min === 300 && range9500?.max === 1470, JSON.stringify(range9500));
+check('6-2 미리보기 마지막을 넘으면 처음으로 순환', advancePreviewMinute(1468, collectRouteTrips(day30, '9500번'), 4) === 300);
+const previewBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 6 * 60, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
+check('6-3 미리보기 06:00 시각에 운행 차량 존재', previewBuses.length > 0, `${previewBuses.length}대`);
+
+// ── 7. 자정 넘김(전날 24:xx 회차) 보조 계산 ──────────────────────
+const prevBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 10, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, collectRouteTrips(day30, '9500번'));
+check('7-1 전날 24:xx 회차가 00:10에도 잡히는지(보조)', prevBuses.some((b) => b.car === '4541호' && b.seq === '07' && b.direction === 'down'), JSON.stringify(prevBuses.map((b) => `${b.car}:${b.direction}`)));
+
+rmSync(tempDir, { recursive: true, force: true });
+
+console.log(results.join('\n'));
+const failed = results.filter((r) => r.startsWith('FAIL '));
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+if (failed.length > 0) process.exit(1);
