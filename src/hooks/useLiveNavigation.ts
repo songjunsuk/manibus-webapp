@@ -25,18 +25,25 @@ export interface NavProgress {
 }
 
 const ARRIVE_THRESHOLD_M = 150;
-const SIM_TICK_MS = 900;
-const SIM_STEPS_PER_SEGMENT = 6;
+/** 데모 재생 틱 간격(ms). 짧을수록 지도 위 버스가 부드럽게 미끄러집니다. */
+const SIM_TICK_MS = 450;
+/** 데모 재생 틱당 이동 거리(m) — 구간 길이에 비례해 틱 수를 정합니다. */
+const SIM_METERS_PER_TICK = 150;
+/** 한 구간(경유 노드 사이)에 배정하는 최대 틱 수 */
+const SIM_MAX_TICKS_PER_SEGMENT = 14;
 
 /**
  * 인앱 실시간 GPS 내비 훅.
  * - `startGps()`: navigator.geolocation.watchPosition 으로 현재 위치 추적
  * - `startSimulation()`: 권한 거부/PC 환경에서도 동작하는 데모 이동 재생(모의 위치)
+ *   `routePath`(전체 노선 노드, 경유 노드 포함)가 있으면 그 폴리라인을 따라 이동하고,
+ *   없으면 실정차 정류장 사이를 직선 보간해 이동합니다.
  * - 가장 가까운 정류장·다음 정류장까지 직선 거리와 도착 알림(150m 이내)을 계산
  */
 export function useLiveNavigation(
   stops: NavStop[],
   onArrive?: (stop: NavStop, index: number) => void,
+  routePath?: GeoPoint[],
 ) {
   const [mode, setMode] = useState<NavMode>('idle');
   const [position, setPosition] = useState<GeoPoint | null>(null);
@@ -143,13 +150,37 @@ export function useLiveNavigation(
     setAccuracy(null);
     setMode('sim');
     arrivedRef.current = new Set([stops[0].id]);
-    setPosition({ lat: stops[0].lat, lng: stops[0].lng });
+
+    // 전체 노선 폴리라인(경유 노드 포함)을 따라 이동. 없으면 실정차 정류장만 잇습니다.
+    const path: GeoPoint[] =
+      routePath && routePath.length >= 2
+        ? routePath.map((p) => ({ lat: p.lat, lng: p.lng }))
+        : stops.map((s) => ({ lat: s.lat, lng: s.lng }));
+
+    interface SimSegment {
+      from: GeoPoint;
+      to: GeoPoint;
+      ticks: number;
+    }
+    const plan: SimSegment[] = [];
+    for (let i = 0; i < path.length - 1; i += 1) {
+      const from = path[i];
+      const to = path[i + 1];
+      const distance = haversineMeters(from, to);
+      const ticks = Math.max(
+        1,
+        Math.min(SIM_MAX_TICKS_PER_SEGMENT, Math.round(distance / SIM_METERS_PER_TICK)),
+      );
+      plan.push({ from, to, ticks });
+    }
+
+    setPosition(path[0]);
     setLastUpdated(Date.now());
 
     let segment = 0;
     let step = 0;
     simTimerRef.current = window.setInterval(() => {
-      if (segment >= stops.length - 1) {
+      if (segment >= plan.length) {
         if (simTimerRef.current !== null) {
           window.clearInterval(simTimerRef.current);
           simTimerRef.current = null;
@@ -157,17 +188,16 @@ export function useLiveNavigation(
         return;
       }
       step += 1;
-      const fraction = Math.min(1, step / SIM_STEPS_PER_SEGMENT);
-      const from = stops[segment];
-      const to = stops[segment + 1];
-      setPosition(interpolatePoint(from, to, fraction));
+      const seg = plan[segment];
+      const fraction = Math.min(1, step / seg.ticks);
+      setPosition(interpolatePoint(seg.from, seg.to, fraction));
       setLastUpdated(Date.now());
       if (fraction >= 1) {
         segment += 1;
         step = 0;
       }
     }, SIM_TICK_MS);
-  }, [clearTimers, stops]);
+  }, [clearTimers, stops, routePath]);
 
   const progress = useMemo<NavProgress>(() => {
     if (mode === 'idle' || !position || stops.length === 0) {

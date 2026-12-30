@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import { Icon } from '../../components/Icons';
+import { RouteLiveMap } from '../../components/RouteLiveMap';
 import { useApp } from '../../context/AppContext';
 import { useLiveNavigation, type NavStop } from '../../hooks/useLiveNavigation';
 import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
@@ -78,9 +79,11 @@ export function RoutePage() {
     [notify],
   );
 
+  // 데모 재생은 전체 노선 폴리라인(경유 노드 포함)을 따라 이동하고, 거리·도착 계산은 실정차 정류장 기준입니다.
   const { progress, startGps, startSimulation, stop } = useLiveNavigation(
     navStops,
     handleArrive,
+    orderedNodes,
   );
 
   const changeRoute = (next: RouteName) => {
@@ -249,6 +252,15 @@ export function RoutePage() {
           )}
         </div>
       </section>
+
+      {/* 실시간 이동 지도 (노선·내비 제어 카드 바로 아래) */}
+      <RouteLiveMap
+        routeLabel={route}
+        direction={direction}
+        nodes={orderedNodes}
+        progress={progress}
+        showPassNodes={showPassNodes}
+      />
 
       {/* 노선 정보 (실제 기준 데이터) */}
       <section className="card">
