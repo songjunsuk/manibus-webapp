@@ -1,0 +1,333 @@
+import { useState, type FormEvent } from 'react';
+import { MonthCalendar } from '../../components/MonthCalendar';
+import { StatusTag } from '../../components/StatusTag';
+import { useApp } from '../../context/AppContext';
+import { parseDateKey, todayKey } from '../../lib/date';
+import type { LeaveKind } from '../../types';
+
+const SUB_KEY = 'manibus.driver.reqsub';
+const MAINT_CATEGORIES = ['브레이크·하체', '타이어', '에어컨·히터', '전기·등화', '기타'];
+const LEAVE_KINDS: LeaveKind[] = ['연차', '휴무', '대체휴무'];
+
+export function RequestsPage() {
+  const { profile, snapshot, store, refresh, notify } = useApp();
+  const [sub, setSub] = useState<'leave' | 'maint'>(() => {
+    try {
+      return sessionStorage.getItem(SUB_KEY) === 'maint' ? 'maint' : 'leave';
+    } catch {
+      return 'leave';
+    }
+  });
+
+  const today = todayKey();
+  const { year: todayYear, month: todayMonth } = parseDateKey(today);
+  const [calYear, setCalYear] = useState(todayYear);
+  const [calMonth, setCalMonth] = useState(todayMonth);
+
+  const [pick, setPick] = useState('');
+  const [kind, setKind] = useState<LeaveKind>('연차');
+  const [reason, setReason] = useState('');
+
+  const [car, setCar] = useState(profile?.fixed_car ?? '4559호');
+  const [category, setCategory] = useState(MAINT_CATEGORIES[2]);
+  const [maintNote, setMaintNote] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (!profile || !snapshot) {
+    return <p className="empty-msg">불러오는 중…</p>;
+  }
+
+  const closedDates = snapshot.closedDates;
+  // 관리자가 선택 날짜를 마감하거나 날짜가 지나면 자동으로 선택 해제된 것으로 취급합니다.
+  const effectivePick = pick && pick >= today && !closedDates[pick] ? pick : '';
+
+  const changeSub = (next: 'leave' | 'maint') => {
+    setSub(next);
+    try {
+      sessionStorage.setItem(SUB_KEY, next);
+    } catch {
+      // 무시
+    }
+  };
+
+  const myLeaves = snapshot.leaves.filter(
+    (item) => item.driver_id === profile.id || item.driver_name === profile.name,
+  );
+  const myMaintenance = snapshot.maintenance.filter(
+    (item) => item.driver_id === profile.id || item.driver_name === profile.name,
+  );
+
+  const handleLeaveSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!effectivePick) {
+      notify('열려 있는 날짜만 신청할 수 있어요.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await store.createLeaveRequest({
+        driver_id: profile.id,
+        driver_name: profile.name,
+        route: profile.route ?? '9500번',
+        date: effectivePick,
+        kind,
+        reason: reason.trim() || '사유 미입력',
+      });
+      await refresh();
+      notify(`${effectivePick} ${kind} 신청을 보냈어요.`);
+      setPick('');
+      setReason('');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '신청에 실패했어요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMaintSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const note = maintNote.trim();
+    if (!note) {
+      notify('증상을 간단히 적어 주세요.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await store.createMaintenanceRequest({
+        driver_id: profile.id,
+        driver_name: profile.name,
+        car: car.trim() || profile.fixed_car || '4559호',
+        category,
+        note,
+        date: today,
+      });
+      await refresh();
+      notify('정비 요청이 접수됐어요.');
+      setMaintNote('');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '접수에 실패했어요.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div className="chip-row">
+        <button
+          type="button"
+          className={`chip${sub === 'leave' ? ' active' : ''}`}
+          onClick={() => changeSub('leave')}
+        >
+          연차·휴무 신청
+        </button>
+        <button
+          type="button"
+          className={`chip${sub === 'maint' ? ' active' : ''}`}
+          onClick={() => changeSub('maint')}
+        >
+          차량 정비 요청
+        </button>
+      </div>
+
+      {sub === 'leave' ? (
+        <>
+          <section className="card">
+            <div className="section-head">
+              <h2>날짜 선택 (열린 날만 신청 가능)</h2>
+              <span className="count">예약형 달력</span>
+            </div>
+            <MonthCalendar
+              mode="driver"
+              today={today}
+              closedDates={closedDates}
+              year={calYear}
+              month={calMonth}
+              selectedDate={effectivePick}
+              onSelectDate={(ds) => {
+                if (ds >= today && !closedDates[ds]) setPick(ds);
+              }}
+              onChangeMonth={(year, month) => {
+                setCalYear(year);
+                setCalMonth(month);
+              }}
+            />
+          </section>
+
+          <section className="card">
+            <div className="section-head">
+              <h2>연차·휴무 신청서</h2>
+            </div>
+            <form onSubmit={handleLeaveSubmit}>
+              <div className="form-row">
+                <div className="selected-date-banner">
+                  <span>선택 날짜</span>
+                  <span
+                    style={{ color: effectivePick ? 'var(--bus-red)' : 'var(--quiet)' }}
+                  >
+                    {effectivePick || '선택 안 됨'}
+                  </span>
+                </div>
+              </div>
+              <div className="form-row">
+                <label className="field-label" htmlFor="leave-kind">
+                  구분
+                </label>
+                <select
+                  id="leave-kind"
+                  className="field"
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value as LeaveKind)}
+                >
+                  {LEAVE_KINDS.map((option) => (
+                    <option key={option} value={option}>
+                      {option}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="form-row">
+                <label className="field-label" htmlFor="leave-reason">
+                  사유
+                </label>
+                <input
+                  id="leave-reason"
+                  className="field"
+                  type="text"
+                  placeholder="예: 개인 사정, 병원 진료"
+                  value={reason}
+                  onChange={(event) => setReason(event.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="btn btn-brand btn-block"
+                disabled={!effectivePick || busy}
+              >
+                {effectivePick
+                  ? `${effectivePick} ${kind} 신청 보내기`
+                  : '위 달력에서 열린 날짜를 선택해 주세요'}
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <div className="section-head">
+              <h2>내 신청 내역</h2>
+              <span className="count">{myLeaves.length}건</span>
+            </div>
+            {myLeaves.length === 0 ? (
+              <p className="empty-msg">아직 신청한 내역이 없어요.</p>
+            ) : (
+              myLeaves.map((item) => (
+                <div className="list-row" key={item.id}>
+                  <div className="row-main">
+                    <div className="row-title">
+                      {item.date} · {item.kind}
+                    </div>
+                    <div className="row-sub">
+                      {item.route} · {item.reason}
+                    </div>
+                  </div>
+                  <div className="row-right">
+                    <StatusTag status={item.status} />
+                  </div>
+                </div>
+              ))
+            )}
+          </section>
+        </>
+      ) : (
+        <>
+          <section className="card">
+            <div className="section-head">
+              <h2>차량 정비 요청하기</h2>
+              <span className="tag tag-neutral">
+                내 고정차 {profile.fixed_car ?? '미지정'}
+              </span>
+            </div>
+            <form onSubmit={handleMaintSubmit}>
+              <div className="form-2col form-row">
+                <div>
+                  <label className="field-label" htmlFor="maint-car">
+                    차량 번호
+                  </label>
+                  <input
+                    id="maint-car"
+                    className="field"
+                    type="text"
+                    value={car}
+                    onChange={(event) => setCar(event.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="maint-cat">
+                    점검 항목
+                  </label>
+                  <select
+                    id="maint-cat"
+                    className="field"
+                    value={category}
+                    onChange={(event) => setCategory(event.target.value)}
+                  >
+                    {MAINT_CATEGORIES.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="form-row">
+                <label className="field-label" htmlFor="maint-note">
+                  증상 메모
+                </label>
+                <textarea
+                  id="maint-note"
+                  className="field"
+                  placeholder="증상이나 이상 소리 등을 적어 주세요"
+                  value={maintNote}
+                  onChange={(event) => setMaintNote(event.target.value)}
+                />
+              </div>
+              <button type="submit" className="btn btn-brand btn-block" disabled={busy}>
+                {busy ? '접수 중…' : '정비팀·관리자에게 요청 접수하기'}
+              </button>
+            </form>
+          </section>
+
+          <section className="card">
+            <div className="section-head">
+              <h2>내 정비 요청 · 대차 현황</h2>
+              <span className="count">{myMaintenance.length}건</span>
+            </div>
+            {myMaintenance.length === 0 ? (
+              <p className="empty-msg">접수한 정비 요청이 없어요.</p>
+            ) : (
+              myMaintenance.map((item) => {
+                const metaLines = [`${item.note} (${item.date})`];
+                if (item.replace_car && item.status !== '완료') {
+                  metaLines.push(`대차 배정: ${item.replace_car}`);
+                }
+                if (item.admin_note) metaLines.push(`관리자 안내: ${item.admin_note}`);
+                return (
+                  <div className="list-row" key={item.id}>
+                    <div className="row-main">
+                      <div className="row-title">
+                        {item.car} · {item.category}
+                      </div>
+                      <div className="row-sub">{metaLines.join(' · ')}</div>
+                    </div>
+                    <div className="row-right">
+                      <StatusTag status={item.status} />
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+        </>
+      )}
+    </>
+  );
+}

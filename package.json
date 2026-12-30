@@ -1,0 +1,25 @@
+{
+  "name": "manibus-webapp",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "마니버스 직원용 배차·10분 전 알람·연차/휴무 신청·정비 요청·노선/내비 안내 PWA",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.47.10",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "5.6.3",
+    "vite": "^6.0.7"
+  }
+}

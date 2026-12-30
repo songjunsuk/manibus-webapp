@@ -1,0 +1,123 @@
+import { useState, type ReactNode } from 'react';
+import { useApp } from '../context/AppContext';
+import { useTheme } from '../hooks/useTheme';
+import { Icon, type IconName } from './Icons';
+import { ProfileModal } from './ProfileModal';
+
+export interface TabDef {
+  id: string;
+  label: string;
+  icon: IconName;
+}
+
+interface AppShellProps {
+  subtitle: string;
+  tabs: TabDef[];
+  activeTab: string;
+  onTabChange: (id: string) => void;
+  children: ReactNode;
+}
+
+export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: AppShellProps) {
+  const { profile, signOut, storeMode } = useApp();
+  const { theme, toggleTheme } = useTheme();
+  const [profileOpen, setProfileOpen] = useState(false);
+
+  return (
+    <>
+      <div className="app">
+        <header className="topbar">
+          <div className="brand">
+            <div className="brand-bus" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="22" height="22">
+                <rect x="7.6" y="15.6" width="1.7" height="3" rx="0.85" fill="#fff" />
+                <rect x="14.7" y="15.6" width="1.7" height="3" rx="0.85" fill="#fff" />
+                <rect x="6" y="4.6" width="12" height="11.6" rx="2.25" fill="#fff" />
+                <rect x="7.6" y="6.9" width="8.8" height="3.8" rx="0.8" fill="#C62828" />
+                <circle cx="9" cy="13.1" r="0.9" fill="#C62828" />
+                <circle cx="15" cy="13.1" r="0.9" fill="#C62828" />
+              </svg>
+            </div>
+            <div className="brand-text">
+              <h1>마니버스</h1>
+              <p>{subtitle}</p>
+            </div>
+          </div>
+
+          <div className="top-actions">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={toggleTheme}
+              aria-label={theme === 'dark' ? '라이트 모드로 전환' : '다크 모드로 전환'}
+              title="테마 전환"
+            >
+              <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setProfileOpen(true)}
+              aria-label="내 정보·비밀번호 변경"
+              title="내 정보·비밀번호 변경"
+            >
+              <Icon name="user" />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                void signOut();
+              }}
+              aria-label="로그아웃"
+              title="로그아웃"
+            >
+              <Icon name="logout" />
+            </button>
+          </div>
+        </header>
+
+        {profile && !profile.password_changed && (
+          <div className="pw-notice" role="note">
+            <Icon name="shield" size={18} />
+            <span>보안을 위해 본인 비밀번호로 변경을 권장합니다 (초기 비밀번호 0000 사용 중)</span>
+            <button
+              type="button"
+              className="btn btn-fill btn-sm"
+              onClick={() => setProfileOpen(true)}
+            >
+              변경
+            </button>
+          </div>
+        )}
+
+        <main>{children}</main>
+
+        <p className="caption app-caption">
+          마니버스 직원용 배차 앱 ·{' '}
+          {storeMode === 'local' ? '로컬 데모 모드(localStorage)' : 'Supabase 연결됨'} · 데이터 기준{' '}
+          <span>매일 오후 2시 배차표 갱신</span>
+        </p>
+      </div>
+
+      <nav className="tabbar" aria-label="하단 메뉴">
+        <div className={`tabbar-inner${tabs.length === 3 ? ' cols-3' : ''}`}>
+          {tabs.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`tab-btn${activeTab === tab.id ? ' active' : ''}`}
+              onClick={() => onTabChange(tab.id)}
+              aria-current={activeTab === tab.id ? 'page' : undefined}
+            >
+              <Icon name={tab.icon} size={20} />
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
+    </>
+  );
+}

@@ -1,0 +1,282 @@
+# 🚌 마니버스 배차 (정식 웹앱 · PWA)
+
+마니버스 직원(기사님·배차/정비 관리자)을 위한 **독립 웹앱(PWA)** 입니다.
+빨간색 마니버스 테마, 모바일 우선, 홈 화면 설치(오프라인·푸시 알림 지원), 라이트/다크 모드를 갖췄습니다.
+
+앞서 검증한 피클 미니앱 프로토타입과 실제 밴드 배차표(`12/29~12/31`)를 기반으로 만들었으며,
+**`.env.local` 없이도 로컬 데모 모드로 즉시 실행**되고, Supabase 키를 넣으면 실서비스 모드로 전환됩니다.
+
+---
+
+## ✨ 주요 기능
+
+| 구분 | 기능 |
+| --- | --- |
+| 로그인 | 아이디 = **이름**(예: `송준석`, `관리자`), 초기 비밀번호 = **0000** · 로그인 후 내 정보에서 비밀번호 변경 · 초기 비밀번호 사용 중이면 변경 권장 배너(차단 없음) |
+| 권한 | `driver` 기사님 / `admin` 배차·정비 관리자 분리 |
+| 배차 | 날짜별 본인 배차(9500번, 순번, 고정차 4559호, 1·2회차), 전 노선(9500·1000·1400·1500) 검색, 예비차 표시(4613·4588·4752·4577) |
+| 10분 전 알람 | 출발 10분 전 알람 스위치 · 브라우저 알림(앱 열려 있을 때) · Web Push(VAPID + Service Worker) 구독 · Supabase Edge Function/Cron 가이드 |
+| 연차·휴무 | 월간 달력에서 열린 날만 선택 → 신청. 관리자가 마감한 날짜·지난 날짜는 취소선 + `마감` 배지로 클릭 불가. 관리자는 같은 달력에서 열림 ↔ 마감 즉시 토글, 승인/반려 시 기사님 화면 즉시 반영 |
+| 정비 | 고정차 기준 정비 요청 접수 → 관리자가 대차 차량번호·메모 입력 후 `대차·점검 중 반영` → 기사님 배차 카드에 `원차 → 대차` 표시 → `정비 완료 알림 보내기` → 기사님 홈 상단 완료 배너 + `확인` 읽음 처리 |
+| 노선·내비 | 상행/하행 정류장 목록(네이버 버스 노선표 스타일) · 앞뒤차 간격 · **네이버 노선표·지도 열기** 단일 버튼 · 정류장 클릭 시 네이버 지도 위치 열기 · **인앱 실시간 GPS 내비**(`watchPosition`, 다음 정류장 직선거리·예상 시간·150m 도착 알림, 데모 이동 재생 폴백) |
+| 공지 | 교육·행정 마감 일정(체크 저장), 배차 공지, 관리자 공지 등록 |
+| PWA | `manifest.webmanifest` · `sw.js` · 192/512/maskable/apple-touch 아이콘 · 오프라인 앱 셸 · 푸시 수신 |
+
+---
+
+## 📁 폴더 구조
+
+```
+manibus-webapp/
+├─ public/
+│  ├─ manifest.webmanifest      PWA 매니페스트
+│  ├─ sw.js                     Service Worker (앱 셸 캐시 · Web Push · 알림 클릭)
+│  ├─ favicon.svg / favicon-32.png
+│  └─ icons/                    icon-192, icon-512, icon-maskable-512, apple-touch-icon
+├─ src/
+│  ├─ main.tsx / App.tsx
+│  ├─ styles/app.css            빨간 테마 · 다크/라이트 · 모바일 우선 스타일
+│  ├─ types/index.ts            도메인 타입
+│  ├─ data/
+│  │  ├─ seedDispatch.ts        실제 밴드 배차표(12/29~12/31) 반영 · 성함 마스킹 유지
+│  │  ├─ seedStore.ts           로컬 데모 기본 데이터 · 데모 직원 목록
+│  │  └─ routes.ts              4개 노선 정류장·대략 좌표·방향 설명
+│  ├─ lib/
+│  │  ├─ supabase.ts            환경변수 있을 때만 Supabase 클라이언트 생성
+│  │  ├─ busApi.ts              노선/앞뒤차 어댑터(모의 ↔ 2단계 BIS/지도 API) + 네이버 URL
+│  │  ├─ notifications.ts       알림 권한 · Web Push 구독 · 로컬 알림
+│  │  ├─ geo.ts                 하버사인 거리 · 예상 시간
+│  │  ├─ date.ts / id.ts
+│  │  └─ store/
+│  │     ├─ types.ts            ManibusStore 인터페이스
+│  │     ├─ localStore.ts       localStorage 기반 데모 저장소
+│  │     ├─ supabaseStore.ts    Supabase Auth·DB·Realtime 저장소
+│  │     └─ index.ts            환경변수에 따라 자동 선택
+│  ├─ hooks/
+│  │  ├─ useLiveNavigation.ts   GPS watchPosition + 데모 이동 재생 훅
+│  │  └─ useTheme.ts
+│  ├─ context/AppContext.tsx    로그인·스냅샷·알람·토스트·비밀번호 변경
+│  ├─ components/               Icons, MonthCalendar, ProfileModal, AppShell, StatusTag
+│  └─ pages/
+│     ├─ LoginPage.tsx
+│     ├─ driver/                DriverApp, DispatchPage, RoutePage, RequestsPage, NoticesPage
+│     └─ admin/                 AdminApp, ApprovalsPage, MaintenancePage, DispatchAdminPage
+├─ supabase/
+│  ├─ schema.sql                테이블 8종 + 보조 함수 + RLS + Realtime + 기본 데이터
+│  ├─ cron.sql                  pg_cron + pg_net 매분 스케줄 예시
+│  └─ functions/dispatch-alarm/index.ts   출발 10분 전 Web Push 발송 Edge Function
+├─ .env.example
+├─ index.html
+├─ package.json / tsconfig.json / vite.config.ts
+└─ README.md / COMPANY_PROPOSAL.md
+```
+
+---
+
+## ① 로컬 실행 방법 (환경변수 없이 바로 데모)
+
+> 요구 사항: **Node.js 20 이상**, npm
+
+```bash
+cd manibus-webapp
+npm install
+npm run dev          # http://localhost:5173
+```
+
+- `.env.local` 이 없으면 자동으로 **로컬 데모 모드(localStorage)** 로 동작합니다.
+- 프로덕션 빌드 · PWA(서비스 워커) 확인:
+
+```bash
+npm run build        # tsc --noEmit && vite build → dist/
+npm run preview      # http://localhost:4173 (HTTPS 아님 → 일부 브라우저 알림/설치 제한)
+```
+
+### 테스트 로그인 (로컬 데모 모드)
+
+| 아이디(이름) | 비밀번호 | 역할 |
+| --- | --- | --- |
+| **송준석** | **0000** | 9500번 기사님 · 고정차 4559호 |
+| **관리자** (또는 `배차관리자`) | **0000** | 배차·정비 관리자 |
+| **이\*동** | **0000** | 데모용 샘플 기사님 (배차 명단 마스킹 그대로) |
+
+- 로그인 화면의 `테스트 로그인` 버튼을 누르면 바로 로그인됩니다.
+- 로그인 후 상단 **내 정보(사람 아이콘)** 에서 비밀번호를 `0000` → 새 비밀번호로 변경할 수 있습니다.
+  로컬 모드에서는 `localStorage`(`manibus.v1.passwords`)에 저장됩니다.
+- 초기 비밀번호(0000)를 쓰는 동안에는 화면 상단에 „보안을 위해 본인 비밀번호로 변경을 권장합니다” 안내 배너만 표시됩니다(강제 아님).
+
+### 데모 시나리오
+
+1. `송준석 / 0000` 로그인 → **배차** 탭에서 12/30 배차 카드(대차 4613호 포함), 10분 전 알람 스위치, 전 노선 배차표·예비차, 검색 확인
+2. **노선·내비** 탭 → `네이버 노선표·지도 열기`, 정류장 클릭, `실시간 GPS 내비 시작`(권한 허용) 또는 `데모 이동 재생`(PC에서도 동작)
+3. **신청** 탭 → 달력에서 열린 날짜 선택 → 연차 신청 / **차량 정비 요청** 접수
+4. 로그아웃 → `관리자 / 0000` 로그인 → **승인·마감** 탭에서 승인/반려 및 날짜 마감 토글 → **정비 관리** 탭에서 대차 반영/완료 알림 → **배차·공지** 탭에서 공지 등록
+5. 다시 `송준석 / 0000` 로그인 → 승인 결과·마감 반영·배차 카드 대차 표시·정비 완료 배너(`확인`) 확인
+
+> 같은 브라우저의 다른 탭에서 두 계정을 동시에 열어 두면 `storage` 이벤트로 변경이 바로 반영됩니다.
+> 한 탭에서 로그아웃 후 다시 로그인하면 로그인 시점의 최신 데이터를 불러옵니다.
+
+### 스크립트
+
+| 명령 | 설명 |
+| --- | --- |
+| `npm run dev` | 개발 서버 (Vite, port 5173) |
+| `npm run typecheck` | TypeScript 타입 검사만 |
+| `npm run build` | 타입 검사 + 프로덕션 빌드 → `dist/` |
+| `npm run preview` | 빌드 결과 미리보기 (port 4173) |
+
+---
+
+## ② Supabase(무료) 연동
+
+1. [supabase.com](https://supabase.com) 에서 새 프로젝트를 만듭니다(Region: `Northeast Asia (Seoul)` 권장).
+2. **SQL Editor** 에서 [`supabase/schema.sql`](supabase/schema.sql) 전체를 실행합니다.
+   - `profiles`, `dispatches`, `route_reserves`, `closed_dates`, `leave_requests`, `maintenance_requests`, `notices`, `deadlines`, `push_subscriptions`
+   - `resolve_login_email(이름)` · `mark_password_changed()` · `mark_maintenance_read(id)` 함수, RLS 정책, Realtime 게시 포함
+3. **Authentication → Providers → Email** 을 활성화(기본)하고, **Users → Add user** 로 직원 계정을 만듭니다.
+   - 이메일은 `사번소문자@manibus.app` 규칙을 권장합니다. 예) `m-09503@manibus.app`, `m-00001@manibus.app`
+   - 초기 비밀번호는 `0000` (이메일 자동 확인 옵션은 켜 둔 상태 권장)
+   - 가입 시 트리거가 `profiles` 에 기본 행을 만들고, 아래 SQL로 이름·역할을 정리합니다.
+
+```sql
+-- 기사님 예시 (아이디 = 이름 '송준석')
+update public.profiles
+   set name = '송준석', role = 'driver', route = '9500번', fixed_car = '4559호'
+ where employee_no = 'M-09503';
+
+-- 관리자 예시 (아이디 = 이름 '관리자')
+update public.profiles
+   set name = '관리자', role = 'admin'
+ where employee_no = 'M-00001';
+```
+
+4. 프로젝트 루트에 `.env.local` 을 만들고 [`/.env.example`](.env.example) 을 참고해 값을 넣습니다.
+
+```bash
+cp .env.example .env.local
+# VITE_SUPABASE_URL=https://xxxx.supabase.co
+# VITE_SUPABASE_ANON_KEY=eyJ...
+# VITE_VAPID_PUBLIC_KEY=...   (선택 · 백그라운드 푸시용)
+```
+
+5. `npm run dev` 로 다시 실행하면 로그인 화면에 **Supabase 연결됨** 배지가 뜹니다.
+   - 로그인: 입력한 이름을 `resolve_login_email(이름)` 로 이메일로 찾아 `signInWithPassword` 호출
+   - 비밀번호 변경: 현재 비밀번호 확인 → `auth.updateUser({ password })` → `mark_password_changed()`
+   - `service_role key` 는 **절대** `VITE_*` 환경변수에 넣지 마세요. (anon key만 클라이언트에 노출)
+
+### 배차표 데이터 넣기
+
+`dispatches` 테이블에 날짜·노선·순번·기사님·차량·근무구분·시간을 한 줄씩 적재합니다.
+예시 한 줄:
+
+```sql
+insert into public.dispatches
+  (service_date, route, order_no, driver_id, driver_name, car, shift, time_range, first_start, trips, note)
+select
+  '2026-12-30', '9500번', '03', p.id, '송준석', '4559호', '오전', '05:30~12:10', '05:30',
+  '["1회차 05:30~07:40","2회차 09:50~12:10"]'::jsonb,
+  '예비차 4613호 · 정비휴차 카톡 공지방 확인'
+from public.profiles p
+where p.name = '송준석';
+```
+
+- 다른 기사님 성함은 밴드 배차표와 동일하게 `이*동` 처럼 **마스킹된 상태로** 넣습니다.
+- `dispatches` 가 비어 있으면 앱은 자동으로 시드 배차표(`src/data/seedDispatch.ts`)를 보여 줍니다.
+- 현재 시드 원본은 `src/data/seedDispatch.ts` 이며, 밴드 배차표가 갱신되면 이 파일을 교체하거나 DB에 적재하세요.
+
+### 출발 10분 전 백그라운드 푸시 (선택)
+
+1. VAPID 키 생성: `npx web-push generate-vapid-keys`
+   - 공개키 → `.env.local` 의 `VITE_VAPID_PUBLIC_KEY` (Vercel 배포 시에도 동일)
+   - 비공개키 → Supabase 시크릿
+2. Edge Function 배포:
+
+```bash
+supabase functions deploy dispatch-alarm --no-verify-jwt
+supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:dispatch@manibus.example
+```
+
+3. [`supabase/cron.sql`](supabase/cron.sql) 의 `<PROJECT-REF>`, `<SERVICE_ROLE_KEY>` 를 채워 SQL Editor 에서 실행
+   → pg_cron 이 매분 `dispatch-alarm` 을 호출해 출발 10분 전인 기사님에게 Web Push 발송
+4. 기사님이 앱에서 알람 스위치를 켜면 `push_subscriptions` 에 구독이 저장됩니다.
+   - VAPID 가 없으면 앱이 **열려 있을 때만** 로컬 타이머로 알림이 울립니다.
+   - iOS 는 홈 화면에 설치한 PWA(16.4+)에서만 Web Push 가 동작합니다.
+
+---
+
+## ③ GitHub Pages 배포 (현재 기본 배포)
+
+- 저장소: https://github.com/songjunsuk/manibus-webapp
+- 배포 주소: https://songjunsuk.github.io/manibus-webapp/
+- `main` 브랜치에 push 하면 `.github/workflows/deploy-pages.yml` 이 자동으로 `npm ci && npm run build` 후 Pages 로 배포합니다.
+- 하위 경로(`/manibus-webapp/`) 배포에 맞춰 `vite.config.ts` 의 `base` 기본값이 `/manibus-webapp/` 입니다. 루트 경로(Vercel 등)로 배포할 때는 환경변수 `VITE_BASE=/` 를 지정하세요.
+- Supabase 키를 넣으려면 GitHub 저장소 Settings → Secrets and variables → **Actions** → Variables 에 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, (선택) `VITE_VAPID_PUBLIC_KEY` 를 추가하면 워크플로 빌드에 자동으로 주입됩니다.
+
+---
+
+## ④ Vercel(무료) 배포
+
+1. 이 `manibus-webapp/` 폴더를 GitHub 저장소에 올립니다.
+2. [vercel.com](https://vercel.com) → **Add New Project** → 저장소 Import
+3. 설정:
+   - Framework Preset: **Vite**
+   - Build Command: `npm run build`
+   - Output Directory: `dist`
+   - Install Command: `npm install`
+4. **Environment Variables** 에 `.env.local` 과 같은 값 입력 (`VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, 선택 `VITE_VAPID_PUBLIC_KEY`, 루트 배포용 `VITE_BASE=/`)
+5. Deploy → `https://<프로젝트>.vercel.app` 발급 (HTTPS 자동 → PWA 설치·서비스 워커·알림 동작)
+6. (선택) Project Settings → Domains 에서 회사 도메인 연결
+
+> 서비스 워커(`sw.js`)는 **프로덕션 빌드에서만** 등록됩니다. `npm run preview` 또는 Vercel 배포 주소에서 홈 화면 설치를 확인하세요.
+> Vercel Hobby 플랜은 비상업적 사용 조건이므로, 회사 명의로 상시 운영할 때는 Pro($20/월) 또는 회사 계정 사용을 검토하세요.
+
+### 홈 화면 설치(PWA)
+
+- **Android Chrome**: 주소창 메뉴 → `앱 설치` / `홈 화면에 추가`
+- **iPhone Safari**: 공유 버튼 → `홈 화면에 추가` (iOS 16.4+ 에서 푸시 알림 지원)
+
+---
+
+## ④ 로드맵
+
+### 2단계 — 실시간 데이터 연동
+- `src/lib/busApi.ts` 의 `busApi` 를 `createRealBusApi({ bisServiceKey, kakaoRestKey, tmapAppKey })` 로 교체
+  - **공공데이터포털 TAGO 버스위치정보(BIS)**: 노선별 실시간 버스 위치·도착 예정 정보
+  - **카카오모빌리티 / 티맵 API**: 정밀 노선 형상·구간별 교통 소요시간 → 앞뒤차 간격·정류장 혼잡도 계산
+  - **네이버 지도**: 공식 버스 노선 API 는 없으므로 현재처럼 `https://map.naver.com/p/search/9500번버스` **딥링크**로 노선표·지도 열기 용도만 사용
+- 정류장 정밀 ID·좌표를 BIS 정류소 목록으로 치환 (현재 좌표는 **대략 좌표(예시)** 임을 화면에 명시)
+- 밴드 배차표(매일 오후 2시) 자동 수집·`dispatches` 적재 (Edge Function + Cron 또는 관리자 업로드 화면)
+- 관리자용 배차표 업로드/편집 화면, 동명이인 계정 처리(사번 보조 로그인), 비밀번호 초기화
+
+### 3단계 — 앱스토어 출시
+- **Android**: Bubblewrap(TWA) 또는 Capacitor 로 Play Store 등록 (PWA 그대로 래핑)
+- **iOS**: Capacitor 래퍼 + APNs 푸시 설정 후 App Store 등록
+- 앱 내 공지 푸시, 관리자 통계(승인률·정비 처리 시간), 근태/운행 일지 연동
+
+---
+
+## 💰 예상 운영 비용
+
+| 항목 | 무료 범위 | 실운영 시 |
+| --- | --- | --- |
+| Supabase | Free $0 (DB 500MB, MAU 50k, Edge Function 호출 500k/월) | Pro $25/월 (백업·트래픽 여유) |
+| Vercel | Hobby $0 (개인/비상업) | Pro $20/월 (회사 상시 운영 시) |
+| 도메인 | - | 약 1.5~3만원/년 |
+| Web Push (VAPID) | $0 | $0 |
+| 공공데이터 BIS | 무료 (트래픽 제한) | 무료 |
+| 카카오모빌리티/티맵 | 무료 쿼터 | 사용량 초과 시 종량제 |
+| 앱스토어(3단계) | - | Google Play $25 1회 · Apple Developer $99/년 |
+
+**1단계(현재) 총 운영비**: 무료 범위 내 **월 0원** (회사 도메인만 구입 시 연 1.5~3만원).
+**실서비스 전환 후**: 대략 **월 $25~45 (약 3.5~6.5만원) + 도메인**.
+
+---
+
+## 🔐 데이터 · 개인정보 원칙
+
+- 다른 기사님 성함은 `이*동`처럼 **`*` 마스킹 유지** (원본 배차표 그대로).
+- 정비 담당자 개인 전화번호 등 민감 정보는 시드·앱에 포함하지 않았습니다.
+- 기사님은 **본인 배차·신청·정비**만, 관리자는 전체 관리 권한 (RLS 로 서버에서도 강제).
+- 노선 정류장 좌표는 **대략 좌표(예시)** 이며 UI 에서도 „대략 좌표(예시)”로 표시합니다.
+- `VITE_SUPABASE_ANON_KEY` 는 공개되어도 RLS 로 보호되지만, `service_role` 키는 서버(Edge Function/Vercel 서버)에만 둡니다.
+
+회사 제안용 요약 문서는 [`COMPANY_PROPOSAL.md`](COMPANY_PROPOSAL.md) 를 참고하세요.

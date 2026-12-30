@@ -1,0 +1,495 @@
+import { SEED_DISPATCH } from '../../data/seedDispatch';
+import { INITIAL_PASSWORD } from '../../data/seedStore';
+import {
+  dateKeyToDow,
+  formatShortDateTime,
+  shortLabel,
+} from '../date';
+import { getSupabase } from '../supabase';
+import type {
+  DispatchData,
+  DispatchRow,
+  LeaveKind,
+  LeaveRequest,
+  LeaveStatus,
+  MaintenanceRequest,
+  MaintStatus,
+  MyDay,
+  Notice,
+  Profile,
+  PushSubscriptionPayload,
+  RouteName,
+} from '../../types';
+import type {
+  AppSnapshot,
+  CreateLeaveInput,
+  CreateMaintenanceInput,
+  CreateNoticeInput,
+  MaintenancePatch,
+  ManibusStore,
+} from './types';
+
+interface ProfileRecord {
+  id: string;
+  name: string;
+  employee_no: string;
+  phone: string | null;
+  role: string;
+  route: string | null;
+  fixed_car: string | null;
+  password_changed: boolean | null;
+}
+
+interface DispatchRecord {
+  service_date: string;
+  route: string;
+  order_no: string | null;
+  driver_id: string | null;
+  driver_name: string;
+  car: string | null;
+  shift: string;
+  time_range: string | null;
+  first_start: string | null;
+  trips: string[] | null;
+  note: string | null;
+  updated_at: string | null;
+}
+
+interface ReserveRecord {
+  route: string;
+  car: string;
+}
+
+interface ClosedDateRecord {
+  date: string;
+}
+
+interface LeaveRecord {
+  id: string;
+  driver_id: string;
+  driver_name: string;
+  route: string;
+  date: string;
+  kind: string;
+  reason: string;
+  status: string;
+  admin_note: string | null;
+  created_at: string;
+  updated_at: string | null;
+}
+
+interface MaintRecord {
+  id: string;
+  driver_id: string;
+  driver_name: string;
+  car: string;
+  category: string;
+  note: string;
+  date: string;
+  status: string;
+  replace_car: string | null;
+  admin_note: string | null;
+  unread_for_driver: boolean | null;
+  updated_at: string | null;
+  created_at: string | null;
+}
+
+interface NoticeRecord {
+  id: string;
+  published_on: string | null;
+  title: string;
+  body: string | null;
+  created_at: string | null;
+}
+
+interface DeadlineRecord {
+  id: string;
+  title: string;
+  due_date: string;
+  description: string | null;
+}
+
+function assertOk(error: { message: string } | null, action: string): void {
+  if (error) throw new Error(`${action} 실패: ${error.message}`);
+}
+
+function mapProfile(row: ProfileRecord): Profile {
+  return {
+    id: row.id,
+    name: row.name,
+    employee_no: row.employee_no,
+    phone: row.phone ?? undefined,
+    role: row.role === 'admin' ? 'admin' : 'driver',
+    route: (row.route as RouteName | null) ?? undefined,
+    fixed_car: row.fixed_car ?? undefined,
+    password_changed: Boolean(row.password_changed),
+  };
+}
+
+function mapLeave(row: LeaveRecord): LeaveRequest {
+  return {
+    id: row.id,
+    driver_id: row.driver_id,
+    driver_name: row.driver_name,
+    route: row.route,
+    date: row.date.slice(0, 10),
+    kind: row.kind as LeaveKind,
+    reason: row.reason,
+    status: row.status as LeaveStatus,
+    admin_note: row.admin_note,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+  };
+}
+
+function mapMaint(row: MaintRecord): MaintenanceRequest {
+  return {
+    id: row.id,
+    driver_id: row.driver_id,
+    driver_name: row.driver_name,
+    car: row.car,
+    category: row.category,
+    note: row.note,
+    date: row.date.slice(0, 10),
+    status: row.status as MaintStatus,
+    replace_car: row.replace_car ?? '',
+    admin_note: row.admin_note ?? '',
+    unread_for_driver: Boolean(row.unread_for_driver),
+    updated_at: row.updated_at ?? row.created_at ?? '',
+    created_at: row.created_at,
+  };
+}
+
+function mapNotice(row: NoticeRecord): Notice {
+  const day = row.published_on
+    ? shortLabel(row.published_on.slice(0, 10))
+    : row.created_at
+      ? formatShortDateTime(row.created_at).split(' ')[0]
+      : '';
+  return {
+    id: row.id,
+    date: day,
+    title: row.title,
+    body: row.body ?? '',
+    created_at: row.created_at,
+  };
+}
+
+function buildDispatchData(
+  records: DispatchRecord[],
+  profile: Profile,
+  reserveRows: ReserveRecord[],
+): DispatchData {
+  // DB가 비어 있는 새 Supabase 프로젝트에서는 데모 시드 배차표를 보여 준다.
+  if (records.length === 0) {
+    return {
+      ...SEED_DISPATCH,
+      myDates: profile.role === 'driver' ? SEED_DISPATCH.myDates : [],
+      source: '시드 데이터 (Supabase dispatches 비어 있음)',
+    };
+  }
+
+  const reserves: Record<string, string> = { ...SEED_DISPATCH.reserves };
+  reserveRows.forEach((row) => {
+    reserves[row.route] = row.car;
+  });
+
+  const byDate: Record<string, DispatchRow[]> = {};
+  const myDatesMap = new Map<string, MyDay>();
+  let latestUpdate = '';
+
+  records.forEach((rec) => {
+    const dateKey = rec.service_date.slice(0, 10);
+    if (rec.updated_at && rec.updated_at > latestUpdate) latestUpdate = rec.updated_at;
+
+    if (rec.shift === '오전' || rec.shift === '오후') {
+      const row: DispatchRow = {
+        route: rec.route,
+        order: rec.order_no ?? '-',
+        driver: rec.driver_name,
+        car: rec.car ?? '-',
+        shift: rec.shift,
+        time: rec.time_range ?? '',
+      };
+      if (!byDate[dateKey]) byDate[dateKey] = [];
+      byDate[dateKey].push(row);
+    }
+
+    const isMine =
+      (rec.driver_id !== null && rec.driver_id === profile.id) ||
+      rec.driver_name === profile.name;
+    if (profile.role === 'driver' && isMine) {
+      myDatesMap.set(dateKey, {
+        key: dateKey,
+        label: shortLabel(dateKey),
+        dow: dateKeyToDow(dateKey),
+        type: rec.shift,
+        route: rec.route,
+        order: rec.order_no ?? '-',
+        car: rec.car ?? '-',
+        firstStart: rec.first_start ? rec.first_start.slice(0, 5) : undefined,
+        trips: Array.isArray(rec.trips) ? rec.trips : [],
+        note: rec.note ?? '',
+      });
+    }
+  });
+
+  const myDates = Array.from(myDatesMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  return {
+    updatedAt: latestUpdate ? formatShortDateTime(latestUpdate) : SEED_DISPATCH.updatedAt,
+    source: 'Supabase dispatches',
+    reserves,
+    myDates,
+    byDate,
+  };
+}
+
+export function createSupabaseStore(): ManibusStore {
+  async function fetchProfileById(userId: string): Promise<Profile | null> {
+    const sb = getSupabase();
+    const { data, error } = await sb.from('profiles').select('*').eq('id', userId).maybeSingle();
+    if (error || !data) return null;
+    return mapProfile(data as ProfileRecord);
+  }
+
+  async function resolveLoginEmail(name: string): Promise<string | null> {
+    const sb = getSupabase();
+    const { data, error } = await sb.rpc('resolve_login_email', { p_name: name });
+    if (error || !data) return null;
+    return String(data);
+  }
+
+  return {
+    mode: 'supabase',
+
+    async signIn(identifier: string, password: string): Promise<Profile> {
+      const sb = getSupabase();
+      const key = identifier.trim();
+      let email = key;
+      if (!key.includes('@')) {
+        const resolved = await resolveLoginEmail(key);
+        if (!resolved) throw new Error('등록되지 않은 이름이에요. 예: 송준석, 관리자');
+        email = resolved;
+      }
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error || !data.user) throw new Error('이름 또는 비밀번호가 일치하지 않아요.');
+      const profile = await fetchProfileById(data.user.id);
+      if (!profile) {
+        await sb.auth.signOut();
+        throw new Error('직원 프로필을 찾을 수 없어요. 관리자에게 문의해 주세요.');
+      }
+      return profile;
+    },
+
+    async signOut(): Promise<void> {
+      await getSupabase().auth.signOut();
+    },
+
+    async restoreSession(): Promise<Profile | null> {
+      const sb = getSupabase();
+      const { data } = await sb.auth.getSession();
+      const user = data.session?.user;
+      if (!user) return null;
+      return fetchProfileById(user.id);
+    },
+
+    async changePassword(
+      profile: Profile,
+      currentPassword: string,
+      nextPassword: string,
+    ): Promise<Profile> {
+      const sb = getSupabase();
+      const email = await resolveLoginEmail(profile.name);
+      if (email) {
+        const { error: verifyError } = await sb.auth.signInWithPassword({
+          email,
+          password: currentPassword,
+        });
+        if (verifyError) throw new Error('현재 비밀번호가 일치하지 않아요.');
+      }
+      const { error } = await sb.auth.updateUser({ password: nextPassword });
+      assertOk(error, '비밀번호 변경');
+      const { error: markError } = await sb.rpc('mark_password_changed');
+      if (markError) console.warn('[manibus] password_changed 표시 실패:', markError.message);
+      return { ...profile, password_changed: nextPassword !== INITIAL_PASSWORD };
+    },
+
+    async fetchSnapshot(profile: Profile): Promise<AppSnapshot> {
+      const sb = getSupabase();
+      const [dispatchRes, reserveRes, closedRes, leaveRes, maintRes, noticeRes, deadlineRes] =
+        await Promise.all([
+          sb.from('dispatches').select('*').order('service_date', { ascending: true }),
+          sb.from('route_reserves').select('route, car'),
+          sb.from('closed_dates').select('date'),
+          sb.from('leave_requests').select('*').order('created_at', { ascending: false }),
+          sb.from('maintenance_requests').select('*').order('created_at', { ascending: false }),
+          sb.from('notices').select('*').order('created_at', { ascending: false }),
+          sb.from('deadlines').select('*').eq('active', true).order('due_date', { ascending: true }),
+        ]);
+
+      const firstError = [
+        dispatchRes.error,
+        reserveRes.error,
+        closedRes.error,
+        leaveRes.error,
+        maintRes.error,
+        noticeRes.error,
+        deadlineRes.error,
+      ].find(Boolean);
+      if (firstError) {
+        throw new Error(`데이터를 불러오지 못했어요: ${firstError.message}`);
+      }
+
+      const closedDates: Record<string, boolean> = {};
+      ((closedRes.data ?? []) as ClosedDateRecord[]).forEach((row) => {
+        closedDates[row.date.slice(0, 10)] = true;
+      });
+
+      const leaves = ((leaveRes.data ?? []) as LeaveRecord[]).map(mapLeave);
+      const maintenance = ((maintRes.data ?? []) as MaintRecord[]).map(mapMaint);
+      const notices = ((noticeRes.data ?? []) as NoticeRecord[]).map(mapNotice);
+      const deadlines = ((deadlineRes.data ?? []) as DeadlineRecord[]).map((row) => ({
+        id: row.id,
+        title: row.title,
+        due: row.due_date.slice(0, 10),
+        desc: row.description ?? '',
+      }));
+
+      return {
+        dispatch: buildDispatchData(
+          (dispatchRes.data ?? []) as DispatchRecord[],
+          profile,
+          (reserveRes.data ?? []) as ReserveRecord[],
+        ),
+        closedDates,
+        leaves,
+        maintenance,
+        notices,
+        deadlines,
+      };
+    },
+
+    async setClosedDate(date: string, closed: boolean, closedBy: string): Promise<void> {
+      const sb = getSupabase();
+      if (closed) {
+        const { error } = await sb
+          .from('closed_dates')
+          .upsert({ date, closed_by: closedBy }, { onConflict: 'date' });
+        assertOk(error, '휴무 날짜 마감');
+      } else {
+        const { error } = await sb.from('closed_dates').delete().eq('date', date);
+        assertOk(error, '휴무 날짜 열기');
+      }
+    },
+
+    async createLeaveRequest(input: CreateLeaveInput): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.from('leave_requests').insert({
+        driver_id: input.driver_id,
+        driver_name: input.driver_name,
+        route: input.route,
+        date: input.date,
+        kind: input.kind,
+        reason: input.reason,
+        status: '대기',
+      });
+      assertOk(error, '연차·휴무 신청');
+    },
+
+    async updateLeaveStatus(id: string, status: LeaveStatus, adminNote?: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb
+        .from('leave_requests')
+        .update({
+          status,
+          admin_note: adminNote ?? null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', id);
+      assertOk(error, '신청 처리');
+    },
+
+    async createMaintenanceRequest(input: CreateMaintenanceInput): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.from('maintenance_requests').insert({
+        driver_id: input.driver_id,
+        driver_name: input.driver_name,
+        car: input.car,
+        category: input.category,
+        note: input.note,
+        date: input.date,
+        status: '접수',
+        replace_car: '',
+        admin_note: '',
+        unread_for_driver: false,
+      });
+      assertOk(error, '정비 요청 접수');
+    },
+
+    async updateMaintenance(id: string, patch: MaintenancePatch): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb
+        .from('maintenance_requests')
+        .update({ ...patch, updated_at: new Date().toISOString() })
+        .eq('id', id);
+      assertOk(error, '정비 요청 처리');
+    },
+
+    async markMaintenanceRead(id: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.rpc('mark_maintenance_read', { p_id: id });
+      assertOk(error, '정비 완료 알림 확인');
+    },
+
+    async createNotice(input: CreateNoticeInput): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.from('notices').insert({
+        title: input.title,
+        body: input.body,
+      });
+      assertOk(error, '공지 등록');
+    },
+
+    async savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.from('push_subscriptions').upsert(
+        {
+          user_id: userId,
+          endpoint: sub.endpoint,
+          p256dh: sub.p256dh,
+          auth: sub.auth,
+          alarm_enabled: sub.alarm_enabled,
+          lead_minutes: sub.lead_minutes,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'endpoint' },
+      );
+      assertOk(error, '알람 구독 저장');
+    },
+
+    subscribe(profile: Profile, onChange: () => void): () => void {
+      const sb = getSupabase();
+      const tables = [
+        'leave_requests',
+        'maintenance_requests',
+        'closed_dates',
+        'notices',
+        'dispatches',
+        'route_reserves',
+        'deadlines',
+      ];
+      let channel = sb.channel(`manibus-realtime-${profile.id}-${Date.now()}`);
+      tables.forEach((table) => {
+        channel = channel.on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table },
+          () => onChange(),
+        );
+      });
+      channel.subscribe();
+      return () => {
+        void sb.removeChannel(channel);
+      };
+    },
+  };
+}

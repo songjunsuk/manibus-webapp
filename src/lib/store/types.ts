@@ -1,0 +1,93 @@
+import type {
+  Deadline,
+  DispatchData,
+  LeaveKind,
+  LeaveRequest,
+  LeaveStatus,
+  MaintenanceRequest,
+  MaintStatus,
+  Notice,
+  Profile,
+  PushSubscriptionPayload,
+} from '../../types';
+
+export type StoreMode = 'local' | 'supabase';
+
+/** 화면이 한 번에 받아 쓰는 스냅샷 */
+export interface AppSnapshot {
+  dispatch: DispatchData;
+  closedDates: Record<string, boolean>;
+  leaves: LeaveRequest[];
+  maintenance: MaintenanceRequest[];
+  notices: Notice[];
+  deadlines: Deadline[];
+}
+
+export interface CreateLeaveInput {
+  driver_id: string;
+  driver_name: string;
+  route: string;
+  date: string;
+  kind: LeaveKind;
+  reason: string;
+}
+
+export interface CreateMaintenanceInput {
+  driver_id: string;
+  driver_name: string;
+  car: string;
+  category: string;
+  note: string;
+  date: string;
+}
+
+export interface MaintenancePatch {
+  status?: MaintStatus;
+  replace_car?: string;
+  admin_note?: string;
+  unread_for_driver?: boolean;
+}
+
+export interface CreateNoticeInput {
+  title: string;
+  body: string;
+}
+
+/**
+ * 로컬(데모) 저장소와 Supabase 저장소가 공유하는 인터페이스.
+ * - `local`: localStorage 기반 즉시 실행 (환경변수 없이 데모)
+ * - `supabase`: Supabase Auth + Postgres + Realtime
+ */
+export interface ManibusStore {
+  readonly mode: StoreMode;
+
+  // 인증
+  signIn(identifier: string, password: string): Promise<Profile>;
+  signOut(): Promise<void>;
+  restoreSession(): Promise<Profile | null>;
+  changePassword(profile: Profile, currentPassword: string, nextPassword: string): Promise<Profile>;
+
+  // 데이터
+  fetchSnapshot(profile: Profile): Promise<AppSnapshot>;
+
+  // 날짜 마감 (관리자)
+  setClosedDate(date: string, closed: boolean, closedBy: string): Promise<void>;
+
+  // 연차·휴무
+  createLeaveRequest(input: CreateLeaveInput): Promise<void>;
+  updateLeaveStatus(id: string, status: LeaveStatus, adminNote?: string): Promise<void>;
+
+  // 정비·대차
+  createMaintenanceRequest(input: CreateMaintenanceInput): Promise<void>;
+  updateMaintenance(id: string, patch: MaintenancePatch): Promise<void>;
+  markMaintenanceRead(id: string): Promise<void>;
+
+  // 공지
+  createNotice(input: CreateNoticeInput): Promise<void>;
+
+  // 웹 푸시 구독
+  savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void>;
+
+  // 실시간 변경 알림(다른 탭/세션 변경 시 콜백)
+  subscribe(profile: Profile, onChange: () => void): () => void;
+}
