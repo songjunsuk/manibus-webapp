@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { addMonths, pad2, parseDateKey } from '../lib/date';
+import { getHoliday } from '../lib/holidays';
 import { MAX_LEAVE_PER_DAY } from '../types';
 import { Icon } from './Icons';
 
@@ -56,10 +57,12 @@ export function MonthCalendar({
     const isClosed = Boolean(closedDates[ds]);
     const count = leaveCounts?.[ds] ?? 0;
     const isFull = count >= maxPerDay; // 10명 도달 → 자동 마감
+    const holiday = getHoliday(ds);
 
     let cls = 'cal-cell';
     if (dow === 0) cls += ' sun';
     if (dow === 6) cls += ' sat';
+    if (holiday) cls += ' holiday';
     if (mode === 'driver') cls += ' cal-cell-leave';
 
     let statusText = '';
@@ -112,7 +115,7 @@ export function MonthCalendar({
         className={cls}
         disabled={disabled}
         aria-disabled={disabled || undefined}
-        aria-label={`${month}월 ${day}일 ${ariaState}`}
+        aria-label={`${month}월 ${day}일 ${holiday ? `${holiday.name} 공휴일 ` : ''}${ariaState}`}
         onClick={() => {
           if (disabled) return;
           if (mode === 'driver') onSelectDate?.(ds);
@@ -120,6 +123,11 @@ export function MonthCalendar({
         }}
       >
         <span className="c-num">{day}</span>
+        {holiday && (
+          <span className="c-holiday" title={`${holiday.name} (공휴일 · 절수당 참고)`}>
+            {holiday.short}
+          </span>
+        )}
         {!isPast && (
           <span className="c-count">
             {count}/{maxPerDay}
@@ -206,6 +214,10 @@ export function MonthCalendar({
             </span>
           </>
         )}
+        <span>
+          <i className="legend-dot holiday-dot" />
+          공휴일(빨간 날 · 절수당 참고)
+        </span>
       </div>
     </div>
   );

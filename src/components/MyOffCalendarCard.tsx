@@ -19,11 +19,21 @@ import {
   writeStoredOffAnchor,
   type OffDayInfo,
 } from '../lib/offCycle';
+import {
+  HOLIDAY_NOTE,
+  countHolidaysInMonth,
+  getHoliday,
+  hasOfficialTable,
+  holidayDetailText,
+} from '../lib/holidays';
 import { Icon } from './Icons';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const MIN_YEAR = 2026;
 const MIN_MONTH = 12;
+/** 달력 탐색 상한 (적어도 2027년 12월까지는 열어 둔다) */
+const MIN_MAX_YEAR = 2027;
+const MIN_MAX_MONTH = 12;
 
 function compareYm(aYear: number, aMonth: number, bYear: number, bMonth: number): number {
   if (aYear !== bYear) return aYear - bYear;
@@ -57,11 +67,11 @@ export function MyOffCalendarCard() {
   );
   const anchor = resolution.anchor;
 
-  // 탐색 범위: 2026년 12월 ~ 2027년 6월 (오늘이 더 뒤면 오늘 + 12개월까지)
+  // 탐색 범위: 2026년 12월 ~ 2027년 12월 (오늘이 더 뒤면 오늘 + 12개월까지)
   const maxYm = useMemo(() => {
     const plus12 = addMonths(todayParts.year, todayParts.month, 12);
-    if (compareYm(plus12.year, plus12.month, 2027, 6) > 0) return plus12;
-    return { year: 2027, month: 6 };
+    if (compareYm(plus12.year, plus12.month, MIN_MAX_YEAR, MIN_MAX_MONTH) > 0) return plus12;
+    return { year: MIN_MAX_YEAR, month: MIN_MAX_MONTH };
   }, [todayParts.year, todayParts.month]);
 
   const [year, setYear] = useState(todayParts.year);
@@ -88,6 +98,8 @@ export function MyOffCalendarCard() {
     () => summarizeOffMonth(year, month, dayOptions),
     [year, month, dayOptions],
   );
+  const holidayDays = useMemo(() => countHolidaysInMonth(year, month), [year, month]);
+  const lunarTableMissing = year >= 2028 && !hasOfficialTable(year);
 
   if (!profile || !snapshot) return null;
 
@@ -138,6 +150,7 @@ export function MyOffCalendarCard() {
     const dow = (firstDow + day - 1) % 7;
     const info = getOffDayInfo(ds, dayOptions);
     const lines = offDayDetailLines(info);
+    const holiday = getHoliday(ds);
     const isToday = ds === today;
     const isSelected = selected === ds;
 
@@ -150,6 +163,7 @@ export function MyOffCalendarCard() {
     let cls = 'off-cell';
     if (dow === 0) cls += ' sun';
     if (dow === 6) cls += ' sat';
+    if (holiday) cls += ' holiday';
     if (isToday) cls += ' today';
     if (isSelected) cls += ' selected';
     if (tone) cls += ` ${tone}`;
@@ -187,16 +201,28 @@ export function MyOffCalendarCard() {
       );
     }
 
+    const cellAria = [
+      holiday ? `${holiday.name} 공휴일` : '',
+      lines.length > 0 ? lines.join(', ') : '휴무·연차 없음',
+    ]
+      .filter(Boolean)
+      .join(', ');
+
     cells.push(
       <button
         key={ds}
         type="button"
         className={cls}
-        aria-label={`${month}월 ${day}일 ${lines.length > 0 ? lines.join(', ') : '휴무·연차 없음'}`}
+        aria-label={`${month}월 ${day}일 ${cellAria}`}
         aria-pressed={isSelected}
         onClick={() => setSelected((prev) => (prev === ds ? '' : ds))}
       >
         <span className="off-num">{day}</span>
+        {holiday && (
+          <span className="off-holiday-tag" title={`${holiday.name} (공휴일 · 절수당 참고)`}>
+            {holiday.short}
+          </span>
+        )}
         {badgeNodes.length > 0 && <span className="off-badges">{badgeNodes}</span>}
       </button>,
     );
@@ -208,12 +234,17 @@ export function MyOffCalendarCard() {
   if (selected) {
     const selInfo: OffDayInfo = getOffDayInfo(selected, dayOptions);
     const lines = offDayDetailLines(selInfo);
+    const selHoliday = getHoliday(selected);
+    const detailParts = [
+      ...(selHoliday ? [holidayDetailText(selHoliday)] : []),
+      ...lines,
+    ];
     selectedDetail = (
       <>
         <strong>
           {shortLabel(selected)} ({dateKeyToDow(selected)})
         </strong>
-        <span>{lines.length > 0 ? lines.join(' · ') : '휴무·연차 없음'}</span>
+        <span>{detailParts.length > 0 ? detailParts.join(' · ') : '휴무·연차 없음'}</span>
       </>
     );
   }
@@ -276,6 +307,9 @@ export function MyOffCalendarCard() {
         <span>
           대기 <b>{summary.pendingDays}일</b>
         </span>
+        <span>
+          공휴일 <b>{holidayDays}일</b>
+        </span>
       </div>
 
       <div className="off-detail" role="status" aria-live="polite">
@@ -299,7 +333,17 @@ export function MyOffCalendarCard() {
           <i className="legend-dot" style={{ background: 'var(--amber)' }} />
           승인 대기
         </span>
+        <span>
+          <i className="legend-dot holiday-dot" />
+          공휴일(절수당 참고)
+        </span>
       </div>
+      <p className="off-holiday-note">🎌 {HOLIDAY_NOTE}</p>
+      {lunarTableMissing && (
+        <p className="off-holiday-note">
+          ℹ️ {year}년은 양력 고정 공휴일만 자동 표시 중 — 음력 명절·대체공휴일은 공식 월력요항 발표 후 추가됩니다.
+        </p>
+      )}
 
       <div className="off-anchor">
         <label className="field-label" htmlFor="off-anchor-date">

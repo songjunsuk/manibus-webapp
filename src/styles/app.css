@@ -2008,6 +2008,24 @@ html[data-theme='dark'] .off-chip.is-me {
   font-weight: 800;
 }
 
+/* ── 공휴일 · 근로자의 날(절수당 참고) 강조 ───────────────── */
+.cal-cell.holiday .c-num { color: var(--red) !important; font-weight: 800; }
+.cal-cell.holiday.selected .c-num { color: #ffffff !important; }
+.cal-cell.holiday.disabled .c-num { color: var(--faint) !important; }
+.cal-cell .c-holiday {
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--red);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cal-cell.selected .c-holiday { color: #ffffff; }
+.cal-cell.disabled .c-holiday { color: var(--faint); }
+.cal-cell.cal-cell-leave.holiday { min-height: 64px; }
+.legend-dot.holiday-dot { background: transparent; border: 1.5px solid var(--red); }
+
 /* ── 수정 배차표 (관리자 업로드 · 기사 확대 보기) ─────────── */
 .amended-card .count {
   max-width: 65%;
@@ -2262,6 +2280,23 @@ main::-webkit-scrollbar-button, .app::-webkit-scrollbar-button, .app-shell::-web
 .off-cell .off-num { font-size: 13.5px; font-weight: 700; line-height: 1.1; }
 .off-cell.sun:not(.tone-rose):not(.tone-blue):not(.tone-green):not(.tone-amber) .off-num { color: var(--red); }
 .off-cell.sat:not(.tone-rose):not(.tone-blue):not(.tone-green):not(.tone-amber) .off-num { color: var(--blue); }
+.off-cell.holiday .off-num { color: var(--red) !important; font-weight: 800; }
+.off-cell .off-holiday-tag {
+  font-size: 8px;
+  font-weight: 800;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--red);
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.off-holiday-note {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--quiet);
+}
 .off-cell.tone-rose { background: var(--rose-bg); }
 .off-cell.tone-blue { background: var(--blue-bg); }
 .off-cell.tone-green { background: var(--green-bg); }
