@@ -251,7 +251,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         )}
       </section>
 
-      <section className="card">
+      <section className="card card-dispatch">
         <div className="section-head">
           <h2>전체 노선 배차표{cur ? ` (${cur.label})` : ''}</h2>
           <span className="count">{snapshot.dispatch.updatedAt} 기준</span>

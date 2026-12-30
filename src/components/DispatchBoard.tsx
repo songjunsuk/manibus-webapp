@@ -83,7 +83,7 @@ function ShiftBlock({
   if (rows.length === 0) return null;
   const tc = detail.tripLabels.length;
   const gridStyle = {
-    gridTemplateColumns: `26px 44px minmax(0, 1fr) repeat(${tc}, minmax(0, 52px))`,
+    gridTemplateColumns: `20px 36px minmax(0, 1fr) repeat(${tc}, minmax(0, 44px))`,
   } as CSSProperties;
 
   return (

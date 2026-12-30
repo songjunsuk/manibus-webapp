@@ -116,7 +116,7 @@ export function DispatchAdminPage() {
         )}
       </section>
 
-      <section className="card">
+      <section className="card card-dispatch">
         <div className="section-head">
           <h2>전 노선 배차 현황</h2>
           <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
