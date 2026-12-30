@@ -1,0 +1,194 @@
+// 3근 1휴(4일 주기) 정기휴무 + 휴무·연차 신청/승인 자동 반영 단위 테스트
+// 실행: node scripts/test-off-cycle.mjs  (npm run test:off)
+import { build } from 'esbuild';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tempDir = path.join(root, '.test-tmp-off');
+mkdirSync(tempDir, { recursive: true });
+const entryFile = path.join(tempDir, 'entry.ts');
+const outFile = path.join(tempDir, 'bundle.mjs');
+const join = (rel) => path.join(root, rel).replace(/\\/g, '/');
+
+writeFileSync(
+  entryFile,
+  [
+    `export * from '${join('src/lib/offCycle.ts')}';`,
+    `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
+    `export { createLocalStore, countLeavesForDate } from '${join('src/lib/store/localStore.ts')}';`,
+    `export { todayKey } from '${join('src/lib/date.ts')}';`,
+  ].join('\n'),
+);
+
+await build({
+  entryPoints: [entryFile],
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  outfile: outFile,
+  logLevel: 'silent',
+});
+
+// localStorage 모의 (localStore 테스트용)
+const memStore = {};
+globalThis.localStorage = {
+  getItem: (k) => (Object.prototype.hasOwnProperty.call(memStore, k) ? memStore[k] : null),
+  setItem: (k, v) => {
+    memStore[k] = String(v);
+  },
+  removeItem: (k) => {
+    delete memStore[k];
+  },
+};
+
+const mod = await import(pathToFileURL(outFile).href);
+const {
+  OFF_CYCLE_DAYS,
+  offAnchorStorageKey,
+  dateKeyToUtcDay,
+  isOffCycleDate,
+  inferAnchorFromDispatch,
+  isDispatchConfirmedOff,
+  resolveOffAnchor,
+  getOffDayInfo,
+  summarizeOffMonth,
+  offDayDetailLines,
+  shortLeaveKind,
+  readStoredOffAnchor,
+  writeStoredOffAnchor,
+  SEED_DISPATCH,
+  createLocalStore,
+} = mod;
+
+const results = [];
+function check(name, cond, extra) {
+  results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra !== undefined && extra !== '' ? ` :: ${extra}` : ''}`);
+}
+
+// ── 1. 4일 주기 계산 ──────────────────────────────────────────────
+check('1-1 주기 상수 4일', OFF_CYCLE_DAYS === 4);
+check('1-2 12/29 기준 → 12/25 (과거) 정확', isOffCycleDate('2026-12-29', '2026-12-25'));
+check('1-3 12/29 기준 → 12/29 당일', isOffCycleDate('2026-12-29', '2026-12-29'));
+check('1-4 12/29 기준 → 1/2', isOffCycleDate('2026-12-29', '2027-01-02'));
+check('1-5 12/29 기준 → 1/6', isOffCycleDate('2026-12-29', '2027-01-06'));
+check('1-6 12/29 기준 → 1/10', isOffCycleDate('2026-12-29', '2027-01-10'));
+check('1-7 12/29 기준 → 12/30 아님', !isOffCycleDate('2026-12-29', '2026-12-30'));
+check('1-8 12/29 기준 → 12/31 아님', !isOffCycleDate('2026-12-29', '2026-12-31'));
+check('1-9 12/29 기준 → 1/1 아님', !isOffCycleDate('2026-12-29', '2027-01-01'));
+check('1-10 12/29 기준 → 1/3 아님', !isOffCycleDate('2026-12-29', '2027-01-03'));
+check(
+  '1-11 UTC 일수 차 (12/29→1/2 = 4일)',
+  dateKeyToUtcDay('2027-01-02') - dateKeyToUtcDay('2026-12-29') === 4,
+  String(dateKeyToUtcDay('2027-01-02') - dateKeyToUtcDay('2026-12-29')),
+);
+check('1-12 잘못된 날짜키는 null', dateKeyToUtcDay('2026-02-30') === null && dateKeyToUtcDay('abc') === null);
+check('1-13 기준일 없으면 정기휴무 없음', !isOffCycleDate(null, '2027-01-02') && !isOffCycleDate('', '2027-01-02'));
+
+// ── 2. 1월 정기휴무 일수 (12/29 기준 → 1/2,6,10,14,18,22,26,30 = 8일) ──
+const baseOpts = {
+  anchor: '2026-12-29',
+  driverName: '송준석',
+  dates: SEED_DISPATCH.dates,
+  myLeaves: [],
+};
+const jan = summarizeOffMonth(2027, 1, baseOpts);
+check('2-1 2027년 1월 정기휴무 8일', jan.regularDays === 8, JSON.stringify(jan));
+const dec = summarizeOffMonth(2026, 12, baseOpts);
+check('2-2 2026년 12월 정기휴무 8일 (12/1,5,9,13,17,21,25,29)', dec.regularDays === 8, JSON.stringify(dec));
+check('2-3 1/2 상세 = 3근1휴 정기휴무', offDayDetailLines(getOffDayInfo('2027-01-02', baseOpts)).includes('3근1휴 정기휴무'));
+
+// ── 3. 기준일 자동 추정 / 미설정 ─────────────────────────────────
+check('3-1 송준석 기본 기준일 2026-12-29', JSON.stringify(resolveOffAnchor('송준석', SEED_DISPATCH.dates, undefined)) === JSON.stringify({ anchor: '2026-12-29', source: 'default' }));
+check('3-2 배차표 추정: 나경재(12/29·12/30 휴무) → 최근 12/30', inferAnchorFromDispatch('나경재', SEED_DISPATCH.dates) === '2026-12-30', String(inferAnchorFromDispatch('나경재', SEED_DISPATCH.dates)));
+check('3-3 배차표 추정: SP 근무자 이철범(12/29) → 12/29', inferAnchorFromDispatch('이철범', SEED_DISPATCH.dates) === '2026-12-29');
+check('3-4 12/29 고정 휴무 없는 타 기사(김현) 미설정 → 기준일 없음', JSON.stringify(resolveOffAnchor('김현', SEED_DISPATCH.dates, undefined)) === JSON.stringify({ anchor: null, source: 'none' }));
+const kim = summarizeOffMonth(2027, 1, { anchor: null, driverName: '김현', dates: SEED_DISPATCH.dates, myLeaves: [] });
+check('3-5 타 기사 미설정 시 1월 정기휴무 0일', kim.regularDays === 0, JSON.stringify(kim));
+check('3-6 김현은 배차표 확정 휴무 없음', !isDispatchConfirmedOff('김현', SEED_DISPATCH.dates, '2026-12-29'));
+check('3-7 배차표 확정 휴무: 송준석 12/29', isDispatchConfirmedOff('송준석', SEED_DISPATCH.dates, '2026-12-29'));
+check('3-8 배차표 확정 휴무: 송준석 12/30 없음', !isDispatchConfirmedOff('송준석', SEED_DISPATCH.dates, '2026-12-30'));
+const song129 = getOffDayInfo('2026-12-29', baseOpts);
+check('3-9 송준석 12/29 상세에 배차표 확정 포함', offDayDetailLines(song129).includes('3근1휴 정기휴무 (배차표 확정)'), offDayDetailLines(song129).join(','));
+
+// ── 4. 기준일 저장/변경/해제 ─────────────────────────────────────
+check('4-1 저장 키 형식 manibus.offcycle.<이름>', offAnchorStorageKey('송준석') === 'manibus.offcycle.송준석');
+check('4-2 저장 전 읽기 undefined', readStoredOffAnchor('김현') === undefined);
+writeStoredOffAnchor('김현', '2027-01-05');
+check('4-3 저장 후 읽기', readStoredOffAnchor('김현') === '2027-01-05');
+const kimSet = resolveOffAnchor('김현', SEED_DISPATCH.dates, readStoredOffAnchor('김현'));
+check('4-4 기준일 변경 적용', kimSet.anchor === '2027-01-05' && kimSet.source === 'saved');
+check('4-5 기준일 1/5이면 1/9·1/13 정기휴무, 1/6 아님', isOffCycleDate(kimSet.anchor, '2027-01-09') && isOffCycleDate(kimSet.anchor, '2027-01-13') && !isOffCycleDate(kimSet.anchor, '2027-01-06'));
+const kimJan = summarizeOffMonth(2027, 1, { anchor: kimSet.anchor, driverName: '김현', dates: SEED_DISPATCH.dates, myLeaves: [] });
+check('4-6 기준일 1/5 → 1월 정기휴무 8일 (1,5,9,13,17,21,25,29)', kimJan.regularDays === 8, JSON.stringify(kimJan));
+writeStoredOffAnchor('김현', '');
+const kimCleared = resolveOffAnchor('김현', SEED_DISPATCH.dates, readStoredOffAnchor('김현'));
+check('4-7 해제 시 기준일 없음', kimCleared.anchor === null && kimCleared.source === 'none');
+check('4-8 송준석은 직접 해제해도 정기휴무 0', resolveOffAnchor('송준석', SEED_DISPATCH.dates, '').anchor === null);
+check('4-9 송준석 직접 변경 우선', resolveOffAnchor('송준석', SEED_DISPATCH.dates, '2027-01-03').anchor === '2027-01-03');
+check('4-10 구분 짧은 이름', shortLeaveKind('대체휴무') === '대체' && shortLeaveKind('연차') === '연차');
+
+// ── 5. 신청(대기)·승인·반려·취소 반영 (localStore 실제 흐름) ─────
+createLocalStore(); // 1회성 clean 시드 실행
+const store = createLocalStore();
+const songProfile = { id: 'u-driver-song', name: '송준석' };
+const myLeavesNow = () => JSON.parse(memStore['manibus.v1.leaves'] || '[]');
+const optsAt = (dateKey, anchor = '2026-12-29') => ({
+  anchor,
+  driverName: '송준석',
+  dates: SEED_DISPATCH.dates,
+  myLeaves: myLeavesNow().filter((l) => l.driver_id === songProfile.id || l.driver_name === songProfile.name),
+});
+const dPending = '2027-01-14';
+const dReject = '2027-01-19';
+const dCancel = '2027-02-16';
+
+await store.createLeaveRequest({ driver_id: songProfile.id, driver_name: songProfile.name, route: '9500번', date: dPending, kind: '연차', reason: '테스트' });
+let info = getOffDayInfo(dPending, optsAt(dPending));
+check('5-1 신청 직후 대기로 표시', info.pending.length === 1 && info.approved.length === 0, JSON.stringify(offDayDetailLines(info)));
+check('5-2 대기 상세 문구', offDayDetailLines(info).includes('연차 승인 대기'));
+let sum = summarizeOffMonth(2027, 1, optsAt('2027-01-14'));
+check('5-3 1월 요약: 대기 1일', sum.pendingDays === 1 && sum.approvedDays === 0, JSON.stringify(sum));
+
+const pendingId = myLeavesNow().find((l) => l.date === dPending).id;
+await store.updateLeaveStatus(pendingId, '승인');
+info = getOffDayInfo(dPending, optsAt(dPending));
+check('5-4 승인 후 승인으로 반영·대기 해제', info.approved.length === 1 && info.pending.length === 0 && info.approved[0].kind === '연차', JSON.stringify(offDayDetailLines(info)));
+check('5-5 승인 상세 문구', offDayDetailLines(info).includes('연차 승인됨'));
+sum = summarizeOffMonth(2027, 1, optsAt('2027-01-14'));
+check('5-6 1월 요약: 승인 1일·대기 0일', sum.approvedDays === 1 && sum.pendingDays === 0, JSON.stringify(sum));
+
+await store.createLeaveRequest({ driver_id: songProfile.id, driver_name: songProfile.name, route: '9500번', date: dReject, kind: '휴무', reason: '테스트' });
+const rejectId = myLeavesNow().find((l) => l.date === dReject).id;
+await store.updateLeaveStatus(rejectId, '반려');
+info = getOffDayInfo(dReject, optsAt(dReject));
+check('5-7 반려는 달력에 표시하지 않음', info.approved.length === 0 && info.pending.length === 0 && offDayDetailLines(info).length === 0, JSON.stringify(offDayDetailLines(info)));
+
+await store.createLeaveRequest({ driver_id: songProfile.id, driver_name: songProfile.name, route: '9500번', date: dCancel, kind: '휴무', reason: '테스트' });
+const cancelId = myLeavesNow().find((l) => l.date === dCancel).id;
+info = getOffDayInfo(dCancel, optsAt(dCancel, '2026-12-29'));
+check('5-8 취소 전 대기 표시', info.pending.length === 1);
+await store.cancelLeaveRequest(cancelId, songProfile);
+info = getOffDayInfo(dCancel, optsAt(dCancel));
+check('5-9 취소 후 달력에서 제거', info.pending.length === 0 && info.approved.length === 0);
+const feb = summarizeOffMonth(2027, 2, optsAt(dCancel));
+check('5-10 2월 요약 대기 0일', feb.pendingDays === 0 && feb.approvedDays === 0, JSON.stringify(feb));
+
+// ── 6. 정기휴무 + 승인 겹침 ──────────────────────────────────────
+const overlapInfo = {
+  key: '2027-01-14',
+  regular: true,
+  dispatchOff: false,
+  approved: [{ id: 'x', driver_id: 'u-driver-song', driver_name: '송준석', route: '9500번', date: '2027-01-14', kind: '연차', reason: '', status: '승인', created_at: '' }],
+  pending: [],
+};
+const overlapLines = offDayDetailLines(overlapInfo);
+check('6-1 정기휴무 + 연차 승인 둘 다 상세 표시', overlapLines.includes('3근1휴 정기휴무') && overlapLines.includes('연차 승인됨'), overlapLines.join(','));
+
+rmSync(tempDir, { recursive: true, force: true });
+
+console.log(results.join('\n'));
+const failed = results.filter((r) => r.startsWith('FAIL '));
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+if (failed.length > 0) process.exit(1);

@@ -24,6 +24,8 @@
   --green-bg: #e6f4ea;
   --blue: #185abc;
   --blue-bg: #e8f0fe;
+  --rose: #be123c;
+  --rose-bg: #ffe4e6;
   --naver: #03c75a;
   --shadow: 0 8px 28px rgb(0 0 0 / 0.14);
 }
@@ -50,6 +52,8 @@ html[data-theme='dark'] {
   --green-bg: rgb(129 201 149 / 0.14);
   --blue: #8ab4f8;
   --blue-bg: rgb(138 180 248 / 0.14);
+  --rose: #fda4af;
+  --rose-bg: rgb(253 164 175 / 0.16);
   --naver: #03c75a;
   --shadow: 0 8px 28px rgb(0 0 0 / 0.42);
 }
@@ -71,11 +75,15 @@ body {
   word-break: keep-all;
   overflow-wrap: break-word;
   -webkit-tap-highlight-color: transparent;
+  /* 단일 스크롤 컨테이너(document) 유지 + 스크롤바 완전 숨김 */
+  overscroll-behavior-y: contain;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
 }
 
 body {
   min-height: 100dvh;
-  padding-bottom: calc(84px + env(safe-area-inset-bottom));
+  padding-bottom: 0;
 }
 
 button,
@@ -119,7 +127,11 @@ svg.glyph {
 .app {
   max-width: 720px;
   margin: 0 auto;
-  padding: 12px 16px 24px;
+  padding: 12px 16px 0;
+}
+/* 스크롤 컨텐츠(하단 탭 바와 분리): 마지막 카드·스크롤 끝이 탭 바를 절대 가리지 않게 */
+.app-content {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom));
 }
 
 /* ── Header ─────────────────────────────────────────────── */
@@ -1273,6 +1285,7 @@ html[data-theme='dark'] .stop-line {
 }
 
 /* ── Bottom tab bar ─────────────────────────────────────── */
+/* 스크롤 영역과 완전 분리: 화면 맨 아래에 항상 최상단으로 고정 */
 .tabbar {
   position: fixed;
   left: 0;
@@ -1280,8 +1293,10 @@ html[data-theme='dark'] .stop-line {
   bottom: 0;
   background: var(--card);
   box-shadow: 0 -1px 12px rgb(0 0 0 / 0.06);
-  padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
-  z-index: 20;
+  padding: 6px 10px max(12px, env(safe-area-inset-bottom));
+  z-index: 60;
+  overscroll-behavior-y: contain;
+  touch-action: manipulation;
 }
 .tabbar-inner {
   max-width: 720px;
@@ -1304,6 +1319,7 @@ html[data-theme='dark'] .stop-line {
   color: var(--quiet);
   font-size: 11px;
   font-weight: 600;
+  touch-action: manipulation;
 }
 .tab-btn.active {
   color: var(--text);
@@ -1315,7 +1331,7 @@ html[data-theme='dark'] .stop-line {
   position: fixed;
   inset: 0;
   background: rgb(0 0 0 / 0.45);
-  z-index: 50;
+  z-index: 80;
   display: none;
   align-items: flex-end;
   justify-content: center;
@@ -1424,7 +1440,7 @@ html[data-theme='dark'] .stop-line {
   transition:
     opacity 180ms ease-out,
     transform 180ms ease-out;
-  z-index: 60;
+  z-index: 90;
   max-width: calc(100vw - 32px);
   text-align: center;
   line-height: 1.35;
@@ -2207,7 +2223,129 @@ html[data-theme='dark'] .leave-cancel-note {
   color: var(--accent);
 }
 
-/* ── 스크롤바 화살표·버튼 숨김 (스크롤 시 위/아래 화살표 제거) ── */
-html, body, * { scrollbar-width: none; -ms-overflow-style: none; }
-*::-webkit-scrollbar { display: none; width: 0; height: 0; }
-*::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+/* ── 모든 스크롤 컨테이너에서 스크롤바·화살표 완전 숨김 ── */
+html, body, #root, main, .app, .app-shell, .app-content, * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+html::-webkit-scrollbar, body::-webkit-scrollbar, #root::-webkit-scrollbar,
+main::-webkit-scrollbar, .app::-webkit-scrollbar, .app-shell::-webkit-scrollbar,
+.app-content::-webkit-scrollbar, *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; background: transparent !important; }
+html::-webkit-scrollbar-track, body::-webkit-scrollbar-track, #root::-webkit-scrollbar-track,
+main::-webkit-scrollbar-track, .app::-webkit-scrollbar-track, .app-shell::-webkit-scrollbar-track,
+.app-content::-webkit-scrollbar-track, *::-webkit-scrollbar-track { display: none !important; width: 0 !important; height: 0 !important; background: transparent !important; }
+html::-webkit-scrollbar-thumb, body::-webkit-scrollbar-thumb, #root::-webkit-scrollbar-thumb,
+main::-webkit-scrollbar-thumb, .app::-webkit-scrollbar-thumb, .app-shell::-webkit-scrollbar-thumb,
+.app-content::-webkit-scrollbar-thumb, *::-webkit-scrollbar-thumb { display: none !important; width: 0 !important; height: 0 !important; background: transparent !important; }
+html::-webkit-scrollbar-button, body::-webkit-scrollbar-button, #root::-webkit-scrollbar-button,
+main::-webkit-scrollbar-button, .app::-webkit-scrollbar-button, .app-shell::-webkit-scrollbar-button,
+.app-content::-webkit-scrollbar-button, *::-webkit-scrollbar-button { display: none !important; width: 0 !important; height: 0 !important; background: transparent !important; }
+
+/* ── 내 근무·휴무 캘린더 (3근 1휴 + 휴무·연차 신청·승인 반영) ── */
+.off-card .section-head h2 { font-size: 15.5px; line-height: 1.3; }
+.off-grid { gap: 4px; }
+.off-cell {
+  min-height: 62px;
+  border-radius: 12px;
+  background: var(--fill);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 2px;
+  padding: 4px 1px 3px;
+  color: var(--text);
+  width: 100%;
+  border: 1px solid transparent;
+}
+.off-cell.blank { background: transparent; border-color: transparent; pointer-events: none; }
+.off-cell .off-num { font-size: 13.5px; font-weight: 700; line-height: 1.1; }
+.off-cell.sun:not(.tone-rose):not(.tone-blue):not(.tone-green):not(.tone-amber) .off-num { color: var(--red); }
+.off-cell.sat:not(.tone-rose):not(.tone-blue):not(.tone-green):not(.tone-amber) .off-num { color: var(--blue); }
+.off-cell.tone-rose { background: var(--rose-bg); }
+.off-cell.tone-blue { background: var(--blue-bg); }
+.off-cell.tone-green { background: var(--green-bg); }
+.off-cell.tone-amber { background: var(--amber-bg); border: 1px dashed var(--amber); }
+.off-cell.today { box-shadow: inset 0 0 0 2px var(--bus-red); }
+.off-cell.selected { box-shadow: inset 0 0 0 2px var(--key); }
+.off-cell.today.selected { box-shadow: inset 0 0 0 2px var(--key); }
+.off-badges { display: flex; flex-direction: column; align-items: center; gap: 1.5px; width: 100%; }
+.off-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  padding: 1px 3px;
+  border-radius: 5px;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.off-badge.regular { background: var(--rose); color: #ffffff; }
+.off-badge.approved-leave { background: var(--blue); color: #ffffff; }
+.off-badge.approved-off { background: var(--green); color: #ffffff; }
+html[data-theme='dark'] .off-badge.regular,
+html[data-theme='dark'] .off-badge.approved-leave,
+html[data-theme='dark'] .off-badge.approved-off { color: #111214; }
+.off-badge.pending {
+  flex-direction: column;
+  gap: 0;
+  padding: 0 3px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px dashed var(--amber);
+  font-size: 8px;
+  line-height: 1.05;
+}
+.off-badge.pending b { font-weight: 800; }
+.off-badge.pending i { font-style: normal; font-size: 7.5px; font-weight: 700; }
+.off-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 10px;
+  padding: 8px 11px;
+  background: var(--fill);
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+.off-summary b { color: var(--text); font-weight: 800; }
+.off-detail {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  font-size: 12.5px;
+  line-height: 1.45;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  align-items: baseline;
+  min-height: 42px;
+}
+.off-detail strong { font-size: 13px; font-weight: 800; }
+.off-detail .off-detail-hint { color: var(--quiet); font-size: 12px; }
+.off-cal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.off-cal-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.off-anchor {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--fill);
+}
+.off-anchor .field-label { margin-bottom: 4px; }
+.off-anchor-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.off-anchor-input { flex: 1; min-width: 132px; min-height: 40px; padding: 8px 10px; font-size: 13.5px; }
+.off-anchor-btn { min-height: 40px; padding: 0 13px; font-size: 12.5px; white-space: nowrap; }
+.off-anchor-status { margin: 6px 2px 0; font-size: 11.5px; color: var(--quiet); line-height: 1.4; }

@@ -1,0 +1,339 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useApp } from '../context/AppContext';
+import {
+  addMonths,
+  dateKeyToDow,
+  pad2,
+  parseDateKey,
+  shortLabel,
+  todayKey,
+} from '../lib/date';
+import {
+  dateKeyToUtcDay,
+  getOffDayInfo,
+  offDayDetailLines,
+  readStoredOffAnchor,
+  resolveOffAnchor,
+  shortLeaveKind,
+  summarizeOffMonth,
+  writeStoredOffAnchor,
+  type OffDayInfo,
+} from '../lib/offCycle';
+import { Icon } from './Icons';
+
+const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
+const MIN_YEAR = 2026;
+const MIN_MONTH = 12;
+
+function compareYm(aYear: number, aMonth: number, bYear: number, bMonth: number): number {
+  if (aYear !== bYear) return aYear - bYear;
+  return aMonth - bMonth;
+}
+
+/**
+ * 기사 본인용 `📅 내 근무·휴무 캘린더 (3근 1휴)` 카드.
+ * - 3근 1휴(4일 주기) 정기휴무 자동 표시
+ * - 본인 휴무·연차 신청(대기) · 승인 결과 즉시 반영 (반려·취소는 표시 안 함)
+ * - 배차표에 확정된 본인 휴무 표시
+ * - 기준 휴무일 설정(localStorage: manibus.offcycle.<기사명>) · 해제
+ */
+export function MyOffCalendarCard() {
+  const { profile, snapshot, notify } = useApp();
+  const driverName = profile?.name ?? '';
+  const today = todayKey();
+  const todayParts = parseDateKey(today);
+
+  const [storedAnchor, setStoredAnchor] = useState<string | undefined>(() =>
+    readStoredOffAnchor(driverName),
+  );
+  useEffect(() => {
+    setStoredAnchor(readStoredOffAnchor(driverName));
+  }, [driverName]);
+
+  const dates = snapshot?.dispatch.dates;
+  const resolution = useMemo(
+    () => resolveOffAnchor(driverName, dates, storedAnchor),
+    [driverName, dates, storedAnchor],
+  );
+  const anchor = resolution.anchor;
+
+  // 탐색 범위: 2026년 12월 ~ 2027년 6월 (오늘이 더 뒤면 오늘 + 12개월까지)
+  const maxYm = useMemo(() => {
+    const plus12 = addMonths(todayParts.year, todayParts.month, 12);
+    if (compareYm(plus12.year, plus12.month, 2027, 6) > 0) return plus12;
+    return { year: 2027, month: 6 };
+  }, [todayParts.year, todayParts.month]);
+
+  const [year, setYear] = useState(todayParts.year);
+  const [month, setMonth] = useState(todayParts.month);
+  const [selected, setSelected] = useState(today);
+
+  const [draftAnchor, setDraftAnchor] = useState(anchor ?? '');
+  useEffect(() => {
+    setDraftAnchor(anchor ?? '');
+  }, [anchor]);
+
+  const myLeaves = useMemo(() => {
+    const leaves = snapshot?.leaves ?? [];
+    if (!profile) return [];
+    return leaves.filter((item) => item.driver_id === profile.id || item.driver_name === profile.name);
+  }, [snapshot?.leaves, profile]);
+
+  const dayOptions = useMemo(
+    () => ({ anchor, driverName, dates, myLeaves }),
+    [anchor, driverName, dates, myLeaves],
+  );
+
+  const summary = useMemo(
+    () => summarizeOffMonth(year, month, dayOptions),
+    [year, month, dayOptions],
+  );
+
+  if (!profile || !snapshot) return null;
+
+  const prevDisabled = compareYm(year, month, MIN_YEAR, MIN_MONTH) <= 0;
+  const nextDisabled = compareYm(year, month, maxYm.year, maxYm.month) >= 0;
+
+  const changeMonth = (delta: number) => {
+    const next = addMonths(year, month, delta);
+    if (compareYm(next.year, next.month, MIN_YEAR, MIN_MONTH) < 0) return;
+    if (compareYm(next.year, next.month, maxYm.year, maxYm.month) > 0) return;
+    setYear(next.year);
+    setMonth(next.month);
+    // 그 달에 오늘이 있으면 오늘 선택, 아니면 상세 선택 해제
+    if (next.year === todayParts.year && next.month === todayParts.month) {
+      setSelected(today);
+    } else {
+      setSelected('');
+    }
+  };
+
+  const applyAnchor = () => {
+    const key = draftAnchor.trim();
+    if (dateKeyToUtcDay(key) === null) {
+      notify('기준 휴무일을 날짜로 선택해 주세요.');
+      return;
+    }
+    writeStoredOffAnchor(driverName, key);
+    setStoredAnchor(key);
+    notify(`3근 1휴 기준일을 ${key}로 적용했어요. 4일마다 정기휴무로 표시됩니다.`);
+  };
+
+  const clearAnchor = () => {
+    writeStoredOffAnchor(driverName, '');
+    setStoredAnchor('');
+    notify('3근 1휴 정기휴무 표시를 해제했어요.');
+  };
+
+  const firstDow = new Date(year, month - 1, 1).getDay();
+  const daysInMonth = new Date(year, month, 0).getDate();
+
+  const cells: ReactNode[] = [];
+  for (let i = 0; i < firstDow; i += 1) {
+    cells.push(<div key={`blank-${i}`} className="off-cell blank" aria-hidden="true" />);
+  }
+
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const ds = `${year}-${pad2(month)}-${pad2(day)}`;
+    const dow = (firstDow + day - 1) % 7;
+    const info = getOffDayInfo(ds, dayOptions);
+    const lines = offDayDetailLines(info);
+    const isToday = ds === today;
+    const isSelected = selected === ds;
+
+    const approvedKind = info.approved[0]?.kind ?? '';
+    let tone = '';
+    if (info.approved.length > 0) tone = approvedKind === '연차' ? 'tone-blue' : 'tone-green';
+    else if (info.regular || info.dispatchOff) tone = 'tone-rose';
+    else if (info.pending.length > 0) tone = 'tone-amber';
+
+    let cls = 'off-cell';
+    if (dow === 0) cls += ' sun';
+    if (dow === 6) cls += ' sat';
+    if (isToday) cls += ' today';
+    if (isSelected) cls += ' selected';
+    if (tone) cls += ` ${tone}`;
+
+    const badgeNodes: ReactNode[] = [];
+    info.approved.forEach((item) => {
+      badgeNodes.push(
+        <span
+          key={`ap-${item.id}`}
+          className={`off-badge approved ${item.kind === '연차' ? 'approved-leave' : 'approved-off'}`}
+        >
+          ✓{shortLeaveKind(item.kind)}
+        </span>,
+      );
+    });
+    info.pending.forEach((item) => {
+      badgeNodes.push(
+        <span key={`pd-${item.id}`} className="off-badge pending">
+          <b>{shortLeaveKind(item.kind)}</b>
+          <i>대기</i>
+        </span>,
+      );
+    });
+    if (info.regular) {
+      badgeNodes.push(
+        <span key="rg" className="off-badge regular">
+          정기
+        </span>,
+      );
+    } else if (info.dispatchOff) {
+      badgeNodes.push(
+        <span key="dp" className="off-badge regular dispatch">
+          휴무
+        </span>,
+      );
+    }
+
+    cells.push(
+      <button
+        key={ds}
+        type="button"
+        className={cls}
+        aria-label={`${month}월 ${day}일 ${lines.length > 0 ? lines.join(', ') : '휴무·연차 없음'}`}
+        aria-pressed={isSelected}
+        onClick={() => setSelected((prev) => (prev === ds ? '' : ds))}
+      >
+        <span className="off-num">{day}</span>
+        {badgeNodes.length > 0 && <span className="off-badges">{badgeNodes}</span>}
+      </button>,
+    );
+  }
+
+  let selectedDetail: ReactNode = (
+    <span className="off-detail-hint">날짜를 누르면 그날의 정기휴무·연차 내역이 표시됩니다.</span>
+  );
+  if (selected) {
+    const selInfo: OffDayInfo = getOffDayInfo(selected, dayOptions);
+    const lines = offDayDetailLines(selInfo);
+    selectedDetail = (
+      <>
+        <strong>
+          {shortLabel(selected)} ({dateKeyToDow(selected)})
+        </strong>
+        <span>{lines.length > 0 ? lines.join(' · ') : '휴무·연차 없음'}</span>
+      </>
+    );
+  }
+
+  let anchorStatus = '';
+  if (resolution.source === 'saved') anchorStatus = `기준일 ${anchor} · 직접 설정`;
+  else if (resolution.source === 'default') anchorStatus = `기준일 ${anchor} · 기본값`;
+  else if (resolution.source === 'dispatch') anchorStatus = `기준일 ${anchor} · 배차표 휴무 기록에서 자동`;
+  else if (storedAnchor === '') anchorStatus = '기준 휴무일 해제됨 — 날짜를 골라 적용하면 다시 표시됩니다.';
+  else anchorStatus = '기준 휴무일 선택 — 날짜를 골라 적용하면 4일 주기 정기휴무가 표시됩니다.';
+
+  return (
+    <section className="card off-card" aria-label="내 근무·휴무 캘린더">
+      <div className="section-head">
+        <h2>📅 내 근무·휴무 캘린더 (3근 1휴)</h2>
+        <span className="count">{profile.name} 기사님</span>
+      </div>
+
+      <div className="cal-head">
+        <button
+          type="button"
+          className="cal-nav-btn"
+          aria-label="이전 달"
+          disabled={prevDisabled}
+          onClick={() => changeMonth(-1)}
+        >
+          <Icon name="chevron-left" size={18} />
+        </button>
+        <div className="cal-month-title">
+          {year}년 {month}월
+        </div>
+        <button
+          type="button"
+          className="cal-nav-btn"
+          aria-label="다음 달"
+          disabled={nextDisabled}
+          onClick={() => changeMonth(1)}
+        >
+          <Icon name="chevron-right" size={18} />
+        </button>
+      </div>
+
+      <div className="cal-weekdays">
+        {WEEKDAYS.map((label, index) => (
+          <div key={label} className={index === 0 ? 'sun' : index === 6 ? 'sat' : undefined}>
+            {label}
+          </div>
+        ))}
+      </div>
+
+      <div className="cal-grid off-grid">{cells}</div>
+
+      <div className="off-summary" aria-live="polite">
+        <span>
+          정기휴무 <b>{summary.regularDays}일</b>
+        </span>
+        <span>
+          승인 휴무/연차 <b>{summary.approvedDays}일</b>
+        </span>
+        <span>
+          대기 <b>{summary.pendingDays}일</b>
+        </span>
+      </div>
+
+      <div className="off-detail" role="status" aria-live="polite">
+        {selectedDetail}
+      </div>
+
+      <div className="off-cal-legend">
+        <span>
+          <i className="legend-dot" style={{ background: 'var(--rose)' }} />
+          정기휴무(3근 1휴)
+        </span>
+        <span>
+          <i className="legend-dot" style={{ background: 'var(--blue)' }} />
+          연차 승인
+        </span>
+        <span>
+          <i className="legend-dot" style={{ background: 'var(--green)' }} />
+          휴무 승인
+        </span>
+        <span>
+          <i className="legend-dot" style={{ background: 'var(--amber)' }} />
+          승인 대기
+        </span>
+      </div>
+
+      <div className="off-anchor">
+        <label className="field-label" htmlFor="off-anchor-date">
+          3근 1휴 기준일
+        </label>
+        <div className="off-anchor-row">
+          <input
+            id="off-anchor-date"
+            type="date"
+            className="field off-anchor-input"
+            value={draftAnchor}
+            min="2025-01-01"
+            max="2027-12-31"
+            onChange={(event) => setDraftAnchor(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-brand btn-sm off-anchor-btn"
+            disabled={!draftAnchor || draftAnchor === anchor}
+            onClick={applyAnchor}
+          >
+            적용
+          </button>
+          <button
+            type="button"
+            className="btn btn-fill btn-sm off-anchor-btn"
+            disabled={resolution.source === 'none'}
+            onClick={clearAnchor}
+          >
+            해제
+          </button>
+        </div>
+        <p className="off-anchor-status">{anchorStatus}</p>
+      </div>
+    </section>
+  );
+}

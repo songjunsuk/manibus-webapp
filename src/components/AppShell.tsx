@@ -123,13 +123,15 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
           </div>
         )}
 
-        <main>{children}</main>
+        <main className="app-content">
+          {children}
 
-        <p className="caption app-caption">
-          마니버스 직원용 배차 앱 ·{' '}
-          {storeMode === 'local' ? '로컬 저장 모드(localStorage)' : 'Supabase 연결됨'} · 데이터 기준{' '}
-          <span>매일 오후 2시 배차표 갱신</span>
-        </p>
+          <p className="caption app-caption">
+            마니버스 직원용 배차 앱 ·{' '}
+            {storeMode === 'local' ? '로컬 저장 모드(localStorage)' : 'Supabase 연결됨'} ·
+            데이터 기준 <span>매일 오후 2시 배차표 갱신</span>
+          </p>
+        </main>
       </div>
 
       <nav className="tabbar" aria-label="하단 메뉴">

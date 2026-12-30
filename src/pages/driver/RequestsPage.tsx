@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { MonthCalendar } from '../../components/MonthCalendar';
+import { MyOffCalendarCard } from '../../components/MyOffCalendarCard';
 import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
@@ -206,6 +207,8 @@ export function RequestsPage() {
 
       {sub === 'leave' ? (
         <>
+          <MyOffCalendarCard />
+
           <section className="card">
             <div className="section-head">
               <h2>날짜 선택 (열린 날만 신청 가능)</h2>
