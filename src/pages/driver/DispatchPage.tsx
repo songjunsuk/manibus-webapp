@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { DispatchBoard, countDayRows } from '../../components/DispatchBoard';
+import { DispatchBoard, visibleNoteText } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import {
@@ -101,7 +101,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const dayBoard = cur
     ? snapshot.dispatch.dates?.find((d) => d.key === cur.key)
     : undefined;
-  const totalRows = countDayRows(dayBoard, [routeFilter]);
+  const heroNote = visibleNoteText(cur?.note);
 
   const handleMarkRead = async (id: string) => {
     try {
@@ -166,7 +166,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           <div className="hero-meta">
             {cur.order !== '-' && cur.car !== '-'
               ? `순번 ${cur.order} · 차량 ${carDisplay}`
-              : cur.note || cur.type}
+              : heroNote || cur.type}
           </div>
 
           {isReplacement && activeReplacement && (
@@ -194,10 +194,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             </div>
           )}
 
-          {cur.note && (
+          {heroNote && (
             <div className="hero-note">
               <Icon name="info" size={15} />
-              <span>{cur.note}</span>
+              <span>{heroNote}</span>
             </div>
           )}
 
@@ -295,15 +295,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
         </div>
 
-        <div className="reserve-grid" aria-label="노선별 예비차">
-          {ROUTE_NAMES.map((name) => (
-            <div className="reserve-tile" key={name}>
-              <span className="r-route">{name}</span>
-              <span className="r-car">예비차 {snapshot.dispatch.reserves[name] ?? '-'}</span>
-            </div>
-          ))}
-        </div>
-
         {/* 전체 탭 없음: 9500·1000·1400·1500 노선 탭만, 로그인 기사의 노선이 맨 앞·기본 활성 */}
         <div className="chip-row" role="tablist" aria-label="노선 선택">
           {driverRouteOrder.map((name) => (
@@ -319,12 +310,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             </button>
           ))}
         </div>
-
-        {dayBoard && (
-          <div className="search-count">
-            {routeFilter} {totalRows}건 · 내 이름({profile.name})은 진하게 표시됩니다
-          </div>
-        )}
 
         {!dayBoard ? (
           <p className="empty-msg">이 날짜의 전 노선 배차표는 아직 등록되지 않았어요.</p>

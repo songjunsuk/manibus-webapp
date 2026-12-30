@@ -132,7 +132,7 @@ function buildMyDatesForDriver(name: string): MyDay[] {
         car: row.car.endsWith('호') ? row.car : `${row.car}호`,
         firstStart: row.trips[0]?.start || undefined,
         trips,
-        note: `예비차 ${rd?.reserve ?? '-'} · 밴드 승무지시서 기준`,
+        note: '밴드 승무지시서 기준',
       });
     } else if (offRoute || day.spOffDuty.includes(name)) {
       result.push({

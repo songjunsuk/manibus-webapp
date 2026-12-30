@@ -264,15 +264,6 @@ export function DispatchAdminPage() {
           <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
         </div>
 
-        <div className="reserve-grid" aria-label="노선별 예비차">
-          {ROUTE_NAMES.map((name) => (
-            <div className="reserve-tile" key={name}>
-              <span className="r-route">{name}</span>
-              <span className="r-car">예비차 {snapshot.dispatch.reserves[name] ?? '-'}</span>
-            </div>
-          ))}
-        </div>
-
         <div className="chip-row">
           {dates.map((dateKey) => (
             <button

@@ -7,6 +7,19 @@ export function formatCar(car: string): string {
   return car.endsWith('호') ? car : `${car}호`;
 }
 
+/**
+ * 밴드 원본 메모에서 배차표 화면에 표시하지 않는 문구(충전 %, 예비차)를 솎아낸다.
+ * 예) "예비차 4613호 · 정비휴차 카톡 공지방 확인" → "정비휴차 카톡 공지방 확인"
+ */
+export function visibleNoteText(note: string | undefined): string {
+  if (!note) return '';
+  return note
+    .split('·')
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0 && !/충전|%|예비차/.test(part))
+    .join(' · ');
+}
+
 function rowMatches(row: DispatchDetailRow, shift: string, route: string, q: string): boolean {
   if (!q) return true;
   const haystack = [route, shift, row.seq, row.car, row.driver, row.t1, row.t2, row.t3 ?? '']
@@ -148,6 +161,7 @@ function RouteBoard({
   const pmMatched = pm ? pm.rows.filter((r) => rowMatches(r, '오후', rd.route, q)).length : 0;
   const offMatch = rd.offDuty.some((n) => n.toLowerCase().includes(q));
   if (q && amMatched + pmMatched === 0 && !offMatch) return null;
+  const notes = rd.notes.map(visibleNoteText).filter((note) => note.length > 0);
 
   return (
     <article className="route-board" aria-label={`${rd.route} 배차표`}>
@@ -159,16 +173,6 @@ function RouteBoard({
           </span>
         </div>
       </header>
-
-      <div className="rb-block">
-        <div className="rb-block-head">
-          <span className="rb-block-label">예비차</span>
-        </div>
-        <div className="rb-reserve">
-          <span className="rb-reserve-car">{formatCar(rd.reserve)}</span>
-          <span className="rb-reserve-note">당일 예비차량 (밴드 승무지시서 기준)</span>
-        </div>
-      </div>
 
       {am && <ShiftBlock route={rd.route} shift="오전" detail={am} q={q} highlightName={highlightName} />}
       {pm && <ShiftBlock route={rd.route} shift="오후" detail={pm} q={q} highlightName={highlightName} />}
@@ -195,9 +199,9 @@ function RouteBoard({
         </div>
       </div>
 
-      {rd.notes.length > 0 && (
+      {notes.length > 0 && (
         <ul className="rb-notes" aria-label="운행 참고">
-          {rd.notes.map((note) => (
+          {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
         </ul>
@@ -218,7 +222,7 @@ export interface DispatchBoardProps {
 /**
  * 밴드 원본 승무지시서·회차 시간표를 그대로 옮긴 전 노선 배차표.
  * - 노선별 섹션 카드(9500 → 1000 → 1400 → 1500)
- * - 각 카드 안: 예비차 · 오전 근무 · 오후 근무 · 고정 근무자 휴무
+ * - 각 카드 안: 오전 근무 · 오후 근무 · 고정 근무자 휴무
  * - 로그인 사용자 이름은 굵게·진한 색·연한 빨간 배경·좌측 빨간 강조선·`나` 배지로 표시
  */
 export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightName }: DispatchBoardProps) {
@@ -237,7 +241,7 @@ export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightNa
       {day.spOffDuty.length > 0 && (
         <div className="sp-off-block">
           <div className="rb-block-head">
-            <span className="rb-block-label">SP 고정근무자 휴무</span>
+            <span className="rb-block-label">SP근무자</span>
             <span className="rb-block-count">{day.spOffDuty.length}명</span>
           </div>
           <div className="off-chips">
