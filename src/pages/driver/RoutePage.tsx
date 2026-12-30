@@ -1,9 +1,16 @@
 import { useCallback, useMemo, useState } from 'react';
+import { HeadwayGapCard } from '../../components/HeadwayGapCard';
 import { Icon } from '../../components/Icons';
-import { RouteLiveMap } from '../../components/RouteLiveMap';
 import { useApp } from '../../context/AppContext';
 import { useLiveNavigation, type NavStop } from '../../hooks/useLiveNavigation';
-import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
+import {
+  BIS_GAP_NOTICE,
+  alongPathMeters,
+  buildNaverRouteUrl,
+  buildNaverStopUrl,
+  computeDemoGaps,
+  cumulativeDistances,
+} from '../../lib/busApi';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import { showLocalNotification } from '../../lib/notifications';
 import { ROUTES, ROUTE_RESERVES, ROUTE_SOURCE_LABEL } from '../../data/routes';
@@ -112,6 +119,28 @@ export function RoutePage() {
   const currentStop =
     progress.currentIndex !== null ? navStops[progress.currentIndex] : null;
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
+
+  // 데모 이동 재생 중 모의 앞차·뒤차 간격 (공식 배차간격을 28km/h로 환산해 같은 경로 위에 배치)
+  const stopCum = useMemo(() => cumulativeDistances(navStops), [navStops]);
+  const demoGap = useMemo(() => {
+    if (progress.mode !== 'sim' || !progress.position || navStops.length === 0) return null;
+    const myAlong = alongPathMeters(navStops, stopCum, progress.position);
+    return computeDemoGaps(route, navStops, myAlong);
+  }, [progress.mode, progress.position, navStops, stopCum, route]);
+  const gapAheadIdx =
+    demoGap?.ahead &&
+    !demoGap.ahead.outOfRange &&
+    demoGap.aheadStopIndex !== null &&
+    demoGap.aheadStopIndex !== progress.currentIndex
+      ? demoGap.aheadStopIndex
+      : null;
+  const gapBehindIdx =
+    demoGap?.behind &&
+    !demoGap.behind.outOfRange &&
+    demoGap.behindStopIndex !== null &&
+    demoGap.behindStopIndex !== progress.currentIndex
+      ? demoGap.behindStopIndex
+      : null;
 
   const displayedRows = showPassNodes ? rows : rows.filter((row) => row.node.stops);
 
@@ -253,13 +282,14 @@ export function RoutePage() {
         </div>
       </section>
 
-      {/* 실시간 이동 지도 (노선·내비 제어 카드 바로 아래) */}
-      <RouteLiveMap
-        routeLabel={route}
-        direction={direction}
-        nodes={orderedNodes}
-        progress={progress}
-        showPassNodes={showPassNodes}
+      {/* 앞차 · 내차 · 뒤차 간격 (기준 배차간격 / 데모 이동 재생 시 모의 간격) */}
+      <HeadwayGapCard
+        route={route}
+        interval={data.interval}
+        mode={progress.mode}
+        currentStopName={currentStop?.name ?? null}
+        carLabel={profile?.fixed_car ?? '-'}
+        demoGap={demoGap}
       />
 
       {/* 노선 정보 (실제 기준 데이터) */}
@@ -309,9 +339,7 @@ export function RoutePage() {
         </div>
 
         <div className="route-meta-row">
-          <span className="count">
-            실시간 앞뒤차 위치는 BIS API 연동(2단계) 전입니다.
-          </span>
+          <span className="count">{BIS_GAP_NOTICE}.</span>
         </div>
 
         <details className="route-notes">
@@ -390,6 +418,8 @@ export function RoutePage() {
               actualIndex < progress.currentIndex;
             const isNext =
               actualIndex !== null && progress.nextIndex === actualIndex && !isCurrent;
+            const isGapAhead = actualIndex !== null && gapAheadIdx === actualIndex;
+            const isGapBehind = actualIndex !== null && gapBehindIdx === actualIndex;
 
             if (!node.stops) {
               const kindLabel = node.kind === 'virtual' ? '(가상)' : '(미정차)';
@@ -439,6 +469,16 @@ export function RoutePage() {
                     {node.name}
                     {isCurrent && <span className="tag tag-red">현재</span>}
                     {isNext && <span className="tag tag-neutral">다음</span>}
+                    {isGapAhead && demoGap?.ahead && (
+                      <span className="tag gap-badge gap-badge-ahead">
+                        앞차 · 약 {demoGap.ahead.minutes}분
+                      </span>
+                    )}
+                    {isGapBehind && demoGap?.behind && (
+                      <span className="tag gap-badge gap-badge-behind">
+                        뒤차 · 약 {demoGap.behind.minutes}분
+                      </span>
+                    )}
                   </div>
                   <div className="stop-meta">{metaParts.join(' · ')}</div>
                 </div>
@@ -454,8 +494,8 @@ export function RoutePage() {
 
         <p className="caption">
           정류장을 누르면 네이버 지도에서 해당 정류장 검색이 열립니다. · 정류장 목록·좌표는{' '}
-          <strong>{ROUTE_SOURCE_LABEL}</strong>이며, 실시간 앞뒤차 위치는 BIS API
-          연동(2단계) 전입니다.
+          <strong>{ROUTE_SOURCE_LABEL}</strong>이며, {BIS_GAP_NOTICE}. (데모 이동 재생 중에는{' '}
+          <strong>데모</strong> 배지와 함께 모의 앞차·뒤차 간격을 표시합니다)
         </p>
       </section>
     </>

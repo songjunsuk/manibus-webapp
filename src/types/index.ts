@@ -38,7 +38,7 @@ export interface MyDay {
   note?: string;
 }
 
-/** 전 노선 배차표 한 줄 */
+/** 전 노선 배차표 한 줄 (호환용 평탄 행) */
 export interface DispatchRow {
   route: string;
   order: string;
@@ -48,12 +48,61 @@ export interface DispatchRow {
   time: string;
 }
 
+/** 회차 시간 한 칸 (밴드 시간표 원본: 1회차·2회차 …) */
+export interface DispatchTrip {
+  label: string;
+  /** 출발 시각 HH:MM (빈 칸이면 "") */
+  start: string;
+  /** 도착 시각 HH:MM (원본에 도착 시각이 없으면 "") */
+  end: string;
+}
+
+/** 밴드 회차 시간표의 기사님 한 줄 (순번·차량·성함·회차들) */
+export interface DispatchDetailRow {
+  seq: string;
+  car: string;
+  driver: string;
+  /** 1번째 회차 칸 문자열 (예: "05:00~06:50", 도착 시각 없으면 "06:00", 빈 칸은 "") */
+  t1: string;
+  /** 2번째 회차 칸 문자열 */
+  t2: string;
+  /** 3번째 회차 칸 문자열 (5회차 등 3열이 있는 노선만) */
+  t3?: string;
+  trips: DispatchTrip[];
+}
+
+export interface DispatchShiftDetail {
+  tripLabels: string[];
+  rows: DispatchDetailRow[];
+}
+
+export interface DispatchRouteDay {
+  route: string;
+  reserve: string;
+  offDuty: string[];
+  notes: string[];
+  shifts: Partial<Record<ShiftType, DispatchShiftDetail>>;
+}
+
+/** 날짜 하나의 전 노선 밴드 원본 배차표 (예비차·오전/오후·고정 근무자 휴무) */
+export interface DispatchDay {
+  key: string;
+  label: string;
+  dow: string;
+  reserves: Record<string, string>;
+  spOffDuty: string[];
+  routes: Record<string, DispatchRouteDay>;
+}
+
 export interface DispatchData {
   updatedAt: string;
   source: string;
   reserves: Record<string, string>;
   myDates: MyDay[];
   byDate: Record<string, DispatchRow[]>;
+  routeOrder?: string[];
+  chargeNotes?: string[];
+  dates?: DispatchDay[];
 }
 
 export interface LeaveRequest {

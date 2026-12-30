@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
 import { useApp } from '../../context/AppContext';
 import { ROUTE_NAMES } from '../../types';
 
@@ -9,6 +10,7 @@ export function DispatchAdminPage() {
   const [busy, setBusy] = useState(false);
   const [selectedDate, setSelectedDate] = useState('');
   const [routeFilter, setRouteFilter] = useState('전체');
+  const [query, setQuery] = useState('');
 
   const dates = snapshot ? Object.keys(snapshot.dispatch.byDate).sort() : [];
 
@@ -45,10 +47,15 @@ export function DispatchAdminPage() {
     }
   };
 
-  const dayRows = selectedDate ? snapshot.dispatch.byDate[selectedDate] ?? [] : [];
-  const filteredRows = dayRows.filter(
-    (row) => routeFilter === '전체' || row.route === routeFilter,
-  );
+  const routeOrder =
+    snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
+      ? snapshot.dispatch.routeOrder
+      : [...ROUTE_NAMES];
+  const dayBoard = selectedDate
+    ? snapshot.dispatch.dates?.find((d) => d.key === selectedDate)
+    : undefined;
+  const totalRows = countDayRows(dayBoard, routeOrder);
+  const matchedRows = countMatchedRows(dayBoard, routeOrder, routeFilter, query);
 
   return (
     <>
@@ -150,35 +157,33 @@ export function DispatchAdminPage() {
           ))}
         </div>
 
-        <div className="search-count">
-          {filteredRows.length}건 / 전체 {dayRows.length}건 · 출처: {snapshot.dispatch.source}
+        <div className="search-wrap">
+          <input
+            className="search-input"
+            type="search"
+            aria-label="배차표 검색"
+            placeholder="이름·차량·순번 검색"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            style={{ paddingLeft: 14 }}
+          />
         </div>
 
-        {dayRows.length === 0 ? (
+        <div className="search-count">
+          {matchedRows}건 / 전체 {totalRows}건 · 출처: {snapshot.dispatch.source}
+        </div>
+
+        {!dayBoard ? (
           <p className="empty-msg">이 날짜의 배차표가 없어요.</p>
-        ) : filteredRows.length === 0 ? (
-          <p className="empty-msg">해당 노선 배차가 없어요.</p>
+        ) : matchedRows === 0 && query.trim() !== '' ? (
+          <p className="empty-msg">검색 결과가 없어요.</p>
         ) : (
-          filteredRows.map((row, index) => (
-            <div
-              className="list-row"
-              key={`${row.route}-${row.shift}-${row.order}-${row.car}-${index}`}
-            >
-              <div className="row-main">
-                <div className="row-title">
-                  {row.route} · {row.driver} ({row.car})
-                </div>
-                <div className="row-sub">
-                  순번 {row.order} · {row.time}
-                </div>
-              </div>
-              <div className="row-right">
-                <span className={`tag ${row.shift === '오전' ? 'tag-blue' : 'tag-amber'}`}>
-                  {row.shift}
-                </span>
-              </div>
-            </div>
-          ))
+          <DispatchBoard
+            day={dayBoard}
+            routeOrder={routeOrder}
+            routeFilter={routeFilter}
+            query={query}
+          />
         )}
       </section>
     </>

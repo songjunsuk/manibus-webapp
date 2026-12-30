@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import { ddayLabel, parseTrip, subtractMinutes, todayKey } from '../../lib/date';
-import { ROUTE_NAMES, type DispatchRow, type MyDay } from '../../types';
+import { ROUTE_NAMES, type MyDay } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
 
@@ -78,15 +79,15 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           : cur.type
       : '';
 
-  const dayRows: DispatchRow[] = cur ? snapshot.dispatch.byDate[cur.key] ?? [] : [];
-  const q = query.trim().toLowerCase();
-  const filteredRows = dayRows.filter((row) => {
-    if (routeFilter !== '전체' && row.route !== routeFilter) return false;
-    if (!q) return true;
-    return `${row.route} ${row.driver} ${row.car} ${row.shift} ${row.order} ${row.time}`
-      .toLowerCase()
-      .includes(q);
-  });
+  const routeOrder =
+    snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
+      ? snapshot.dispatch.routeOrder
+      : [...ROUTE_NAMES];
+  const dayBoard = cur
+    ? snapshot.dispatch.dates?.find((d) => d.key === cur.key)
+    : undefined;
+  const totalRows = countDayRows(dayBoard, routeOrder);
+  const matchedRows = countMatchedRows(dayBoard, routeOrder, routeFilter, query);
 
   const handleMarkRead = async (id: string) => {
     try {
@@ -284,47 +285,30 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             className="search-input"
             type="search"
             aria-label="배차표 검색"
-            placeholder="노선(9500·1000·1400·1500), 기사명, 차량번호, 순번"
+            placeholder="이름·차량·순번 검색 (예: 송준석, 4559, 03)"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
 
-        {dayRows.length > 0 && (
+        {dayBoard && (
           <div className="search-count">
-            {filteredRows.length}건 / 전체 {dayRows.length}건
+            {matchedRows}건 / 전체 {totalRows}건 · 내 이름({profile.name})은 진하게 표시됩니다
           </div>
         )}
 
-        {dayRows.length === 0 ? (
+        {!dayBoard ? (
           <p className="empty-msg">이 날짜의 전 노선 배차표는 아직 등록되지 않았어요.</p>
-        ) : filteredRows.length === 0 ? (
+        ) : matchedRows === 0 && query.trim() !== '' ? (
           <p className="empty-msg">검색 결과가 없어요.</p>
         ) : (
-          filteredRows.map((row, index) => {
-            const isMine = row.driver === profile.name;
-            return (
-              <div
-                className={`list-row${isMine ? ' row-me' : ''}`}
-                key={`${row.route}-${row.shift}-${row.order}-${row.car}-${index}`}
-              >
-                <div className="row-main">
-                  <div className="row-title">
-                    {row.route} · {row.driver} ({row.car}){' '}
-                    {isMine && <span className="tag tag-red">내 배차</span>}
-                  </div>
-                  <div className="row-sub">
-                    순번 {row.order} · {row.time}
-                  </div>
-                </div>
-                <div className="row-right">
-                  <span className={`tag ${row.shift === '오전' ? 'tag-blue' : 'tag-amber'}`}>
-                    {row.shift}
-                  </span>
-                </div>
-              </div>
-            );
-          })
+          <DispatchBoard
+            day={dayBoard}
+            routeOrder={routeOrder}
+            routeFilter={routeFilter}
+            query={query}
+            highlightName={profile.name}
+          />
         )}
       </section>
     </>
