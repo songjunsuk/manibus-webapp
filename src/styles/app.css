@@ -1462,6 +1462,9 @@ html[data-theme='dark'] .stop-line {
   font-size: 13px;
   min-height: 44px;
 }
+.action-pair .btn:only-child {
+  grid-column: 1 / -1;
+}
 .empty-msg {
   padding: 18px 0;
   text-align: center;
@@ -1865,9 +1868,6 @@ html[data-theme='dark'] .off-chip.is-me {
 .bus-status.empty {
   color: var(--quiet);
   font-weight: 600;
-}
-.bus-empty-hint {
-  margin: -2px 0 10px;
 }
 .bus-badge {
   background: var(--bus-red);

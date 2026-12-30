@@ -41,8 +41,6 @@ const {
   formatClockMinutes,
   collectRouteTrips,
   collectActiveBuses,
-  tripMinuteRange,
-  advancePreviewMinute,
   SEED_DISPATCH,
   buildMyDatesForDriver,
   ROUTES,
@@ -186,12 +184,9 @@ check(
   JSON.stringify(b9500.map((b) => ({ car: b.car, seq: b.seq, dir: b.direction, p: Number(b.progress.toFixed(3)), stop: b.stopIndex }))),
 );
 
-// ── 6. 시간표 미리보기 범위 & 순환 ────────────────────────────────
-const range9500 = tripMinuteRange(collectRouteTrips(day30, '9500번'));
-check('6-1 9500번 배차 범위 05:00~24:30', range9500?.min === 300 && range9500?.max === 1470, JSON.stringify(range9500));
-check('6-2 미리보기 마지막을 넘으면 처음으로 순환', advancePreviewMinute(1468, collectRouteTrips(day30, '9500번'), 4) === 300);
-const previewBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 6 * 60, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
-check('6-3 미리보기 06:00 시각에 운행 차량 존재', previewBuses.length > 0, `${previewBuses.length}대`);
+// ── 6. 시간표 기준 06:00 운행 차량 ────────────────────────────────
+const sixOClockBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 6 * 60, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
+check('6-1 06:00 시각에 운행 차량 존재', sixOClockBuses.length > 0, `${sixOClockBuses.length}대`);
 
 // ── 7. 자정 넘김(전날 24:xx 회차) 보조 계산 ──────────────────────
 const prevBuses = collectActiveBuses(collectRouteTrips(day30, '9500번'), 10, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, collectRouteTrips(day30, '9500번'));

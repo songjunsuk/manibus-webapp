@@ -4,10 +4,8 @@ import { useApp } from '../../context/AppContext';
 import { useLiveNavigation, type NavStop } from '../../hooks/useLiveNavigation';
 import {
   BUS_SOURCE_NOTICE,
-  advancePreviewMinute,
   collectActiveBuses,
   collectRouteTrips,
-  tripMinuteRange,
   type ActiveBus,
 } from '../../lib/activeBuses';
 import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
@@ -23,7 +21,7 @@ interface StopRow {
   node: RouteStop;
   /** 실정차 정류장 순번 (1부터). 경유 노드는 null */
   stopNo: number | null;
-  /** 내비·데모 재생용 실정차 정류장 인덱스. 경유 노드는 null */
+  /** 내비용 실정차 정류장 인덱스. 경유 노드는 null */
   actualIndex: number | null;
 }
 
@@ -41,10 +39,6 @@ export function RoutePage() {
   const [direction, setDirection] = useState<'up' | 'down'>('up');
   const [showPassNodes, setShowPassNodes] = useState(true);
   const [now, setNow] = useState(() => new Date());
-  const [preview, setPreview] = useState<{ active: boolean; minute: number }>({
-    active: false,
-    minute: 0,
-  });
 
   // 30초마다 + 화면 복귀 시 현재 시각 기준 운행 차량 위치를 다시 계산
   useEffect(() => {
@@ -90,30 +84,12 @@ export function RoutePage() {
   const prevDay = dispatchDates.find((d) => d.key === prevKeyStr);
   const todayTrips = useMemo(() => collectRouteTrips(todayDay, route), [todayDay, route]);
   const prevTrips = useMemo(() => collectRouteTrips(prevDay, route), [prevDay, route]);
-  // 시간표 미리보기는 오늘 배차표가 없으면 가장 최근 배차일을 사용
-  const previewDay = todayDay ?? dispatchDates[dispatchDates.length - 1];
-  const previewTrips = useMemo(() => collectRouteTrips(previewDay, route), [previewDay, route]);
-  const previewRange = useMemo(() => tripMinuteRange(previewTrips), [previewTrips]);
-
-  useEffect(() => {
-    if (!preview.active) return undefined;
-    const timer = window.setInterval(() => {
-      setPreview((prev) =>
-        prev.active
-          ? { active: true, minute: advancePreviewMinute(prev.minute, previewTrips, 4) }
-          : prev,
-      );
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [preview.active, previewTrips]);
 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const activeBuses = useMemo<ActiveBus[]>(() => {
-    if (preview.active) {
-      return collectActiveBuses(previewTrips, preview.minute, data.upStops, data.downStops, []);
-    }
-    return collectActiveBuses(todayTrips, nowMinutes, data.upStops, data.downStops, prevTrips);
-  }, [preview.active, preview.minute, previewTrips, todayTrips, nowMinutes, prevTrips, data]);
+  const activeBuses = useMemo<ActiveBus[]>(
+    () => collectActiveBuses(todayTrips, nowMinutes, data.upStops, data.downStops, prevTrips),
+    [todayTrips, nowMinutes, prevTrips, data],
+  );
 
   const upBusCount = activeBuses.filter((bus) => bus.direction === 'up').length;
   const downBusCount = activeBuses.filter((bus) => bus.direction === 'down').length;
@@ -128,19 +104,7 @@ export function RoutePage() {
     return map;
   }, [activeBuses, direction]);
 
-  const togglePreview = () => {
-    if (preview.active) {
-      setPreview({ active: false, minute: 0 });
-      return;
-    }
-    if (!previewRange) {
-      notify('오늘 이 노선의 배차표가 없어 시간표 미리보기를 열 수 없어요.');
-      return;
-    }
-    setPreview({ active: true, minute: previewRange.min });
-  };
-
-  // GPS 내비·데모 재생은 실정차(stops: true) 정류장의 실제 좌표만 따라 이동합니다.
+  // GPS 내비는 실정차(stops: true) 정류장의 실제 좌표만 따라 이동합니다.
   const navStops: NavStop[] = useMemo(
     () =>
       rows
@@ -166,17 +130,11 @@ export function RoutePage() {
     [notify],
   );
 
-  // 데모 재생은 전체 노선 폴리라인(경유 노드 포함)을 따라 이동하고, 거리·도착 계산은 실정차 정류장 기준입니다.
-  const { progress, startGps, startSimulation, stop } = useLiveNavigation(
-    navStops,
-    handleArrive,
-    orderedNodes,
-  );
+  const { progress, startGps, stop } = useLiveNavigation(navStops, handleArrive);
 
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
     stop();
-    setPreview({ active: false, minute: 0 });
     setRoute(next);
     try {
       sessionStorage.setItem(ROUTE_SESSION_KEY, next);
@@ -198,7 +156,6 @@ export function RoutePage() {
     progress.currentIndex !== null ? navStops[progress.currentIndex] : null;
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
 
-  // 데모 이동 재생 중 모의 앞차·뒤차 간격 계산은 정류장별 운행 차량 배지로 대체되었습니다.
   const displayedRows = showPassNodes ? rows : rows.filter((row) => row.node.stops);
 
   return (
@@ -244,12 +201,8 @@ export function RoutePage() {
         {progress.mode !== 'idle' ? (
           <div className="nav-live">
             <div className="nav-live-top">
-              <span
-                className={`tag ${progress.mode === 'gps' ? 'tag-green' : 'tag-amber'}`}
-              >
-                {progress.mode === 'gps' ? '실시간 GPS 내비' : '데모 이동 재생(모의 위치)'}
-              </span>
-              {progress.mode === 'gps' && progress.accuracy !== null && (
+              <span className="tag tag-green">실시간 GPS 내비</span>
+              {progress.accuracy !== null && (
                 <span className="count">정확도 ±{Math.round(progress.accuracy)}m</span>
               )}
             </div>
@@ -288,16 +241,12 @@ export function RoutePage() {
                 </div>
                 <p className="caption" style={{ marginTop: 8 }}>
                   직선거리 기준 예상 시간(약 28km/h, 정차·신호 미반영) ·{' '}
-                  {progress.mode === 'sim'
-                    ? '데모 재생은 실정차 정류장의 실제 좌표를 순서대로 이동합니다.'
-                    : 'GPS 위치가 정류소 150m 이내이면 도착 알림을 보냅니다.'}
+                  GPS 위치가 정류소 150m 이내이면 도착 알림을 보냅니다.
                 </p>
               </>
             ) : (
               <p className="nav-waiting">
-                {progress.mode === 'gps'
-                  ? '현재 위치(GPS)를 확인하는 중… 위치 권한을 허용해 주세요.'
-                  : '데모 이동을 준비하는 중…'}
+                현재 위치(GPS)를 확인하는 중… 위치 권한을 허용해 주세요.
               </p>
             )}
           </div>
@@ -325,15 +274,6 @@ export function RoutePage() {
           ) : (
             <button type="button" className="btn btn-key" onClick={startGps}>
               <Icon name="navigation" size={16} /> 실시간 GPS 내비 시작
-            </button>
-          )}
-          {progress.mode === 'sim' ? (
-            <button type="button" className="btn btn-red" onClick={stop}>
-              <Icon name="stop" size={15} /> 데모 재생 정지
-            </button>
-          ) : (
-            <button type="button" className="btn btn-fill" onClick={startSimulation}>
-              <Icon name="play" size={16} /> 데모 이동 재생
             </button>
           )}
         </div>
@@ -372,35 +312,15 @@ export function RoutePage() {
           </button>
         </div>
 
-        {/* 운행 차량 위치 추정 출처 + 시간표 기준 미리보기 */}
+        {/* 운행 차량 위치 추정 출처 */}
         <div className="bus-source-row">
           <span className="tag tag-neutral bus-source-chip">{BUS_SOURCE_NOTICE}</span>
-          {previewRange ? (
-            <button
-              type="button"
-              className={`btn btn-sm ${preview.active ? 'btn-red' : 'btn-fill'}`}
-              onClick={togglePreview}
-            >
-              <Icon name={preview.active ? 'stop' : 'play'} size={14} />{' '}
-              {preview.active
-                ? `미리보기 정지 (${formatClockMinutes(preview.minute)})`
-                : '시간표 기준 미리보기'}
-            </button>
-          ) : null}
         </div>
         <div
-          className={`bus-status${activeBuses.length === 0 && !preview.active ? ' empty' : ''}`}
+          className={`bus-status${activeBuses.length === 0 ? ' empty' : ''}`}
           role="status"
         >
-          {preview.active ? (
-            <>
-              <span className="tag tag-amber">미리보기 · 실제 시각 아님</span>
-              <span>
-                {formatClockMinutes(preview.minute)} 시간표 기준 · 운행 {activeBuses.length}대
-                (상행 {upBusCount} · 하행 {downBusCount})
-              </span>
-            </>
-          ) : activeBuses.length > 0 ? (
+          {activeBuses.length > 0 ? (
             <span>
               지금 운행 중인 차량 {activeBuses.length}대 · 상행 {upBusCount} · 하행 {downBusCount}
             </span>
@@ -408,12 +328,6 @@ export function RoutePage() {
             <span>현재 시각 운행 중인 차량 없음</span>
           )}
         </div>
-        {activeBuses.length === 0 && !preview.active && previewRange ? (
-          <p className="caption bus-empty-hint">
-            운행 시간 외입니다. 「시간표 기준 미리보기」를 누르면 오늘 배차표의 차량들이
-            정류장마다 움직이는 모습을 확인할 수 있어요.
-          </p>
-        ) : null}
 
         <div className="stop-legend">
           <span>

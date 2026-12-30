@@ -129,26 +129,3 @@ export function collectActiveBuses(
   return out;
 }
 
-/** 회차들의 가장 이른 출발 ~ 가장 늦은 종료 시각 */
-export function tripMinuteRange(trips: RouteTrip[]): { min: number; max: number } | null {
-  if (trips.length === 0) return null;
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
-  trips.forEach((trip) => {
-    if (trip.start < min) min = trip.start;
-    if (trip.end > max) max = trip.end;
-  });
-  return { min, max };
-}
-
-/** 시간표 미리보기: 분을 step만큼 진행시키고 마지막 종료 시각을 넘으면 처음으로 되돌린다 */
-export function advancePreviewMinute(
-  minute: number,
-  trips: RouteTrip[],
-  step = 4,
-): number {
-  const range = tripMinuteRange(trips);
-  if (!range) return minute;
-  const next = minute + step;
-  return next > range.max ? range.min : next;
-}
