@@ -2366,7 +2366,7 @@ html[data-theme='dark'] .off-badge.approved-off { color: #111214; }
 }
 .dt-trip-official .dt-leg + .dt-leg {
   padding-left: 3px;
-  border-left: 1px solid var(--card);
+  border-left: 1px solid var(--fill);
 }
 .dt-trip-official b {
   font-size: 9.5px;
@@ -2419,6 +2419,11 @@ html[data-theme='dark'] .official-notes { color: var(--accent); }
 .official-legend b { color: var(--text); }
 
 .official-sheet { max-width: 560px; }
+.official-scroll-hint {
+  margin: -6px 2px 10px;
+  font-size: 11px;
+  color: var(--quiet);
+}
 .official-sub {
   margin: -4px 0 10px;
   font-size: 12.5px;

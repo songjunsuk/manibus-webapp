@@ -107,6 +107,8 @@ export function OfficialTimetableModal({
           </table>
         </div>
 
+        <p className="official-scroll-hint">표와 사진은 좌우로 밀어서 전체를 볼 수 있어요.</p>
+
         <ul className="official-notes-list" aria-label="공식 시간표 주의 메모">
           {OFFICIAL_9500_NOTES.map((note) => (
             <li key={note}>{note}</li>
