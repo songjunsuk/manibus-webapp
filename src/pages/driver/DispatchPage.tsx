@@ -4,7 +4,6 @@ import { DispatchBoard, visibleNoteText } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import {
-  dateKeyToDow,
   ddayLabel,
   formatShortDateTime,
   parseTrip,
@@ -70,19 +69,9 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     }
   };
 
-  // 날짜 선택 칸: 기기 로컬 날짜 기준 정확히 3개(어제 · 오늘 · 내일)
-  const dayChips = [
-    { delta: -1, rel: '어제' },
-    { delta: 0, rel: '오늘' },
-    { delta: 1, rel: '내일' },
-  ].map(({ delta, rel }) => {
-    const key = toDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + delta));
-    return { key, label: shortLabel(key), dow: dateKeyToDow(key), rel };
-  });
-  const manualValid = Boolean(manualDate && dayChips.some((c) => c.key === manualDate));
-  const autoKey = dayChips.some((c) => c.key === autoDisplay.key) ? autoDisplay.key : today;
-  const curKey = manualValid ? manualDate : autoKey;
-  const cur: MyDay | undefined = myDates.find((d) => d.key === curKey);
+  const manualValid = Boolean(manualDate && myDates.some((d) => d.key === manualDate));
+  const curKey = manualValid ? manualDate : autoDisplay.key;
+  const cur: MyDay | undefined = myDates.find((d) => d.key === curKey) ?? myDates[0];
   // 자동 전환으로 다음 날 일정을 보여 주는 중인지 (작은 배지로 오늘과 구분)
   const showNextBadge = Boolean(
     autoDisplay.autoAdvanced && cur && cur.key === autoDisplay.key && cur.key !== today,
@@ -124,7 +113,9 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     myRoute,
     ...routeOrder.filter((name) => name !== myRoute),
   ];
-  const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
+  const dayBoard = cur
+    ? snapshot.dispatch.dates?.find((d) => d.key === cur.key)
+    : undefined;
   const heroNote = visibleNoteText(cur?.note);
 
   const handleMarkRead = async (id: string) => {
@@ -160,28 +151,23 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         </div>
       ))}
 
-      <div className="date-strip">
-        {dayChips.map((chip) => (
-          <button
-            key={chip.key}
-            type="button"
-            className={`date-chip${chip.key === curKey ? ' active' : ''}`}
-            aria-label={`${chip.label} (${chip.dow}) ${chip.rel}`}
-            onClick={() => selectDate(chip.key)}
-          >
-            <span className="d-day">{chip.dow}</span>
-            <span className="d-num">{chip.label}</span>
-            <span className="d-tag">{chip.rel}</span>
-          </button>
-        ))}
-      </div>
+      {myDates.length > 0 && (
+        <div className="date-strip">
+          {myDates.map((day) => (
+            <button
+              key={day.key}
+              type="button"
+              className={`date-chip${day.key === cur?.key ? ' active' : ''}`}
+              onClick={() => selectDate(day.key)}
+            >
+              <span className="d-day">{day.dow}</span>
+              <span className="d-num">{day.label}</span>
+              <span className="d-tag">{day.type}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
-      {!dayBoard ? (
-        <section className="card">
-          <p className="empty-msg">아직 배차표가 올라오지 않았어요</p>
-        </section>
-      ) : (
-        <>
       {latestAmended && (
         <section className="card amended-card">
           <div className="section-head">
@@ -369,18 +355,20 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           ))}
         </div>
 
-        <DispatchBoard
-          day={dayBoard}
-          routeOrder={driverRouteOrder}
-          routeFilter={routeFilter}
-          query=""
-          highlightName={profile.name}
-        />
+        {!dayBoard ? (
+          <p className="empty-msg">이 날짜의 전 노선 배차표는 아직 등록되지 않았어요.</p>
+        ) : (
+          <DispatchBoard
+            day={dayBoard}
+            routeOrder={driverRouteOrder}
+            routeFilter={routeFilter}
+            query=""
+            highlightName={profile.name}
+          />
+        )}
       </section>
 
       <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
-        </>
-      )}
     </>
   );
 }
