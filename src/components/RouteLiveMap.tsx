@@ -142,6 +142,18 @@ export function RouteLiveMap({
   const [follow, setFollow] = useState(true);
   const [dragNotice, setDragNotice] = useState(false);
   const [zooming, setZooming] = useState(false);
+  const prevModeRef = useRef(progress.mode);
+
+  // 내비(GPS·데모)를 새로 시작하면 자동 따라가기를 다시 켭니다.
+  useEffect(() => {
+    const prev = prevModeRef.current;
+    prevModeRef.current = progress.mode;
+    if (prev === 'idle' && progress.mode !== 'idle') {
+      followRef.current = true;
+      setFollow(true);
+      setDragNotice(false);
+    }
+  }, [progress.mode]);
 
   // 1) 지도·타일 초기화 (마운트 시 1회)
   useEffect(() => {

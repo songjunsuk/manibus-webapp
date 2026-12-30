@@ -18,7 +18,7 @@
 | 10분 전 알람 | 출발 10분 전 알람 스위치 · 브라우저 알림(앱 열려 있을 때) · Web Push(VAPID + Service Worker) 구독 · Supabase Edge Function/Cron 가이드 |
 | 연차·휴무 | 월간 달력에서 열린 날만 선택 → 신청. 관리자가 마감한 날짜·지난 날짜는 취소선 + `마감` 배지로 클릭 불가. 관리자는 같은 달력에서 열림 ↔ 마감 즉시 토글, 승인/반려 시 기사님 화면 즉시 반영 |
 | 정비 | 고정차 기준 정비 요청 접수 → 관리자가 대차 차량번호·메모 입력 후 `대차·점검 중 반영` → 기사님 배차 카드에 `원차 → 대차` 표시 → `정비 완료 알림 보내기` → 기사님 홈 상단 완료 배너 + `확인` 읽음 처리 |
-| 노선·내비 | 4개 노선(9500·1000·1400·1500) 실제 상행/하행 정류장·실좌표(162노드) · 실정차 정류장 번호 원 + 정류소번호 + 네이버 지도 검색 · 미정차/가상 경유 노드 구분·접기 · **네이버 노선표·지도 열기** 단일 버튼(실시간 노선도 `naverBusId`) · **인앱 실시간 GPS 내비**(`watchPosition`, 실정차 정류장 기준 직선거리·28km/h 예상 시간·150m 도착 알림, 데모 이동 재생 폴백) |
+| 노선·내비 | 4개 노선(9500·1000·1400·1500) 실제 상행/하행 정류장·실좌표(162노드) · 실정차 정류장 번호 원 + 정류소번호 + 네이버 지도 검색 · 미정차/가상 경유 노드 구분·접기 · **네이버 노선표·지도 열기** 단일 버튼(실시간 노선도 `naverBusId`) · **인앱 실시간 GPS 내비**(`watchPosition`, 실정차 정류장 기준 직선거리·28km/h 예상 시간·150m 도착 알림, 데모 이동 재생 폴백) · **실시간 이동 지도**(Leaflet + OpenStreetMap 무료 타일: 전체 경로 폴리라인·정류장 번호 마커·현재/다음 강조·빨간 내 버스 마커 실시간 이동·지도 따라가기 ON/OFF·전체 노선 보기·다크 모드 필터) |
 | 공지 | 교육·행정 마감 일정(체크 저장), 배차 공지, 관리자 공지 등록 |
 | PWA | `manifest.webmanifest` · `sw.js` · 192/512/maskable/apple-touch 아이콘 · 오프라인 앱 셸 · 푸시 수신 |
 
@@ -40,7 +40,7 @@ manibus-webapp/
 │  ├─ data/
 │  │  ├─ seedDispatch.ts        실제 밴드 배차표(12/29~12/31) 반영 · 성함 마스킹 유지
 │  │  ├─ seedStore.ts           로컬 데모 기본 데이터 · 데모 직원 목록
-│  │  └─ routes.ts              4개 노선 정류장·대략 좌표·방향 설명
+│  │  └─ routes.ts              4개 노선 정류장·실좌표·방향 설명
 │  ├─ lib/
 │  │  ├─ supabase.ts            환경변수 있을 때만 Supabase 클라이언트 생성
 │  │  ├─ busApi.ts              노선/앞뒤차 어댑터(모의 ↔ 2단계 BIS/지도 API) + 네이버 URL
@@ -53,10 +53,10 @@ manibus-webapp/
 │  │     ├─ supabaseStore.ts    Supabase Auth·DB·Realtime 저장소
 │  │     └─ index.ts            환경변수에 따라 자동 선택
 │  ├─ hooks/
-│  │  ├─ useLiveNavigation.ts   GPS watchPosition + 데모 이동 재생 훅
+│  │  ├─ useLiveNavigation.ts   GPS watchPosition + 데모 이동 재생(전체 노선 폴리라인 따라 이동) 훅
 │  │  └─ useTheme.ts
 │  ├─ context/AppContext.tsx    로그인·스냅샷·알람·토스트·비밀번호 변경
-│  ├─ components/               Icons, MonthCalendar, ProfileModal, AppShell, StatusTag
+│  ├─ components/               Icons, MonthCalendar, ProfileModal, AppShell, StatusTag, RouteLiveMap(Leaflet 실시간 지도)
 │  └─ pages/
 │     ├─ LoginPage.tsx
 │     ├─ driver/                DriverApp, DispatchPage, RoutePage, RequestsPage, NoticesPage
