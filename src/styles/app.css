@@ -2349,3 +2349,154 @@ html[data-theme='dark'] .off-badge.approved-off { color: #111214; }
 .off-anchor-input { flex: 1; min-width: 132px; min-height: 40px; padding: 8px 10px; font-size: 13.5px; }
 .off-anchor-btn { min-height: 40px; padding: 0 13px; font-size: 12.5px; white-space: nowrap; }
 .off-anchor-status { margin: 6px 2px 0; font-size: 11.5px; color: var(--quiet); line-height: 1.4; }
+
+/* ── 9500번 공식 평일 시간표 반영 (회차 2구간 · 참고 배지 · 크게 보기 모달) ── */
+.dt-trip-official {
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: center;
+  gap: 3px;
+  line-height: 1.12;
+}
+.dt-trip-official .dt-leg {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.dt-trip-official .dt-leg + .dt-leg {
+  padding-left: 3px;
+  border-left: 1px solid var(--card);
+}
+.dt-trip-official b {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.dt-trip-official i {
+  font-size: 9px;
+  font-weight: 600;
+}
+.dt-trip-official .dt-ret { color: var(--bus-red-strong); font-weight: 700; }
+html[data-theme='dark'] .dt-trip-official .dt-ret { color: var(--accent); }
+.dt-row.is-me .dt-trip-official .dt-ret { color: var(--bus-red-dark); }
+html[data-theme='dark'] .dt-row.is-me .dt-trip-official .dt-ret { color: #fecaca; }
+
+.official-reference {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}
+.official-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 34px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--blue-bg);
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: left;
+}
+.official-notes {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--bus-red-strong);
+  line-height: 1.4;
+}
+html[data-theme='dark'] .official-notes { color: var(--accent); }
+.official-legend {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--quiet);
+  line-height: 1.4;
+}
+.official-legend b { color: var(--text); }
+
+.official-sheet { max-width: 560px; }
+.official-sub {
+  margin: -4px 0 10px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--quiet);
+}
+.official-table-scroll {
+  overflow-x: auto;
+  border-radius: 12px;
+  background: var(--fill);
+  padding: 6px;
+  margin-bottom: 10px;
+  -webkit-overflow-scrolling: touch;
+}
+.official-table {
+  border-collapse: collapse;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 540px;
+  margin: 0 auto;
+}
+.official-table th,
+.official-table td {
+  padding: 3px 4px;
+  text-align: center;
+  border-bottom: 1px solid var(--card);
+}
+.official-table thead th {
+  font-size: 10px;
+  color: var(--quiet);
+  font-weight: 700;
+}
+.official-table .ot-no {
+  position: sticky;
+  left: 0;
+  background: var(--fill);
+  z-index: 1;
+  font-weight: 800;
+}
+.official-table .ot-round { font-size: 10.5px; color: var(--text); font-weight: 800; }
+.official-table .ot-leg { color: var(--text); }
+.official-table .ot-arr,
+.official-table .ot-arr-head { color: var(--bus-red-strong); font-weight: 700; }
+html[data-theme='dark'] .official-table .ot-arr,
+html[data-theme='dark'] .official-table .ot-arr-head { color: var(--accent); }
+.official-table .ot-blank { color: var(--faint); }
+.official-notes-list {
+  margin: 0 0 10px;
+  padding: 8px 12px 8px 26px;
+  border-radius: 10px;
+  background: var(--amber-bg);
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.55;
+}
+.official-photo { margin-bottom: 10px; }
+.official-photo summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--blue);
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+}
+.official-photo-scroll {
+  overflow-x: auto;
+  margin-top: 6px;
+  border-radius: 10px;
+  background: var(--fill);
+  -webkit-overflow-scrolling: touch;
+}
+.official-photo-scroll img {
+  display: block;
+  width: 100%;
+  min-width: 640px;
+  height: auto;
+  border-radius: 10px;
+}

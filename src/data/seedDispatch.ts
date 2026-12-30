@@ -8,6 +8,9 @@ import type { DispatchData } from '../types';
  * - 2026-12-30 사용자 승인으로 배차표 전 기사님 실명을 그대로 표시합니다. (마스킹 없음)
  * - 정비 담당자 개인 전화번호 등 민감 정보는 포함하지 않습니다.
  * - 배차표 갱신 시 이 파일을 교체하거나 Supabase `dispatches` 테이블에 적재하세요.
+ * - 2026-12-31: 9500번 평일(12/29~31) 회차에 공식 평일 운행시간표(26.11.16~)의
+ *   양재 도착(upArrive) · 부평 도착(returnArrive)을 반영했습니다. (src/data/official9500.ts)
+ *   런타임에도 applyOfficial9500ToDispatch 로 다시 보강하므로 배차표가 새로 올라와도 유지됩니다.
  */
 export const SEED_DISPATCH: DispatchData = {
  "updatedAt": "2026-12-30 20:40",
@@ -84,12 +87,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:00",
-           "end": "06:50"
+           "end": "06:50",
+           "upArrive": "",
+           "returnArrive": "08:25",
+           "officialRound": "오전 1회차",
+           "officialNo": 1
           },
           {
            "label": "2회차",
            "start": "09:10",
-           "end": "11:30"
+           "end": "11:30",
+           "upArrive": "11:10",
+           "returnArrive": "13:00",
+           "officialRound": "오전 2회차",
+           "officialNo": 1
           }
          ]
         },
@@ -104,12 +115,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:10",
-           "end": "07:10"
+           "end": "07:10",
+           "upArrive": "",
+           "returnArrive": "08:45",
+           "officialRound": "오전 1회차",
+           "officialNo": 2
           },
           {
            "label": "2회차",
            "start": "09:30",
-           "end": "11:50"
+           "end": "11:50",
+           "upArrive": "11:30",
+           "returnArrive": "13:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 2
           }
          ]
         },
@@ -124,12 +143,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:30",
-           "end": "07:40"
+           "end": "07:40",
+           "upArrive": "",
+           "returnArrive": "09:10",
+           "officialRound": "오전 1회차",
+           "officialNo": 3
           },
           {
            "label": "2회차",
            "start": "09:50",
-           "end": "12:10"
+           "end": "12:10",
+           "upArrive": "11:50",
+           "returnArrive": "13:40",
+           "officialRound": "오전 2회차",
+           "officialNo": 3
           }
          ]
         },
@@ -144,12 +171,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:50",
-           "end": "08:10"
+           "end": "08:10",
+           "upArrive": "",
+           "returnArrive": "09:35",
+           "officialRound": "오전 1회차",
+           "officialNo": 4
           },
           {
            "label": "2회차",
            "start": "10:10",
-           "end": "12:30"
+           "end": "12:30",
+           "upArrive": "12:10",
+           "returnArrive": "14:00",
+           "officialRound": "오전 2회차",
+           "officialNo": 4
           }
          ]
         },
@@ -164,12 +199,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:10",
-           "end": "08:30"
+           "end": "08:30",
+           "upArrive": "",
+           "returnArrive": "10:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 5
           },
           {
            "label": "2회차",
            "start": "10:40",
-           "end": "12:50"
+           "end": "12:50",
+           "upArrive": "12:30",
+           "returnArrive": "14:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 5
           }
          ]
         },
@@ -184,12 +227,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:30",
-           "end": "08:50"
+           "end": "08:50",
+           "upArrive": "",
+           "returnArrive": "10:25",
+           "officialRound": "오전 1회차",
+           "officialNo": 6
           },
           {
            "label": "2회차",
            "start": "11:15",
-           "end": "13:20"
+           "end": "13:20",
+           "upArrive": "13:00",
+           "returnArrive": "14:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 6
           }
          ]
         },
@@ -204,12 +255,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:50",
-           "end": "09:10"
+           "end": "09:10",
+           "upArrive": "",
+           "returnArrive": "10:50",
+           "officialRound": "오전 1회차",
+           "officialNo": 7
           },
           {
            "label": "2회차",
            "start": "11:50",
-           "end": "13:55"
+           "end": "13:55",
+           "upArrive": "13:35",
+           "returnArrive": "15:25",
+           "officialRound": "오전 2회차",
+           "officialNo": 7
           }
          ]
         },
@@ -224,7 +283,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:10",
-           "end": "09:30"
+           "end": "09:30",
+           "upArrive": "",
+           "returnArrive": "11:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 8
           },
           {
            "label": "2회차",
@@ -244,7 +307,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:30",
-           "end": "09:50"
+           "end": "09:50",
+           "upArrive": "",
+           "returnArrive": "11:20",
+           "officialRound": "오전 1회차",
+           "officialNo": 9
           },
           {
            "label": "2회차",
@@ -264,7 +331,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:50",
-           "end": "10:10"
+           "end": "10:10",
+           "upArrive": "",
+           "returnArrive": "11:40",
+           "officialRound": "오전 1회차",
+           "officialNo": 10
           },
           {
            "label": "2회차",
@@ -284,7 +355,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:10",
-           "end": "10:30"
+           "end": "10:30",
+           "upArrive": "",
+           "returnArrive": "12:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 11
           },
           {
            "label": "2회차",
@@ -304,7 +379,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:30",
-           "end": "10:50"
+           "end": "10:50",
+           "upArrive": "",
+           "returnArrive": "12:20",
+           "officialRound": "오전 1회차",
+           "officialNo": 12
           },
           {
            "label": "2회차",
@@ -324,7 +403,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:50",
-           "end": "11:10"
+           "end": "11:10",
+           "upArrive": "",
+           "returnArrive": "12:40",
+           "officialRound": "오전 1회차",
+           "officialNo": 13
           },
           {
            "label": "2회차",
@@ -358,12 +441,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "15:30",
-           "end": "18:00"
+           "end": "18:00",
+           "upArrive": "17:40",
+           "returnArrive": "20:10",
+           "officialRound": "오후 1회차",
+           "officialNo": 1
           },
           {
            "label": "4회차",
            "start": "20:50",
-           "end": "22:30"
+           "end": "22:30",
+           "upArrive": "",
+           "returnArrive": "23:50",
+           "officialRound": "오후 2회차",
+           "officialNo": 1
           }
          ]
         },
@@ -383,12 +474,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "15:50",
-           "end": "18:20"
+           "end": "18:20",
+           "upArrive": "18:00",
+           "returnArrive": "20:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 2
           },
           {
            "label": "4회차",
            "start": "21:10",
-           "end": "22:50"
+           "end": "22:50",
+           "upArrive": "",
+           "returnArrive": "24:10",
+           "officialRound": "오후 2회차",
+           "officialNo": 2
           }
          ]
         },
@@ -408,12 +507,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:10",
-           "end": "18:40"
+           "end": "18:40",
+           "upArrive": "18:20",
+           "returnArrive": "20:45",
+           "officialRound": "오후 1회차",
+           "officialNo": 3
           },
           {
            "label": "4회차",
            "start": "21:30",
-           "end": "23:10"
+           "end": "23:10",
+           "upArrive": "",
+           "returnArrive": "24:30",
+           "officialRound": "오후 2회차",
+           "officialNo": 3
           }
          ]
         },
@@ -433,12 +540,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:30",
-           "end": "19:00"
+           "end": "19:00",
+           "upArrive": "18:40",
+           "returnArrive": "21:00",
+           "officialRound": "오후 1회차",
+           "officialNo": 4
           },
           {
            "label": "4회차",
            "start": "21:50",
-           "end": "23:30"
+           "end": "23:30",
+           "upArrive": "",
+           "returnArrive": "24:45",
+           "officialRound": "오후 2회차",
+           "officialNo": 4
           }
          ]
         },
@@ -458,12 +573,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:50",
-           "end": "19:20"
+           "end": "19:20",
+           "upArrive": "19:00",
+           "returnArrive": "21:15",
+           "officialRound": "오후 1회차",
+           "officialNo": 5
           },
           {
            "label": "4회차",
            "start": "22:10",
-           "end": "23:50"
+           "end": "23:50",
+           "upArrive": "",
+           "returnArrive": "25:00",
+           "officialRound": "오후 2회차",
+           "officialNo": 5
           }
          ]
         },
@@ -483,12 +606,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "17:10",
-           "end": "19:40"
+           "end": "19:40",
+           "upArrive": "19:20",
+           "returnArrive": "21:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 6
           },
           {
            "label": "4회차",
            "start": "22:35",
-           "end": "24:10"
+           "end": "24:10",
+           "upArrive": "",
+           "returnArrive": "25:20",
+           "officialRound": "오후 2회차",
+           "officialNo": 6
           }
          ]
         },
@@ -508,12 +639,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "18:00",
-           "end": "20:30"
+           "end": "20:30",
+           "upArrive": "20:10",
+           "returnArrive": "22:10",
+           "officialRound": "오후 1회차",
+           "officialNo": 7
           },
           {
            "label": "4회차",
            "start": "23:00",
-           "end": "24:30"
+           "end": "24:30",
+           "upArrive": "",
+           "returnArrive": "25:40",
+           "officialRound": "오후 2회차",
+           "officialNo": 7
           }
          ]
         },
@@ -528,12 +667,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "12:30",
-           "end": "14:35"
+           "end": "14:35",
+           "upArrive": "14:15",
+           "returnArrive": "16:25",
+           "officialRound": "오전 2회차",
+           "officialNo": 8
           },
           {
            "label": "3회차",
            "start": "17:35",
-           "end": "20:00"
+           "end": "20:00",
+           "upArrive": "19:40",
+           "returnArrive": "21:40",
+           "officialRound": "오후 1회차",
+           "officialNo": 8
           },
           {
            "label": "4회차",
@@ -553,12 +700,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "13:10",
-           "end": "15:15"
+           "end": "15:15",
+           "upArrive": "14:55",
+           "returnArrive": "17:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 9
           },
           {
            "label": "3회차",
            "start": "18:35",
-           "end": "20:50"
+           "end": "20:50",
+           "upArrive": "20:30",
+           "returnArrive": "22:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 9
           },
           {
            "label": "4회차",
@@ -578,12 +733,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "13:45",
-           "end": "15:55"
+           "end": "15:55",
+           "upArrive": "15:35",
+           "returnArrive": "18:05",
+           "officialRound": "오전 2회차",
+           "officialNo": 10
           },
           {
            "label": "3회차",
            "start": "19:10",
-           "end": "21:10"
+           "end": "21:10",
+           "upArrive": "20:50",
+           "returnArrive": "22:45",
+           "officialRound": "오후 1회차",
+           "officialNo": 10
           },
           {
            "label": "4회차",
@@ -603,12 +766,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "14:20",
-           "end": "16:35"
+           "end": "16:35",
+           "upArrive": "16:15",
+           "returnArrive": "18:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 11
           },
           {
            "label": "3회차",
            "start": "19:40",
-           "end": "21:30"
+           "end": "21:30",
+           "upArrive": "21:10",
+           "returnArrive": "23:00",
+           "officialRound": "오후 1회차",
+           "officialNo": 11
           },
           {
            "label": "4회차",
@@ -628,12 +799,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "14:45",
-           "end": "17:15"
+           "end": "17:15",
+           "upArrive": "16:55",
+           "returnArrive": "19:30",
+           "officialRound": "오전 2회차",
+           "officialNo": 12
           },
           {
            "label": "3회차",
            "start": "20:10",
-           "end": "21:50"
+           "end": "21:50",
+           "upArrive": "21:30",
+           "returnArrive": "23:15",
+           "officialRound": "오후 1회차",
+           "officialNo": 12
           },
           {
            "label": "4회차",
@@ -653,12 +832,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "15:10",
-           "end": "17:40"
+           "end": "17:40",
+           "upArrive": "17:20",
+           "returnArrive": "19:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 13
           },
           {
            "label": "3회차",
            "start": "20:30",
-           "end": "22:10"
+           "end": "22:10",
+           "upArrive": "21:50",
+           "returnArrive": "23:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 13
           },
           {
            "label": "4회차",
@@ -2732,12 +2919,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:00",
-           "end": "06:50"
+           "end": "06:50",
+           "upArrive": "",
+           "returnArrive": "08:25",
+           "officialRound": "오전 1회차",
+           "officialNo": 1
           },
           {
            "label": "2회차",
            "start": "09:10",
-           "end": "11:30"
+           "end": "11:30",
+           "upArrive": "11:10",
+           "returnArrive": "13:00",
+           "officialRound": "오전 2회차",
+           "officialNo": 1
           }
          ]
         },
@@ -2752,12 +2947,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:10",
-           "end": "07:10"
+           "end": "07:10",
+           "upArrive": "",
+           "returnArrive": "08:45",
+           "officialRound": "오전 1회차",
+           "officialNo": 2
           },
           {
            "label": "2회차",
            "start": "09:30",
-           "end": "11:50"
+           "end": "11:50",
+           "upArrive": "11:30",
+           "returnArrive": "13:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 2
           }
          ]
         },
@@ -2772,12 +2975,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:30",
-           "end": "07:40"
+           "end": "07:40",
+           "upArrive": "",
+           "returnArrive": "09:10",
+           "officialRound": "오전 1회차",
+           "officialNo": 3
           },
           {
            "label": "2회차",
            "start": "09:50",
-           "end": "12:10"
+           "end": "12:10",
+           "upArrive": "11:50",
+           "returnArrive": "13:40",
+           "officialRound": "오전 2회차",
+           "officialNo": 3
           }
          ]
         },
@@ -2792,12 +3003,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:50",
-           "end": "08:10"
+           "end": "08:10",
+           "upArrive": "",
+           "returnArrive": "09:35",
+           "officialRound": "오전 1회차",
+           "officialNo": 4
           },
           {
            "label": "2회차",
            "start": "10:10",
-           "end": "12:30"
+           "end": "12:30",
+           "upArrive": "12:10",
+           "returnArrive": "14:00",
+           "officialRound": "오전 2회차",
+           "officialNo": 4
           }
          ]
         },
@@ -2812,12 +3031,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:10",
-           "end": "08:30"
+           "end": "08:30",
+           "upArrive": "",
+           "returnArrive": "10:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 5
           },
           {
            "label": "2회차",
            "start": "10:40",
-           "end": "12:50"
+           "end": "12:50",
+           "upArrive": "12:30",
+           "returnArrive": "14:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 5
           }
          ]
         },
@@ -2832,12 +3059,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:30",
-           "end": "08:50"
+           "end": "08:50",
+           "upArrive": "",
+           "returnArrive": "10:25",
+           "officialRound": "오전 1회차",
+           "officialNo": 6
           },
           {
            "label": "2회차",
            "start": "11:15",
-           "end": "13:20"
+           "end": "13:20",
+           "upArrive": "13:00",
+           "returnArrive": "14:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 6
           }
          ]
         },
@@ -2852,12 +3087,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:50",
-           "end": "09:10"
+           "end": "09:10",
+           "upArrive": "",
+           "returnArrive": "10:50",
+           "officialRound": "오전 1회차",
+           "officialNo": 7
           },
           {
            "label": "2회차",
            "start": "11:50",
-           "end": "13:55"
+           "end": "13:55",
+           "upArrive": "13:35",
+           "returnArrive": "15:25",
+           "officialRound": "오전 2회차",
+           "officialNo": 7
           }
          ]
         },
@@ -2872,7 +3115,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:10",
-           "end": "09:30"
+           "end": "09:30",
+           "upArrive": "",
+           "returnArrive": "11:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 8
           },
           {
            "label": "2회차",
@@ -2892,7 +3139,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:30",
-           "end": "09:50"
+           "end": "09:50",
+           "upArrive": "",
+           "returnArrive": "11:20",
+           "officialRound": "오전 1회차",
+           "officialNo": 9
           },
           {
            "label": "2회차",
@@ -2912,7 +3163,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:50",
-           "end": "10:10"
+           "end": "10:10",
+           "upArrive": "",
+           "returnArrive": "11:40",
+           "officialRound": "오전 1회차",
+           "officialNo": 10
           },
           {
            "label": "2회차",
@@ -2932,7 +3187,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:10",
-           "end": "10:30"
+           "end": "10:30",
+           "upArrive": "",
+           "returnArrive": "12:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 11
           },
           {
            "label": "2회차",
@@ -2952,7 +3211,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:30",
-           "end": "10:50"
+           "end": "10:50",
+           "upArrive": "",
+           "returnArrive": "12:20",
+           "officialRound": "오전 1회차",
+           "officialNo": 12
           },
           {
            "label": "2회차",
@@ -2972,7 +3235,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:50",
-           "end": "11:10"
+           "end": "11:10",
+           "upArrive": "",
+           "returnArrive": "12:40",
+           "officialRound": "오전 1회차",
+           "officialNo": 13
           },
           {
            "label": "2회차",
@@ -3006,12 +3273,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "15:30",
-           "end": "18:00"
+           "end": "18:00",
+           "upArrive": "17:40",
+           "returnArrive": "20:10",
+           "officialRound": "오후 1회차",
+           "officialNo": 1
           },
           {
            "label": "4회차",
            "start": "20:50",
-           "end": "22:30"
+           "end": "22:30",
+           "upArrive": "",
+           "returnArrive": "23:50",
+           "officialRound": "오후 2회차",
+           "officialNo": 1
           }
          ]
         },
@@ -3031,12 +3306,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "15:50",
-           "end": "18:20"
+           "end": "18:20",
+           "upArrive": "18:00",
+           "returnArrive": "20:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 2
           },
           {
            "label": "4회차",
            "start": "21:10",
-           "end": "22:50"
+           "end": "22:50",
+           "upArrive": "",
+           "returnArrive": "24:10",
+           "officialRound": "오후 2회차",
+           "officialNo": 2
           }
          ]
         },
@@ -3056,12 +3339,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:10",
-           "end": "18:40"
+           "end": "18:40",
+           "upArrive": "18:20",
+           "returnArrive": "20:45",
+           "officialRound": "오후 1회차",
+           "officialNo": 3
           },
           {
            "label": "4회차",
            "start": "21:30",
-           "end": "23:10"
+           "end": "23:10",
+           "upArrive": "",
+           "returnArrive": "24:30",
+           "officialRound": "오후 2회차",
+           "officialNo": 3
           }
          ]
         },
@@ -3081,12 +3372,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:30",
-           "end": "19:00"
+           "end": "19:00",
+           "upArrive": "18:40",
+           "returnArrive": "21:00",
+           "officialRound": "오후 1회차",
+           "officialNo": 4
           },
           {
            "label": "4회차",
            "start": "21:50",
-           "end": "23:30"
+           "end": "23:30",
+           "upArrive": "",
+           "returnArrive": "24:45",
+           "officialRound": "오후 2회차",
+           "officialNo": 4
           }
          ]
         },
@@ -3106,12 +3405,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:50",
-           "end": "19:20"
+           "end": "19:20",
+           "upArrive": "19:00",
+           "returnArrive": "21:15",
+           "officialRound": "오후 1회차",
+           "officialNo": 5
           },
           {
            "label": "4회차",
            "start": "22:10",
-           "end": "23:50"
+           "end": "23:50",
+           "upArrive": "",
+           "returnArrive": "25:00",
+           "officialRound": "오후 2회차",
+           "officialNo": 5
           }
          ]
         },
@@ -3131,12 +3438,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "17:10",
-           "end": "19:40"
+           "end": "19:40",
+           "upArrive": "19:20",
+           "returnArrive": "21:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 6
           },
           {
            "label": "4회차",
            "start": "22:35",
-           "end": "24:10"
+           "end": "24:10",
+           "upArrive": "",
+           "returnArrive": "25:20",
+           "officialRound": "오후 2회차",
+           "officialNo": 6
           }
          ]
         },
@@ -3156,12 +3471,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "18:00",
-           "end": "20:30"
+           "end": "20:30",
+           "upArrive": "20:10",
+           "returnArrive": "22:10",
+           "officialRound": "오후 1회차",
+           "officialNo": 7
           },
           {
            "label": "4회차",
            "start": "23:00",
-           "end": "24:30"
+           "end": "24:30",
+           "upArrive": "",
+           "returnArrive": "25:40",
+           "officialRound": "오후 2회차",
+           "officialNo": 7
           }
          ]
         },
@@ -3176,12 +3499,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "12:30",
-           "end": "14:35"
+           "end": "14:35",
+           "upArrive": "14:15",
+           "returnArrive": "16:25",
+           "officialRound": "오전 2회차",
+           "officialNo": 8
           },
           {
            "label": "3회차",
            "start": "17:35",
-           "end": "20:00"
+           "end": "20:00",
+           "upArrive": "19:40",
+           "returnArrive": "21:40",
+           "officialRound": "오후 1회차",
+           "officialNo": 8
           },
           {
            "label": "4회차",
@@ -3201,12 +3532,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "13:10",
-           "end": "15:15"
+           "end": "15:15",
+           "upArrive": "14:55",
+           "returnArrive": "17:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 9
           },
           {
            "label": "3회차",
            "start": "18:35",
-           "end": "20:50"
+           "end": "20:50",
+           "upArrive": "20:30",
+           "returnArrive": "22:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 9
           },
           {
            "label": "4회차",
@@ -3226,12 +3565,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "13:45",
-           "end": "15:55"
+           "end": "15:55",
+           "upArrive": "15:35",
+           "returnArrive": "18:05",
+           "officialRound": "오전 2회차",
+           "officialNo": 10
           },
           {
            "label": "3회차",
            "start": "19:10",
-           "end": "21:10"
+           "end": "21:10",
+           "upArrive": "20:50",
+           "returnArrive": "22:45",
+           "officialRound": "오후 1회차",
+           "officialNo": 10
           },
           {
            "label": "4회차",
@@ -3251,12 +3598,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "14:20",
-           "end": "16:35"
+           "end": "16:35",
+           "upArrive": "16:15",
+           "returnArrive": "18:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 11
           },
           {
            "label": "3회차",
            "start": "19:40",
-           "end": "21:30"
+           "end": "21:30",
+           "upArrive": "21:10",
+           "returnArrive": "23:00",
+           "officialRound": "오후 1회차",
+           "officialNo": 11
           },
           {
            "label": "4회차",
@@ -3276,12 +3631,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "14:45",
-           "end": "17:15"
+           "end": "17:15",
+           "upArrive": "16:55",
+           "returnArrive": "19:30",
+           "officialRound": "오전 2회차",
+           "officialNo": 12
           },
           {
            "label": "3회차",
            "start": "20:10",
-           "end": "21:50"
+           "end": "21:50",
+           "upArrive": "21:30",
+           "returnArrive": "23:15",
+           "officialRound": "오후 1회차",
+           "officialNo": 12
           },
           {
            "label": "4회차",
@@ -3301,12 +3664,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "15:10",
-           "end": "17:40"
+           "end": "17:40",
+           "upArrive": "17:20",
+           "returnArrive": "19:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 13
           },
           {
            "label": "3회차",
            "start": "20:30",
-           "end": "22:10"
+           "end": "22:10",
+           "upArrive": "21:50",
+           "returnArrive": "23:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 13
           },
           {
            "label": "4회차",
@@ -5376,12 +5747,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:00",
-           "end": "06:50"
+           "end": "06:50",
+           "upArrive": "",
+           "returnArrive": "08:25",
+           "officialRound": "오전 1회차",
+           "officialNo": 1
           },
           {
            "label": "2회차",
            "start": "09:10",
-           "end": "11:30"
+           "end": "11:30",
+           "upArrive": "11:10",
+           "returnArrive": "13:00",
+           "officialRound": "오전 2회차",
+           "officialNo": 1
           }
          ]
         },
@@ -5396,12 +5775,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:10",
-           "end": "07:10"
+           "end": "07:10",
+           "upArrive": "",
+           "returnArrive": "08:45",
+           "officialRound": "오전 1회차",
+           "officialNo": 2
           },
           {
            "label": "2회차",
            "start": "09:30",
-           "end": "11:50"
+           "end": "11:50",
+           "upArrive": "11:30",
+           "returnArrive": "13:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 2
           }
          ]
         },
@@ -5416,12 +5803,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:30",
-           "end": "07:40"
+           "end": "07:40",
+           "upArrive": "",
+           "returnArrive": "09:10",
+           "officialRound": "오전 1회차",
+           "officialNo": 3
           },
           {
            "label": "2회차",
            "start": "09:50",
-           "end": "12:10"
+           "end": "12:10",
+           "upArrive": "11:50",
+           "returnArrive": "13:40",
+           "officialRound": "오전 2회차",
+           "officialNo": 3
           }
          ]
         },
@@ -5436,12 +5831,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "05:50",
-           "end": "08:10"
+           "end": "08:10",
+           "upArrive": "",
+           "returnArrive": "09:35",
+           "officialRound": "오전 1회차",
+           "officialNo": 4
           },
           {
            "label": "2회차",
            "start": "10:10",
-           "end": "12:30"
+           "end": "12:30",
+           "upArrive": "12:10",
+           "returnArrive": "14:00",
+           "officialRound": "오전 2회차",
+           "officialNo": 4
           }
          ]
         },
@@ -5456,12 +5859,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:10",
-           "end": "08:30"
+           "end": "08:30",
+           "upArrive": "",
+           "returnArrive": "10:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 5
           },
           {
            "label": "2회차",
            "start": "10:40",
-           "end": "12:50"
+           "end": "12:50",
+           "upArrive": "12:30",
+           "returnArrive": "14:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 5
           }
          ]
         },
@@ -5476,12 +5887,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:30",
-           "end": "08:50"
+           "end": "08:50",
+           "upArrive": "",
+           "returnArrive": "10:25",
+           "officialRound": "오전 1회차",
+           "officialNo": 6
           },
           {
            "label": "2회차",
            "start": "11:15",
-           "end": "13:20"
+           "end": "13:20",
+           "upArrive": "13:00",
+           "returnArrive": "14:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 6
           }
          ]
         },
@@ -5496,12 +5915,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "06:50",
-           "end": "09:10"
+           "end": "09:10",
+           "upArrive": "",
+           "returnArrive": "10:50",
+           "officialRound": "오전 1회차",
+           "officialNo": 7
           },
           {
            "label": "2회차",
            "start": "11:50",
-           "end": "13:55"
+           "end": "13:55",
+           "upArrive": "13:35",
+           "returnArrive": "15:25",
+           "officialRound": "오전 2회차",
+           "officialNo": 7
           }
          ]
         },
@@ -5516,7 +5943,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:10",
-           "end": "09:30"
+           "end": "09:30",
+           "upArrive": "",
+           "returnArrive": "11:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 8
           },
           {
            "label": "2회차",
@@ -5536,7 +5967,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:30",
-           "end": "09:50"
+           "end": "09:50",
+           "upArrive": "",
+           "returnArrive": "11:20",
+           "officialRound": "오전 1회차",
+           "officialNo": 9
           },
           {
            "label": "2회차",
@@ -5556,7 +5991,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "07:50",
-           "end": "10:10"
+           "end": "10:10",
+           "upArrive": "",
+           "returnArrive": "11:40",
+           "officialRound": "오전 1회차",
+           "officialNo": 10
           },
           {
            "label": "2회차",
@@ -5576,7 +6015,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:10",
-           "end": "10:30"
+           "end": "10:30",
+           "upArrive": "",
+           "returnArrive": "12:00",
+           "officialRound": "오전 1회차",
+           "officialNo": 11
           },
           {
            "label": "2회차",
@@ -5596,7 +6039,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:30",
-           "end": "10:50"
+           "end": "10:50",
+           "upArrive": "",
+           "returnArrive": "12:20",
+           "officialRound": "오전 1회차",
+           "officialNo": 12
           },
           {
            "label": "2회차",
@@ -5616,7 +6063,11 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "1회차",
            "start": "08:50",
-           "end": "11:10"
+           "end": "11:10",
+           "upArrive": "",
+           "returnArrive": "12:40",
+           "officialRound": "오전 1회차",
+           "officialNo": 13
           },
           {
            "label": "2회차",
@@ -5650,12 +6101,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "15:30",
-           "end": "18:00"
+           "end": "18:00",
+           "upArrive": "17:40",
+           "returnArrive": "20:10",
+           "officialRound": "오후 1회차",
+           "officialNo": 1
           },
           {
            "label": "4회차",
            "start": "20:50",
-           "end": "22:30"
+           "end": "22:30",
+           "upArrive": "",
+           "returnArrive": "23:50",
+           "officialRound": "오후 2회차",
+           "officialNo": 1
           }
          ]
         },
@@ -5675,12 +6134,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "15:50",
-           "end": "18:20"
+           "end": "18:20",
+           "upArrive": "18:00",
+           "returnArrive": "20:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 2
           },
           {
            "label": "4회차",
            "start": "21:10",
-           "end": "22:50"
+           "end": "22:50",
+           "upArrive": "",
+           "returnArrive": "24:10",
+           "officialRound": "오후 2회차",
+           "officialNo": 2
           }
          ]
         },
@@ -5700,12 +6167,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:10",
-           "end": "18:40"
+           "end": "18:40",
+           "upArrive": "18:20",
+           "returnArrive": "20:45",
+           "officialRound": "오후 1회차",
+           "officialNo": 3
           },
           {
            "label": "4회차",
            "start": "21:30",
-           "end": "23:10"
+           "end": "23:10",
+           "upArrive": "",
+           "returnArrive": "24:30",
+           "officialRound": "오후 2회차",
+           "officialNo": 3
           }
          ]
         },
@@ -5725,12 +6200,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:30",
-           "end": "19:00"
+           "end": "19:00",
+           "upArrive": "18:40",
+           "returnArrive": "21:00",
+           "officialRound": "오후 1회차",
+           "officialNo": 4
           },
           {
            "label": "4회차",
            "start": "21:50",
-           "end": "23:30"
+           "end": "23:30",
+           "upArrive": "",
+           "returnArrive": "24:45",
+           "officialRound": "오후 2회차",
+           "officialNo": 4
           }
          ]
         },
@@ -5750,12 +6233,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "16:50",
-           "end": "19:20"
+           "end": "19:20",
+           "upArrive": "19:00",
+           "returnArrive": "21:15",
+           "officialRound": "오후 1회차",
+           "officialNo": 5
           },
           {
            "label": "4회차",
            "start": "22:10",
-           "end": "23:50"
+           "end": "23:50",
+           "upArrive": "",
+           "returnArrive": "25:00",
+           "officialRound": "오후 2회차",
+           "officialNo": 5
           }
          ]
         },
@@ -5775,12 +6266,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "17:10",
-           "end": "19:40"
+           "end": "19:40",
+           "upArrive": "19:20",
+           "returnArrive": "21:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 6
           },
           {
            "label": "4회차",
            "start": "22:35",
-           "end": "24:10"
+           "end": "24:10",
+           "upArrive": "",
+           "returnArrive": "25:20",
+           "officialRound": "오후 2회차",
+           "officialNo": 6
           }
          ]
         },
@@ -5800,12 +6299,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "3회차",
            "start": "18:00",
-           "end": "20:30"
+           "end": "20:30",
+           "upArrive": "20:10",
+           "returnArrive": "22:10",
+           "officialRound": "오후 1회차",
+           "officialNo": 7
           },
           {
            "label": "4회차",
            "start": "23:00",
-           "end": "24:30"
+           "end": "24:30",
+           "upArrive": "",
+           "returnArrive": "25:40",
+           "officialRound": "오후 2회차",
+           "officialNo": 7
           }
          ]
         },
@@ -5820,12 +6327,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "12:30",
-           "end": "14:35"
+           "end": "14:35",
+           "upArrive": "14:15",
+           "returnArrive": "16:25",
+           "officialRound": "오전 2회차",
+           "officialNo": 8
           },
           {
            "label": "3회차",
            "start": "17:35",
-           "end": "20:00"
+           "end": "20:00",
+           "upArrive": "19:40",
+           "returnArrive": "21:40",
+           "officialRound": "오후 1회차",
+           "officialNo": 8
           },
           {
            "label": "4회차",
@@ -5845,12 +6360,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "13:10",
-           "end": "15:15"
+           "end": "15:15",
+           "upArrive": "14:55",
+           "returnArrive": "17:20",
+           "officialRound": "오전 2회차",
+           "officialNo": 9
           },
           {
            "label": "3회차",
            "start": "18:35",
-           "end": "20:50"
+           "end": "20:50",
+           "upArrive": "20:30",
+           "returnArrive": "22:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 9
           },
           {
            "label": "4회차",
@@ -5870,12 +6393,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "13:45",
-           "end": "15:55"
+           "end": "15:55",
+           "upArrive": "15:35",
+           "returnArrive": "18:05",
+           "officialRound": "오전 2회차",
+           "officialNo": 10
           },
           {
            "label": "3회차",
            "start": "19:10",
-           "end": "21:10"
+           "end": "21:10",
+           "upArrive": "20:50",
+           "returnArrive": "22:45",
+           "officialRound": "오후 1회차",
+           "officialNo": 10
           },
           {
            "label": "4회차",
@@ -5895,12 +6426,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "14:20",
-           "end": "16:35"
+           "end": "16:35",
+           "upArrive": "16:15",
+           "returnArrive": "18:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 11
           },
           {
            "label": "3회차",
            "start": "19:40",
-           "end": "21:30"
+           "end": "21:30",
+           "upArrive": "21:10",
+           "returnArrive": "23:00",
+           "officialRound": "오후 1회차",
+           "officialNo": 11
           },
           {
            "label": "4회차",
@@ -5920,12 +6459,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "14:45",
-           "end": "17:15"
+           "end": "17:15",
+           "upArrive": "16:55",
+           "returnArrive": "19:30",
+           "officialRound": "오전 2회차",
+           "officialNo": 12
           },
           {
            "label": "3회차",
            "start": "20:10",
-           "end": "21:50"
+           "end": "21:50",
+           "upArrive": "21:30",
+           "returnArrive": "23:15",
+           "officialRound": "오후 1회차",
+           "officialNo": 12
           },
           {
            "label": "4회차",
@@ -5945,12 +6492,20 @@ export const SEED_DISPATCH: DispatchData = {
           {
            "label": "2회차",
            "start": "15:10",
-           "end": "17:40"
+           "end": "17:40",
+           "upArrive": "17:20",
+           "returnArrive": "19:50",
+           "officialRound": "오전 2회차",
+           "officialNo": 13
           },
           {
            "label": "3회차",
            "start": "20:30",
-           "end": "22:10"
+           "end": "22:10",
+           "upArrive": "21:50",
+           "returnArrive": "23:30",
+           "officialRound": "오후 1회차",
+           "officialNo": 13
           },
           {
            "label": "4회차",
@@ -10741,8 +11296,8 @@ export const SEED_DISPATCH: DispatchData = {
    "car": "4559호",
    "firstStart": "05:30",
    "trips": [
-    "1회차 05:30~07:40",
-    "2회차 09:50~12:10"
+    "1회차 05:30~09:10",
+    "2회차 09:50~13:40"
    ],
    "note": ""
   },
@@ -10756,7 +11311,7 @@ export const SEED_DISPATCH: DispatchData = {
    "car": "4559호",
    "firstStart": "08:30",
    "trips": [
-    "1회차 08:30~10:50",
+    "1회차 08:30~12:20",
     "2회차 없음"
    ],
    "note": "마니버스 온라인 교육 마감일 · 예비차 4613호"

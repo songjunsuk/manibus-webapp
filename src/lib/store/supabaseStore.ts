@@ -1,4 +1,5 @@
 import { SEED_DISPATCH } from '../../data/seedDispatch';
+import { applyOfficial9500ToDispatch } from '../../data/official9500';
 import { buildMyDatesForDriver, INITIAL_PASSWORD } from '../../data/seedStore';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import {
@@ -186,13 +187,17 @@ function buildDispatchData(
 ): DispatchData {
   // DB가 비어 있는 새 Supabase 프로젝트에서는 데모 시드 배차표를 보여 준다.
   if (records.length === 0) {
+    const seed = applyOfficial9500ToDispatch(
+      JSON.parse(JSON.stringify(SEED_DISPATCH)) as DispatchData,
+      profile.role === 'driver' ? profile.name : undefined,
+    );
     return {
-      ...SEED_DISPATCH,
+      ...seed,
       myDates:
         profile.role === 'driver'
           ? profile.name === '송준석'
-            ? SEED_DISPATCH.myDates
-            : buildMyDatesForDriver(profile.name)
+            ? seed.myDates
+            : buildMyDatesForDriver(profile.name, seed.dates)
           : [],
       source: '시드 데이터 (Supabase dispatches 비어 있음)',
     };

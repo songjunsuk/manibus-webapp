@@ -1,5 +1,6 @@
 import type {
   Deadline,
+  DispatchDay,
   DispatchDetailRow,
   LeaveRequest,
   MaintenanceRequest,
@@ -158,13 +159,13 @@ export const SEED_NOTICES: Notice[] = [];
  * - 고정 근무자 휴무일: 휴무 카드로 표시한다.
  * - 모든 150명 기사 계정이 본인 배차·회차 종료 시각을 기준으로 동작하도록 한다.
  */
-export function buildMyDatesForDriver(name: string): MyDay[] {
+export function buildMyDatesForDriver(name: string, datesOverride?: DispatchDay[]): MyDay[] {
   const result: MyDay[] = [];
   const routeOrder =
     SEED_DISPATCH.routeOrder && SEED_DISPATCH.routeOrder.length > 0
       ? SEED_DISPATCH.routeOrder
       : ['9500번', '1000번', '1400번', '1500번'];
-  (SEED_DISPATCH.dates ?? []).forEach((day) => {
+  (datesOverride ?? SEED_DISPATCH.dates ?? []).forEach((day) => {
     let found: { route: string; shift: ShiftType; row: DispatchDetailRow } | null = null;
     let offRoute = '';
     routeOrder.forEach((route) => {
@@ -183,7 +184,9 @@ export function buildMyDatesForDriver(name: string): MyDay[] {
       const trips = (rd?.shifts[f.shift]?.tripLabels ?? []).map((label, index) => {
         const trip = row.trips[index];
         if (!trip || !trip.start) return `${label} 없음`;
-        return `${label} ${trip.start}${trip.end ? `~${trip.end}` : ''}`;
+        // 9500번 공식 평일 시간표가 있으면 회차 종료 시각을 부평 도착(returnArrive)으로 쓴다.
+        const end = trip.returnArrive || trip.end;
+        return `${label} ${trip.start}${end ? `~${end}` : ''}`;
       });
       result.push({
         key: day.key,

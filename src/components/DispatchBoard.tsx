@@ -1,5 +1,10 @@
-import type { CSSProperties } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { DispatchDay, DispatchDetailRow, DispatchRouteDay } from '../types';
+import {
+  OFFICIAL_9500_NOTES,
+  OFFICIAL_9500_SHORT_TITLE,
+} from '../data/official9500';
+import { OfficialTimetableModal } from './OfficialTimetableModal';
 
 /** 차량번호 표시: 원본은 "4591", 화면에는 "4591호" */
 export function formatCar(car: string): string {
@@ -71,6 +76,21 @@ function TripCell({ row, index }: { row: DispatchDetailRow; index: number }) {
       </span>
     );
   }
+  if (trip.returnArrive) {
+    // 9500번 공식 평일 시간표: [부평출발/양재도착 | 양재출발/부평도착]
+    return (
+      <span className="dt-trip dt-trip-official" aria-label={`부평 출발 ${trip.start} · 양재 도착 ${trip.upArrive || '-'} · 양재 출발 ${trip.end} · 부평 도착 ${trip.returnArrive}`}>
+        <span className="dt-leg">
+          <b>{trip.start}</b>
+          <i>{trip.upArrive || '-'}</i>
+        </span>
+        <span className="dt-leg dt-leg-down">
+          <b>{trip.end}</b>
+          <i className="dt-ret">{trip.returnArrive}</i>
+        </span>
+      </span>
+    );
+  }
   return (
     <span className="dt-trip">
       <b>{trip.start}</b>
@@ -95,8 +115,9 @@ function ShiftBlock({
   const rows = detail.rows.filter((row) => rowMatches(row, shift, route, q));
   if (rows.length === 0) return null;
   const tc = detail.tripLabels.length;
+  const hasOfficial = rows.some((row) => row.trips.some((trip) => Boolean(trip.returnArrive)));
   const gridStyle = {
-    gridTemplateColumns: `20px 36px minmax(0, 1fr) repeat(${tc}, minmax(0, 44px))`,
+    gridTemplateColumns: `20px 36px minmax(0, 1fr) repeat(${tc}, minmax(0, ${hasOfficial ? 58 : 44}px))`,
   } as CSSProperties;
 
   return (
@@ -150,10 +171,12 @@ function RouteBoard({
   rd,
   q,
   highlightName,
+  onOpenOfficial,
 }: {
   rd: DispatchRouteDay;
   q: string;
   highlightName?: string;
+  onOpenOfficial?: () => void;
 }) {
   const am = rd.shifts['오전'];
   const pm = rd.shifts['오후'];
@@ -162,6 +185,12 @@ function RouteBoard({
   const offMatch = rd.offDuty.some((n) => n.toLowerCase().includes(q));
   if (q && amMatched + pmMatched === 0 && !offMatch) return null;
   const notes = rd.notes.map(visibleNoteText).filter((note) => note.length > 0);
+  const is9500 = rd.route === '9500번';
+  const hasOfficial =
+    is9500 &&
+    [am, pm].some((detail) =>
+      Boolean(detail && detail.rows.some((row) => row.trips.some((trip) => Boolean(trip.returnArrive)))),
+    );
 
   return (
     <article className="route-board" aria-label={`${rd.route} 배차표`}>
@@ -173,6 +202,32 @@ function RouteBoard({
           </span>
         </div>
       </header>
+
+      {is9500 && (
+        <div className="official-reference">
+          <button
+            type="button"
+            className="official-badge"
+            onClick={() => onOpenOfficial?.()}
+            aria-label={`${OFFICIAL_9500_SHORT_TITLE} 크게 보기`}
+          >
+            📋 {OFFICIAL_9500_SHORT_TITLE} 크게 보기
+          </button>
+          <p className="official-notes">
+            {OFFICIAL_9500_NOTES.map((note, index) => (
+              <span key={note}>
+                {index > 0 ? ' · ' : ''}
+                {note}
+              </span>
+            ))}
+          </p>
+          {hasOfficial && (
+            <p className="official-legend">
+              회차 칸 = <b>왼쪽</b> 부평출발/양재도착 · <b>오른쪽</b> 양재출발/부평도착 (위→아래)
+            </p>
+          )}
+        </div>
+      )}
 
       {am && <ShiftBlock route={rd.route} shift="오전" detail={am} q={q} highlightName={highlightName} />}
       {pm && <ShiftBlock route={rd.route} shift="오후" detail={pm} q={q} highlightName={highlightName} />}
@@ -226,6 +281,7 @@ export interface DispatchBoardProps {
  * - 로그인 사용자 이름은 굵게·진한 색·연한 빨간 배경·좌측 빨간 강조선·`나` 배지로 표시
  */
 export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightName }: DispatchBoardProps) {
+  const [officialOpen, setOfficialOpen] = useState(false);
   const q = query.trim().toLowerCase();
   const routes = routeOrder
     .filter((name) => routeFilter === '전체' || routeFilter === name)
@@ -235,7 +291,13 @@ export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightNa
   return (
     <div className="dispatch-board">
       {routes.map((rd) => (
-        <RouteBoard key={rd.route} rd={rd} q={q} highlightName={highlightName} />
+        <RouteBoard
+          key={rd.route}
+          rd={rd}
+          q={q}
+          highlightName={highlightName}
+          onOpenOfficial={() => setOfficialOpen(true)}
+        />
       ))}
 
       {day.spOffDuty.length > 0 && (
@@ -257,6 +319,8 @@ export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightNa
           </div>
         </div>
       )}
+
+      <OfficialTimetableModal open={officialOpen} onClose={() => setOfficialOpen(false)} />
     </div>
   );
 }

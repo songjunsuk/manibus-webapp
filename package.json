@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test:auto": "node scripts/test-auto-advance.mjs",
     "test:off": "node scripts/test-off-cycle.mjs",
+    "test:official": "node scripts/test-official-9500.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

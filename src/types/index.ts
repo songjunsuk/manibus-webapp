@@ -54,10 +54,18 @@ export interface DispatchRow {
 /** 회차 시간 한 칸 (밴드 시간표 원본: 1회차·2회차 …) */
 export interface DispatchTrip {
   label: string;
-  /** 출발 시각 HH:MM (빈 칸이면 "") */
+  /** 부평 출발 시각 HH:MM (빈 칸이면 "") */
   start: string;
-  /** 도착 시각 HH:MM (원본에 도착 시각이 없으면 "") */
+  /** 양재 출발 시각 HH:MM (원본에 없으면 "") — 밴드 회차 시간표의 두 번째 시각 */
   end: string;
+  /** 9500번 공식 평일 시간표: 양재 도착 HH:MM (원본 '-' 이면 "") */
+  upArrive?: string;
+  /** 9500번 공식 평일 시간표: 부평 도착 HH:MM (양재→부평 도착 = 회차 최종 종료 시각) */
+  returnArrive?: string;
+  /** 9500번 공식 평일 시간표 회차명 (예: "오전 1회차") */
+  officialRound?: string;
+  /** 9500번 공식 평일 시간표 번호 (1~13) */
+  officialNo?: number;
 }
 
 /** 밴드 회차 시간표의 기사님 한 줄 (순번·차량·성함·회차들) */

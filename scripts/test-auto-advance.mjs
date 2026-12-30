@@ -57,15 +57,20 @@ function check(name, cond, extra) {
 const pad = (n) => String(n).padStart(2, '0');
 const dt = (y, m, d, h, mi) => new Date(y, m - 1, d, h, mi, 0, 0);
 
-// ── 1. 송준석 12/30 (오전, 마지막 2회차 09:50~12:10) ──────────────
+// ── 1. 송준석 12/30 (오전 3번 · 1회차 05:30~09:10, 2회차 09:50~13:40 부평 도착 기준) ──
 const song = SEED_DISPATCH.myDates;
 const songAt = (h, mi) => resolveAutoDisplayDate(song, dt(2026, 12, 30, h, mi));
 check('1-1 12:09 → 12/30 유지', songAt(12, 9).key === '2026-12-30' && songAt(12, 9).autoAdvanced === false, JSON.stringify(songAt(12, 9)));
-check('1-2 12:10 → 12/31 자동 전환', songAt(12, 10).key === '2026-12-31' && songAt(12, 10).autoAdvanced === true, JSON.stringify(songAt(12, 10)));
+check('1-2 12:10 (양재 출발) → 아직 12/30 유지', songAt(12, 10).key === '2026-12-30' && songAt(12, 10).autoAdvanced === false, JSON.stringify(songAt(12, 10)));
+check('1-2b 13:39 → 12/30 유지', songAt(13, 39).key === '2026-12-30' && songAt(13, 39).autoAdvanced === false, JSON.stringify(songAt(13, 39)));
+check('1-2c 13:40 (부평 도착) → 12/31 자동 전환', songAt(13, 40).key === '2026-12-31' && songAt(13, 40).autoAdvanced === true, JSON.stringify(songAt(13, 40)));
 check('1-3 23:29 → 12/31 자동 전환', songAt(23, 29).key === '2026-12-31' && songAt(23, 29).autoAdvanced === true, JSON.stringify(songAt(23, 29)));
 check('1-4 05:30 (1회차 출발) → 12/30', songAt(5, 30).key === '2026-12-30', JSON.stringify(songAt(5, 30)));
-check('1-5 07:41 (1회차 종료 후·2회차 전) → 12/30', songAt(7, 41).key === '2026-12-30', JSON.stringify(songAt(7, 41)));
-check('1-6 마지막 종료 시각 12:10 = 730분', lastTripEndMinutes(song.find((d) => d.key === '2026-12-30')) === 12 * 60 + 10);
+check('1-5 09:09 (1회차 종료 후·2회차 전) → 12/30', songAt(9, 9).key === '2026-12-30', JSON.stringify(songAt(9, 9)));
+check('1-6 마지막 종료 시각 13:40 = 820분', lastTripEndMinutes(song.find((d) => d.key === '2026-12-30')) === 13 * 60 + 40);
+check('1-7 송준석 12/30 trips = 1회차 05:30~09:10, 2회차 09:50~13:40', JSON.stringify(song.find((d) => d.key === '2026-12-30')?.trips) === JSON.stringify(['1회차 05:30~09:10', '2회차 09:50~13:40']), JSON.stringify(song.find((d) => d.key === '2026-12-30')?.trips));
+check('1-8 송준석 12/31 trips = 1회차 08:30~12:20, 2회차 없음', JSON.stringify(song.find((d) => d.key === '2026-12-31')?.trips) === JSON.stringify(['1회차 08:30~12:20', '2회차 없음']), JSON.stringify(song.find((d) => d.key === '2026-12-31')?.trips));
+check('1-9 12/31 12:19 → 12/31 유지', resolveAutoDisplayDate(song, dt(2026, 12, 31, 12, 19)).key === '2026-12-31', JSON.stringify(resolveAutoDisplayDate(song, dt(2026, 12, 31, 12, 19))));
 
 // ── 2. 24:30 야간 회차 기사 (예: 4회차 22:40~24:30) ──────────────
 const nightDays = [
@@ -153,10 +158,10 @@ check(
 );
 const leeSooDong = buildMyDatesForDriver('이수동');
 check(
-  '4-3 다른 기사(이수동 9500번 오전 05:00~06:50, 09:10~11:30) 본인 회차로 생성·11:30 전환',
-  JSON.stringify(leeSooDong.find((d) => d.key === '2026-12-30')?.trips) === JSON.stringify(['1회차 05:00~06:50', '2회차 09:10~11:30']) &&
-    resolveAutoDisplayDate(leeSooDong, dt(2026, 12, 30, 11, 29)).key === '2026-12-30' &&
-    resolveAutoDisplayDate(leeSooDong, dt(2026, 12, 30, 11, 30)).key === '2026-12-31',
+  '4-3 다른 기사(이수동 9500번 오전 1회차 05:00~08:25, 2회차 09:10~13:00) 본인 회차로 생성·13:00 전환',
+  JSON.stringify(leeSooDong.find((d) => d.key === '2026-12-30')?.trips) === JSON.stringify(['1회차 05:00~08:25', '2회차 09:10~13:00']) &&
+    resolveAutoDisplayDate(leeSooDong, dt(2026, 12, 30, 12, 59)).key === '2026-12-30' &&
+    resolveAutoDisplayDate(leeSooDong, dt(2026, 12, 30, 13, 0)).key === '2026-12-31',
   JSON.stringify(leeSooDong.find((d) => d.key === '2026-12-30')?.trips),
 );
 
@@ -173,15 +178,17 @@ SEED_DISPATCH.routeOrder.forEach((route) => {
   totalActive += buses.length;
   check(`5-1 ${route} 23:30 운행 차량 위치 매핑`, buses.length > 0 && buses.every((b) => b.stopIndex >= 0 && b.stopIndex < (b.direction === 'up' ? data.upStops : data.downStops).filter((s) => s.stops).length), `${buses.length}대 ${byRoute[route].join(' | ')}`);
 });
-check('5-2 4개 노선 합계 13대 (23:30)', totalActive === 13, String(totalActive));
+check('5-2 4개 노선 합계 17대 (23:30) — 9500번 오후 2회차 7대가 23:50~25:40까지 부평 복귀 중', totalActive === 17, String(totalActive));
 const b9500 = collectActiveBuses(collectRouteTrips(day30, '9500번'), 23 * 60 + 30, ROUTES['9500번'].upStops, ROUTES['9500번'].downStops, []);
 check(
-  '5-3 9500번 23:30 = 4590호·05번(하행), 4721호·06번(하행), 4541호·07번(상행)',
-  b9500.length === 3 &&
-    b9500.some((b) => b.car === '4590호' && b.seq === '05' && b.direction === 'down') &&
-    b9500.some((b) => b.car === '4721호' && b.seq === '06' && b.direction === 'down') &&
+  '5-3 9500번 23:30 = 7대 (01~03 하행 복귀, 04·05번 양재 정류소 대기, 06·07번 상행)',
+  b9500.length === 7 &&
+    ['01','02','03'].every((seq) => b9500.some((b) => b.seq === seq && b.direction === 'down' && b.legFrac > 0 && b.legFrac < 1)) &&
+    b9500.some((b) => b.seq === '04' && b.direction === 'down' && b.legFrac === 0 && b.stopIndex === 0) &&
+    b9500.some((b) => b.car === '4590호' && b.seq === '05' && b.direction === 'down' && b.legFrac === 0 && b.stopIndex === 0) &&
+    b9500.some((b) => b.car === '4721호' && b.seq === '06' && b.direction === 'up') &&
     b9500.some((b) => b.car === '4541호' && b.seq === '07' && b.direction === 'up'),
-  JSON.stringify(b9500.map((b) => ({ car: b.car, seq: b.seq, dir: b.direction, p: Number(b.progress.toFixed(3)), stop: b.stopIndex }))),
+  JSON.stringify(b9500.map((b) => ({ car: b.car, seq: b.seq, dir: b.direction, p: Number(b.progress.toFixed(3)), leg: Number(b.legFrac.toFixed(2)), stop: b.stopIndex }))),
 );
 
 // ── 6. 시간표 기준 06:00 운행 차량 ────────────────────────────────

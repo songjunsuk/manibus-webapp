@@ -1,4 +1,5 @@
 import { SEED_DISPATCH } from '../../data/seedDispatch';
+import { applyOfficial9500ToDispatch } from '../../data/official9500';
 import {
   ADMIN_LOGIN_ALIASES,
   buildMyDatesForDriver,
@@ -178,15 +179,17 @@ export function createLocalStore(): ManibusStore {
     },
 
     async fetchSnapshot(profile: Profile): Promise<AppSnapshot> {
+      // 9500번 평일 배차는 공식 시간표(양재 도착·부평 도착)까지 채워서 보여 준다.
+      const dispatch = applyOfficial9500ToDispatch(clone(SEED_DISPATCH), profile.role === 'driver' ? profile.name : undefined);
       const myDates =
         profile.role === 'driver'
           ? profile.name === '송준석'
-            ? clone(SEED_DISPATCH.myDates)
-            : buildMyDatesForDriver(profile.name)
+            ? dispatch.myDates
+            : buildMyDatesForDriver(profile.name, dispatch.dates)
           : [];
       return {
         dispatch: {
-          ...clone(SEED_DISPATCH),
+          ...dispatch,
           myDates,
         },
         closedDates: readJSON<Record<string, boolean>>(K.closedDates, SEED_CLOSED_DATES),
