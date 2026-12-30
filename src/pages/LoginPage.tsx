@@ -96,7 +96,7 @@ export function LoginPage() {
         <section className="card demo-box">
           <div className="section-head">
             <h2>테스트 로그인</h2>
-            <span className="tag tag-neutral">로컬 데모 모드</span>
+            <span className="tag tag-neutral">로컬 저장 모드</span>
           </div>
           <p className="caption" style={{ marginTop: 0 }}>
             아래 버튼을 누르면 바로 로그인됩니다. 직접 입력할 때도 <strong>송준석 / 0000</strong>,{' '}
