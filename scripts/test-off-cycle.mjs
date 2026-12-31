@@ -97,16 +97,16 @@ const jan = summarizeOffMonth(2027, 1, baseOpts);
 check('2-1 2027년 1월 정기휴무 8일', jan.regularDays === 8, JSON.stringify(jan));
 const dec = summarizeOffMonth(2026, 12, baseOpts);
 check('2-2 2026년 12월 정기휴무 8일 (12/1,5,9,13,17,21,25,29)', dec.regularDays === 8, JSON.stringify(dec));
-check('2-3 1/2 상세 = 3근1휴 정기휴무', offDayDetailLines(getOffDayInfo('2027-01-02', baseOpts)).includes('3근1휴 정기휴무'));
+check('2-3 1/2 상세 = 3근1휴 정기휴무 (배차표 확정) — 1/2가 9500번 고정 근무자 휴무로도 올라옴', offDayDetailLines(getOffDayInfo('2027-01-02', baseOpts)).includes('3근1휴 정기휴무 (배차표 확정)'), JSON.stringify(offDayDetailLines(getOffDayInfo('2027-01-02', baseOpts))));
 
 // ── 3. 기준일 자동 추정 / 미설정 ─────────────────────────────────
 check('3-1 송준석 기본 기준일 2026-12-29', JSON.stringify(resolveOffAnchor('송준석', SEED_DISPATCH.dates, undefined)) === JSON.stringify({ anchor: '2026-12-29', source: 'default' }));
-check('3-2 배차표 추정: 나경채(12/29·12/30 휴무) → 최근 12/30', inferAnchorFromDispatch('나경채', SEED_DISPATCH.dates) === '2026-12-30', String(inferAnchorFromDispatch('나경채', SEED_DISPATCH.dates)));
-check('3-3 배차표 추정: SP 근무자 이철범(12/29) → 12/29', inferAnchorFromDispatch('이철범', SEED_DISPATCH.dates) === '2026-12-29');
-check('3-4 12/29 고정 휴무 없는 타 기사(김현) 미설정 → 기준일 없음', JSON.stringify(resolveOffAnchor('김현', SEED_DISPATCH.dates, undefined)) === JSON.stringify({ anchor: null, source: 'none' }));
-const kim = summarizeOffMonth(2027, 1, { anchor: null, driverName: '김현', dates: SEED_DISPATCH.dates, myLeaves: [] });
-check('3-5 타 기사 미설정 시 1월 정기휴무 0일', kim.regularDays === 0, JSON.stringify(kim));
-check('3-6 김현은 배차표 확정 휴무 없음', !isDispatchConfirmedOff('김현', SEED_DISPATCH.dates, '2026-12-29'));
+check('3-2 배차표 추정: 나경채(12/29·12/30·1/2 휴무) → 최근 1/2', inferAnchorFromDispatch('나경채', SEED_DISPATCH.dates) === '2027-01-02', String(inferAnchorFromDispatch('나경채', SEED_DISPATCH.dates)));
+check('3-3 배차표 추정: SP 근무자 이철범(12/29·1/1·1/2) → 최근 1/2', inferAnchorFromDispatch('이철범', SEED_DISPATCH.dates) === '2027-01-02', String(inferAnchorFromDispatch('이철범', SEED_DISPATCH.dates)));
+check('3-4 배차표에 휴무 기록 없는 기사 미설정 → 기준일 없음', JSON.stringify(resolveOffAnchor('테스트기사', SEED_DISPATCH.dates, undefined)) === JSON.stringify({ anchor: null, source: 'none' }));
+const kim = summarizeOffMonth(2027, 1, { anchor: null, driverName: '테스트기사', dates: SEED_DISPATCH.dates, myLeaves: [] });
+check('3-5 배차표 기록 없는 기사 미설정 시 1월 정기휴무 0일', kim.regularDays === 0, JSON.stringify(kim));
+check('3-6 김현은 12/29 배차표 확정 휴무 없음 (1/1·1/2에는 있음)', !isDispatchConfirmedOff('김현', SEED_DISPATCH.dates, '2026-12-29') && isDispatchConfirmedOff('김현', SEED_DISPATCH.dates, '2027-01-01') && resolveOffAnchor('김현', SEED_DISPATCH.dates, undefined).source === 'dispatch');
 check('3-7 배차표 확정 휴무: 송준석 12/29', isDispatchConfirmedOff('송준석', SEED_DISPATCH.dates, '2026-12-29'));
 check('3-8 배차표 확정 휴무: 송준석 12/30 없음', !isDispatchConfirmedOff('송준석', SEED_DISPATCH.dates, '2026-12-30'));
 const song129 = getOffDayInfo('2026-12-29', baseOpts);
@@ -121,7 +121,7 @@ const kimSet = resolveOffAnchor('김현', SEED_DISPATCH.dates, readStoredOffAnch
 check('4-4 기준일 변경 적용', kimSet.anchor === '2027-01-05' && kimSet.source === 'saved');
 check('4-5 기준일 1/5이면 1/9·1/13 정기휴무, 1/6 아님', isOffCycleDate(kimSet.anchor, '2027-01-09') && isOffCycleDate(kimSet.anchor, '2027-01-13') && !isOffCycleDate(kimSet.anchor, '2027-01-06'));
 const kimJan = summarizeOffMonth(2027, 1, { anchor: kimSet.anchor, driverName: '김현', dates: SEED_DISPATCH.dates, myLeaves: [] });
-check('4-6 기준일 1/5 → 1월 정기휴무 8일 (1,5,9,13,17,21,25,29)', kimJan.regularDays === 8, JSON.stringify(kimJan));
+check('4-6 기준일 1/5 → 1월 정기휴무 9일 (3근1휴 8일 + 배차표 확정 1/1)', kimJan.regularDays === 9, JSON.stringify(kimJan));
 writeStoredOffAnchor('김현', '');
 const kimCleared = resolveOffAnchor('김현', SEED_DISPATCH.dates, readStoredOffAnchor('김현'));
 check('4-7 해제 시 기준일 없음', kimCleared.anchor === null && kimCleared.source === 'none');

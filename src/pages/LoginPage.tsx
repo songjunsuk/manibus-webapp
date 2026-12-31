@@ -56,12 +56,18 @@ export function LoginPage() {
             <label className="field-label" htmlFor="login-name">
               이름 (예: 송준석, 관리자)
             </label>
+            {/* 이름은 한글 입력이 기본 — iOS Safari/아이폰 크롬이 영문 전용 키보드를 띄우지 않도록
+                autoComplete="username"(영문 계정 자동완성)을 빼고 한글 자판(inputMode="text" · lang="ko")을 지정한다 */}
             <input
               id="login-name"
               className="field"
               type="text"
-              autoComplete="username"
-              autoCapitalize="off"
+              inputMode="text"
+              lang="ko"
+              autoComplete="off"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               placeholder="예: 송준석, 관리자"
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
@@ -146,7 +152,7 @@ export function LoginPage() {
 
       <p className="caption login-foot">
         기사님은 본인 배차·신청·정비만 보고, 관리자는 승인·마감·정비·공지 전체를 관리합니다. 배차표는
-        2026-12-29~31 밴드 승무지시서 원본 기준이며, 로그인한 기사의 노선이 맨 앞에 기본
+        2026-12-29~31 · 2027-01-01~04 밴드 승무지시서 원본 기준이며, 로그인한 기사의 노선이 맨 앞에 기본
         선택되고 본인 이름이 굵게 강조됩니다.
       </p>
     </div>

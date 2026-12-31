@@ -1,4 +1,5 @@
 import type { DispatchData, DispatchDay, DispatchTrip, MyDay } from '../types';
+import { getHoliday } from '../lib/holidays';
 
 /**
  * 9500번 공식 평일 운행시간표 (26.11.16 ~ · 평일 13대 운행) — 사용자 제공 원본 사진 전사.
@@ -164,9 +165,17 @@ export function isWeekdayDateKey(dateKey: string): boolean {
   return dow >= 1 && dow <= 5;
 }
 
-/** 공식 평일 시간표를 적용할 날짜인지 (평일 · 26.11.16 시행 이후) */
+/**
+ * 공식 평일 시간표를 적용할 날짜인지 (평일이면서 법정공휴일이 아닌 날 · 26.11.16 시행 이후)
+ * - 평일(월~금)이라도 신정(1/1)·설날·추석 같은 공휴일에는 휴일 배차표(운행 대수·시각이 다름)가 따로 나온다.
+ * - 휴일 배차표의 (부평 출발, 양재 출발) 짝이 우연히 평일 공식 시간표와 겹치면(예: 1/1 05:00~06:50)
+ *   평일 기준 양재 도착·부평 도착 시각이 잘못 덮어씌워지므로, 공휴일에는 적용하지 않는다.
+ */
 export function isOfficial9500Applicable(dateKey: string): boolean {
-  return dateKey >= OFFICIAL_9500_FROM && isWeekdayDateKey(dateKey);
+  if (dateKey < OFFICIAL_9500_FROM) return false;
+  if (!isWeekdayDateKey(dateKey)) return false;
+  if (getHoliday(dateKey)) return false;
+  return true;
 }
 
 /**

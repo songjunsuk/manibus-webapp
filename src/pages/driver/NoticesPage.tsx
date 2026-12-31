@@ -1,7 +1,7 @@
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import { ddayLabel, todayKey } from '../../lib/date';
-import { noticeContent } from '../../lib/notice';
+import { noticeContent, noticeMeta } from '../../lib/notice';
 
 export function NoticesPage() {
   const { snapshot, checks, toggleCheck } = useApp();
@@ -64,7 +64,7 @@ export function NoticesPage() {
             <div className="list-row" key={notice.id}>
               <div className="row-main">
                 <div className="row-title notice-content">{noticeContent(notice)}</div>
-                <div className="row-sub">{notice.date}</div>
+                <div className="row-sub">{noticeMeta(notice)}</div>
               </div>
             </div>
           ))

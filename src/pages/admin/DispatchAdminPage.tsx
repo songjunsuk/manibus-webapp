@@ -4,7 +4,7 @@ import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/
 import { useApp } from '../../context/AppContext';
 import { formatShortDateTime, shortLabel, toDateKey } from '../../lib/date';
 import { compressImageFile } from '../../lib/image';
-import { noticeContent } from '../../lib/notice';
+import { noticeContent, noticeMeta } from '../../lib/notice';
 import { ROUTE_NAMES, type AmendedDispatch, type Notice } from '../../types';
 
 export function DispatchAdminPage() {
@@ -382,7 +382,7 @@ export function DispatchAdminPage() {
               <div className="list-row notice-row" key={notice.id}>
                 <div className="row-main">
                   <div className="row-title notice-content">{noticeContent(notice)}</div>
-                  <div className="row-sub">{notice.date}</div>
+                  <div className="row-sub">{noticeMeta(notice)}</div>
                 </div>
                 <div className="notice-actions">
                   {isDeleting ? (

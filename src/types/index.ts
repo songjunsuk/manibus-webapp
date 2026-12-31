@@ -154,6 +154,8 @@ export interface Notice {
   title: string;
   body: string;
   created_at?: string | null;
+  /** 공지 구분 (선택 · 예: '안전/공지', '공지') — 없으면 표시하지 않는다 */
+  category?: string;
 }
 
 /** 관리자가 직접 올린 수정 배차표 이미지 (Canvas 리사이즈·JPEG 압축 Data URL) */

@@ -13,7 +13,7 @@ import {
   subtractMinutes,
   toDateKey,
 } from '../../lib/date';
-import { noticeContent } from '../../lib/notice';
+import { noticeContent, noticeMeta } from '../../lib/notice';
 import { ROUTE_NAMES, type AmendedDispatch, type MyDay } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
@@ -342,7 +342,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             <div className="list-row" key={notice.id}>
               <div className="row-main">
                 <div className="row-title notice-content">{noticeContent(notice)}</div>
-                <div className="row-sub">{notice.date}</div>
+                <div className="row-sub">{noticeMeta(notice)}</div>
               </div>
             </div>
           ))

@@ -110,21 +110,40 @@ check('2-2 주말(2027-01-02 토)·시행 전(2026-11-15) 미적용', !isOfficia
 let totalTrips = 0;
 let enrichedTrips = 0;
 let badTrips = [];
+let nonApplicableOfficialTrips = 0;
 SEED_DISPATCH.dates.forEach((day) => {
   const rd = day.routes['9500번'];
+  const applicable = isOfficial9500Applicable(day.key);
   ['오전', '오후'].forEach((sh) => {
     rd.shifts[sh].rows.forEach((row) => {
       row.trips.forEach((trip) => {
         if (!trip.start) return;
         totalTrips += 1;
         const e = lookupOfficial9500(trip.start, trip.end);
-        if (e && trip.upArrive === e.upArrive && trip.returnArrive === e.returnArrive && trip.officialRound === e.round && trip.officialNo === e.no) enrichedTrips += 1;
-        else badTrips.push(`${day.key} ${sh} ${row.seq} ${row.driver} ${trip.label} ${trip.start}~${trip.end}`);
+        if (applicable) {
+          if (e && trip.upArrive === e.upArrive && trip.returnArrive === e.returnArrive && trip.officialRound === e.round && trip.officialNo === e.no) enrichedTrips += 1;
+          else badTrips.push(`${day.key} ${sh} ${row.seq} ${row.driver} ${trip.label} ${trip.start}~${trip.end}`);
+        } else if (trip.upArrive !== undefined || trip.returnArrive !== undefined || trip.officialRound !== undefined || trip.officialNo !== undefined) {
+          nonApplicableOfficialTrips += 1;
+        }
       });
     });
   });
 });
-check('2-3 3일치 9500번 회차 138개 모두 공식 시간표와 일치', totalTrips === 138 && enrichedTrips === 138 && badTrips.length === 0, `total=${totalTrips} enriched=${enrichedTrips} bad=${badTrips.slice(0, 3).join(' | ')}`);
+check('2-3 공식 적용 4일(12/29~31·1/4) 9500번 회차 184개 모두 공식 시간표와 일치', totalTrips === 289 && enrichedTrips === 184 && badTrips.length === 0, `total=${totalTrips} enriched=${enrichedTrips} bad=${badTrips.slice(0, 3).join(' | ')}`);
+check('2-3b 신정(2027-01-01 금)·주말(1/2·1/3) 휴일 배차표는 평일 공식 시간표 미적용', !isOfficial9500Applicable('2027-01-01') && !isOfficial9500Applicable('2027-01-02') && !isOfficial9500Applicable('2027-01-03') && isOfficial9500Applicable('2027-01-04') && nonApplicableOfficialTrips === 0, `nonApplicableOfficialTrips=${nonApplicableOfficialTrips}`);
+// 1/1 신정 배차표의 (부평 출발, 양재 출발) 짝 6개는 평일 공식 시간표와 우연히 겹치지만(예: 05:00~06:50), 휴일 배차라 덮어쓰면 안 된다.
+const holidayOverlap = (() => {
+  const d = SEED_DISPATCH.dates.find((x) => x.key === '2027-01-01');
+  let n = 0;
+  ['오전', '오후'].forEach((sh) => d.routes['9500번'].shifts[sh].rows.forEach((row) => row.trips.forEach((t) => { if (t.start && t.end && lookupOfficial9500(t.start, t.end)) n += 1; })));
+  return n;
+})();
+check('2-3c 1/1 신정 회차 중 평일 조회표와 겹치는 6개도 공식 값(양재 도착·부평 도착)으로 덮어쓰지 않음', holidayOverlap === 6 && (() => { const d = SEED_DISPATCH.dates.find((x) => x.key === '2027-01-01'); const r = d.routes['9500번'].shifts['오전'].rows[0]; return r.driver === '박국관' && r.trips[0].start === '05:00' && r.trips[0].end === '06:50' && r.trips[0].returnArrive === undefined; })(), String(holidayOverlap));
+// 1/4(월) 송준석: 오후 09번 4559호 — 2회차 13:10~15:15(오전 2회차 9번 → 부평 17:20), 3회차 18:35~20:50(오후 1회차 9번 → 부평 22:30)
+const d04 = SEED_DISPATCH.dates.find((x) => x.key === '2027-01-04');
+const song04 = d04.routes['9500번'].shifts['오후'].rows.find((r) => r.driver === '송준석');
+check('2-3d 1/4(월) 송준석 오후 09번 4559호: 2회차 13:10~17:20 · 3회차 18:35~22:30', Boolean(song04) && song04.seq === '09' && song04.car === '4559' && song04.trips[0].start === '13:10' && song04.trips[0].returnArrive === '17:20' && song04.trips[1].start === '18:35' && song04.trips[1].returnArrive === '22:30' && song04.trips[1].upArrive === '20:30', song04 ? JSON.stringify(song04.trips.map((t) => `${t.label}:${t.start}~${t.returnArrive}`)) : 'missing');
 check('2-4 타 노선(1000번)은 공식 9500 시간표 미적용', !Object.values(d30.routes['1000번'].shifts).some((det) => det.rows.some((r) => r.trips.some((t) => t.returnArrive))));
 const song31Row = d31.routes['9500번'].shifts['오전'].rows.find((r) => r.driver === '송준석');
 check('2-5 12/31 송준석 순번 12: 1회차 08:30 · 양재도착 - · 양재 10:50 · 부평 12:20',

@@ -10,6 +10,7 @@ import {
   SEED_LEAVES,
   SEED_MAINTENANCE,
   SEED_NOTICES,
+  SEED_NOTICES_REVISION,
 } from '../../data/seedStore';
 import { daysUntilKey, LEAVE_CANCEL_MIN_DAYS, shortLabel, todayKey } from '../date';
 import { newId } from '../id';
@@ -32,6 +33,7 @@ const K = {
   amendedDispatches: 'manibus.v1.amended_dispatches',
   legacyDeadlines: 'manibus.v1.deadlines',
   cleanSeed: 'manibus.v2.clean_seed',
+  seedNoticesRev: 'manibus.v1.seed_notices_rev',
   passwords: 'manibus.v1.passwords',
   session: 'manibus.v1.session',
   push: 'manibus.v1.push_subscriptions',
@@ -61,6 +63,40 @@ function runCleanSeedReset(): void {
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
+ * 시드 공지 병합 (2026-12-31~)
+ * - 앱 업데이트로 SEED_NOTICES 에 새 공지(안전 공지·밴드 월간 근무예정 등)가 추가돼도
+ *   이미 기기에 저장된 목록(manibus.v1.notices)이 있으면 새 시드가 보이지 않는다.
+ * - 버전 키가 바뀌면 저장된 공지(기사·관리자가 올린 공지)는 그대로 두고,
+ *   같은 id·같은 본문이 없는 시드 공지만 맨 앞에 합쳐 넣는다.
+ */
+function mergeSeedNotices(): void {
+  try {
+    if (localStorage.getItem(K.seedNoticesRev) === SEED_NOTICES_REVISION) return;
+    const raw = localStorage.getItem(K.notices);
+    if (raw !== null) {
+      const stored = JSON.parse(raw) as Notice[];
+      if (Array.isArray(stored)) {
+        const norm = (text: string | null | undefined) => (text ?? '').replace(/\s+/g, ' ').trim();
+        const missing = SEED_NOTICES.filter(
+          (seed) =>
+            !stored.some(
+              (item) =>
+                item.id === seed.id ||
+                (norm(item.body) !== '' && norm(item.body) === norm(seed.body)),
+            ),
+        );
+        if (missing.length > 0) {
+          writeJSON(K.notices, [...missing, ...stored]);
+        }
+      }
+    }
+    localStorage.setItem(K.seedNoticesRev, SEED_NOTICES_REVISION);
+  } catch {
+    // 저장이 막힌 환경·이상한 값이면 조용히 무시 (다음에 열 때 다시 시도)
+  }
 }
 
 function readJSON<T>(key: string, fallback: T): T {
@@ -99,6 +135,7 @@ export function countLeavesForDate(leaves: LeaveRequest[], date: string): number
 export function createLocalStore(): ManibusStore {
   if (typeof window !== 'undefined') {
     runCleanSeedReset();
+    mergeSeedNotices();
   }
 
   const listeners = new Set<() => void>();
