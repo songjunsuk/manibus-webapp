@@ -98,6 +98,7 @@ interface MaintRecord {
   updated_at: string | null;
   created_at: string | null;
   direct?: boolean | null;
+  photos?: string[] | null;
 }
 
 interface NoticeRecord {
@@ -162,6 +163,7 @@ function mapMaint(row: MaintRecord): MaintenanceRequest {
     admin_note: row.admin_note ?? '',
     unread_for_driver: Boolean(row.unread_for_driver),
     direct: Boolean(row.direct),
+    photos: Array.isArray(row.photos) ? row.photos : [],
     updated_at: row.updated_at ?? row.created_at ?? '',
     created_at: row.created_at,
   };
@@ -259,6 +261,10 @@ function buildDispatchData(
     byDate,
   };
 }
+
+// 정비 증상 사진: 최대 3장, Data URL 문자열 총 길이 상한 (약 1.5MB 원본 이하)
+const MAX_MAINT_PHOTOS = 3;
+const MAX_MAINT_PHOTOS_CHARS = 2_000_000;
 
 export function createSupabaseStore(): ManibusStore {
   const AMENDED_KEY = 'manibus.v1.amended_dispatches';
@@ -498,6 +504,13 @@ export function createSupabaseStore(): ManibusStore {
         }
         driverId = (profile as { id: string }).id;
       }
+      // 증상 사진: 압축된 Data URL 문자열 배열만 저장 (최대 3장 · 과도한 페이로드 방지 가드)
+      const maintPhotos = (Array.isArray(input.photos) ? input.photos : [])
+        .filter((src): src is string => typeof src === 'string' && src.startsWith('data:image/'))
+        .slice(0, MAX_MAINT_PHOTOS);
+      if (maintPhotos.reduce((sum, src) => sum + src.length, 0) > MAX_MAINT_PHOTOS_CHARS) {
+        throw new Error('첨부 사진 용량이 너무 커요. 사진 수를 줄여 다시 시도해 주세요.');
+      }
       const { error } = await sb.from('maintenance_requests').insert({
         driver_id: driverId,
         driver_name: input.driver_name,
@@ -510,6 +523,7 @@ export function createSupabaseStore(): ManibusStore {
         admin_note: input.admin_note ?? '',
         unread_for_driver: input.unread_for_driver ?? false,
         direct: input.direct ?? false,
+        photos: maintPhotos,
       });
       assertOk(error, '정비 요청 접수');
     },

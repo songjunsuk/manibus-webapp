@@ -109,6 +109,7 @@ create table if not exists public.maintenance_requests (
   admin_note text not null default '',      -- 안내 / 완료 메모
   unread_for_driver boolean not null default false, -- 정비 완료 알림 배너 표시 여부
   direct boolean not null default false,     -- 관리자가 기사 요청 없이 직접 등록한 대차 (지정 날짜에만 적용)
+  photos text[] not null default '{}',       -- 증상 사진 (압축 JPEG Data URL 문자열 배열, 최대 3장)
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -116,6 +117,10 @@ create table if not exists public.maintenance_requests (
 -- 이미 만든 DB용: 관리자 직접 대차 컬럼 추가 (여러 번 실행해도 안전)
 alter table public.maintenance_requests
   add column if not exists direct boolean not null default false;
+
+-- 이미 만든 DB용: 정비 증상 사진 컬럼 추가 (여러 번 실행해도 안전)
+alter table public.maintenance_requests
+  add column if not exists photos text[] not null default '{}';
 
 create index if not exists maintenance_driver_idx on public.maintenance_requests (driver_id, date);
 
