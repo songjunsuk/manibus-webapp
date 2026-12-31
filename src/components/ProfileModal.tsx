@@ -1,11 +1,56 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
 import { Icon } from './Icons';
 
-/** 내 정보 모달 — 계정 요약 + 🔔 휴대폰 알림 켜기 */
+/** 내 정보 모달 — 계정 요약 + 🔔 휴대폰 알림 켜기 + 비밀번호 변경(안내 문구 없이 조용하게) */
 export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { profile, push, pushBusy, enablePush } = useApp();
+  const { profile, changePassword, push, pushBusy, enablePush } = useApp();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [nextPassword, setNextPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setCurrentPassword('');
+      setNextPassword('');
+      setConfirmPassword('');
+      setError(null);
+      setBusy(false);
+    }
+  }, [open]);
 
   if (!open || !profile) return null;
+
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    if (!currentPassword) {
+      setError('현재 비밀번호를 입력해 주세요.');
+      return;
+    }
+    if (nextPassword.length < 4) {
+      setError('새 비밀번호는 4자 이상으로 정해 주세요.');
+      return;
+    }
+    if (nextPassword !== confirmPassword) {
+      setError('새 비밀번호와 확인 입력이 달라요.');
+      return;
+    }
+    if (nextPassword === currentPassword) {
+      setError('현재 비밀번호와 다른 비밀번호로 변경해 주세요.');
+      return;
+    }
+    setBusy(true);
+    const result = await changePassword(currentPassword, nextPassword);
+    setBusy(false);
+    if (result) {
+      setError(result);
+      return;
+    }
+    onClose();
+  };
 
   const roleLabel = profile.role === 'admin' ? '배차·정비 관리자' : '기사님';
   // 아이폰 사파리 일반 탭에서는 Web Push 알림이 오지 않아 '홈 화면에 추가' 안내를 띄운다.
@@ -80,6 +125,63 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
             </p>
           )}
         </div>
+
+        <form onSubmit={handleSubmit} className="pw-form">
+          <div className="form-row">
+            <label className="field-label" htmlFor="pw-current">
+              현재 비밀번호
+            </label>
+            <input
+              id="pw-current"
+              className="field"
+              type="password"
+              autoComplete="current-password"
+              placeholder="현재 비밀번호 (초기 0000)"
+              value={currentPassword}
+              onChange={(event) => setCurrentPassword(event.target.value)}
+            />
+          </div>
+          <div className="form-row">
+            <label className="field-label" htmlFor="pw-next">
+              새 비밀번호
+            </label>
+            <input
+              id="pw-next"
+              className="field"
+              type="password"
+              autoComplete="new-password"
+              placeholder="4자 이상"
+              value={nextPassword}
+              onChange={(event) => setNextPassword(event.target.value)}
+            />
+          </div>
+          <div className="form-row">
+            <label className="field-label" htmlFor="pw-confirm">
+              새 비밀번호 확인
+            </label>
+            <input
+              id="pw-confirm"
+              className="field"
+              type="password"
+              autoComplete="new-password"
+              placeholder="새 비밀번호를 한 번 더 입력"
+              value={confirmPassword}
+              onChange={(event) => setConfirmPassword(event.target.value)}
+            />
+          </div>
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="submit" className="btn btn-key btn-block" disabled={busy}>
+            {busy ? '변경 중…' : '비밀번호 변경'}
+          </button>
+          <p className="caption">
+            아이디(이름)는 그대로이고 비밀번호만 바뀝니다. 비밀번호를 잊으면 관리자에게 초기화를
+            요청하세요.
+          </p>
+        </form>
       </div>
     </div>
   );

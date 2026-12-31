@@ -141,9 +141,9 @@ for (const [file, label] of [
 }
 
 
-// ── 4. 비밀번호 변경 칸 제거 · 헤더 두 줄 ────────────────
+// ── 4. 비밀번호 변경 안내 문구만 제거(변경 칸은 유지) · 헤더 두 줄 ────────────────
 const profileModal = readFileSync(path.join(root, 'src/components/ProfileModal.tsx'), 'utf8');
-check('4-1 내 정보: 비밀번호 변경 입력칸·보안 안내 제거', !profileModal.includes('현재 비밀번호') && !profileModal.includes('비밀번호 변경') && !profileModal.includes('pw-warning') && profileModal.includes('내 정보'));
+check('4-1 내 정보: 비밀번호 변경 입력칸은 유지 · 초기 비밀번호 안내 문구는 제거', profileModal.includes('현재 비밀번호') && profileModal.includes('새 비밀번호') && profileModal.includes('비밀번호 변경') && profileModal.includes('changePassword') && !profileModal.includes('pw-warning') && !profileModal.includes('pw-ok') && !profileModal.includes('초기 비밀번호(0000)를 사용 중') && profileModal.includes('내 정보'));
 const appShell = readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
 check('4-2 헤더: 보안 변경 배너 제거', !appShell.includes('보안을 위해 본인 비밀번호') && !appShell.includes('pw-notice'));
 check('4-3 헤더: 노선·이름 두 줄(brand-sub-two) 분리', appShell.includes('brand-sub-two') && appShell.includes("subtitle.split(' · ')") && appShell.includes('brand-line1') && appShell.includes('brand-line2'));
