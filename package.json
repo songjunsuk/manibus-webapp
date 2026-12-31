@@ -17,7 +17,8 @@
     "preview": "vite preview",
     "test:alarm": "node scripts/test-alarm-schedule.mjs",
     "test:notice": "node scripts/test-notice-summary.mjs",
-    "test:direction": "node scripts/test-route-direction.mjs"
+    "test:direction": "node scripts/test-route-direction.mjs",
+    "test:stop-lanes": "node scripts/test-stop-lanes.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

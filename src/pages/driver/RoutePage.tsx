@@ -16,15 +16,18 @@ import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance, haversineMeters } from '../../lib/geo';
 import {
   cancelSpeech,
-  cleanVoiceName,
+  cleanStopName,
   isSpeechSupported,
   loadVoiceEnabled,
+  nextStopAnnouncement,
   saveVoiceEnabled,
   speakKorean,
   stageAnnouncement,
   stageForDistance,
+  stopLaneWord,
   type VoiceStage,
 } from '../../lib/voice';
+import { formatStopWithLane, getStopLane } from '../../data/stopLanes';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
 import {
   activeTurnaroundTrip,
@@ -54,7 +57,7 @@ import {
   type CameraData,
   type NavRouteData,
 } from '../../lib/turnGuidance';
-import { ROUTE_NAMES, type RouteName, type RouteStop } from '../../types';
+import { ROUTE_NAMES, type RouteName, type RouteStop, type StopLane } from '../../types';
 
 const ROUTE_SESSION_KEY = 'manibus.route';
 
@@ -236,7 +239,8 @@ export function RoutePage() {
   }, [activeBuses, direction]);
 
   // GPS 내비는 실정차(stops: true) 정류장의 실제 좌표만 따라 이동합니다.
-  const navStops: NavStop[] = useMemo(
+  // lane: 9500번 실정차 정류장의 중앙차선/가변차선 구분 (미확인·다른 노선은 null)
+  const navStops: (NavStop & { lane: StopLane | null })[] = useMemo(
     () =>
       rows
         .filter((row) => row.actualIndex !== null)
@@ -245,9 +249,13 @@ export function RoutePage() {
           name: node.name,
           lat: node.lat,
           lng: node.lng,
+          lane: getStopLane(route, node.id),
         })),
-    [rows],
+    [rows, route],
   );
+  /** 화면 표시용: 정류장 이름 뒤에 중앙차선/가변차선 괄호 (확인된 9500번 정류장만) */
+  const stopLabel = (stop: { name: string; lane: StopLane | null } | null | undefined) =>
+    stop ? formatStopWithLane(stop.name, stop.lane) : '';
   /** 실정차 인덱스 → 전체 노드 인덱스 (음성 안내 시 현재 기준 노드 찾기용) */
   const nodeIndexByActual = useMemo(
     () => rows.filter((row) => row.actualIndex !== null).map((row) => row.nodeIndex),
@@ -479,7 +487,11 @@ export function RoutePage() {
       if (!log.arrived.has(anchorActual)) {
         log.arrived.add(anchorActual);
         log.finished = true;
-        speakKorean(`종점 ${currentStop.name}에 도착했습니다. 안내를 종료합니다.`, true);
+        const laneWord = stopLaneWord(currentStop.lane);
+        speakKorean(
+          `종점 ${cleanStopName(currentStop.name)}${laneWord ? `, ${laneWord}` : ''}에 도착했습니다. 안내를 종료합니다.`,
+          true,
+        );
       }
       return;
     }
@@ -512,13 +524,15 @@ export function RoutePage() {
       done.add(stage);
       log.stages.set(nodeIndex, done);
 
-      const name = cleanVoiceName(node.name);
+      const name = cleanStopName(node.name);
       if (isStop && actualIndex !== null) {
         if (stage === 'soon') {
           log.arrived.add(actualIndex);
           arrivedNow = true;
         }
-        stageMessages.push(stageAnnouncement(name, 'stop', stage));
+        stageMessages.push(
+          stageAnnouncement(name, 'stop', stage, getStopLane(route, node.id)),
+        );
       } else {
         // 미정차·경유 지점: 좌·우회전 추측 없이 "구간을 통과합니다"만 안내
         stageMessages.push(stageAnnouncement(name, 'waypoint', stage));
@@ -534,7 +548,7 @@ export function RoutePage() {
       !log.arrived.has(progress.nextIndex)
     ) {
       log.nextAnnouncedActual = progress.nextIndex;
-      nextMessage = `다음 정류장은 ${nextStop.name}입니다.`;
+      nextMessage = nextStopAnnouncement(nextStop.name, nextStop.lane);
     }
 
     // 4) 사전 생성 경로의 회전·분기 안내 + 고정식 단속카메라 안내 (500m → 300m → 잠시 후)
@@ -610,8 +624,8 @@ export function RoutePage() {
                     </div>
                     <div className="nav-next-name">
                       {progress.isAtLastStop
-                        ? currentStop?.name ?? '종점'
-                        : nextStop?.name ?? '위치 확인 중…'}
+                        ? stopLabel(currentStop) || '종점'
+                        : stopLabel(nextStop) || '위치 확인 중…'}
                     </div>
                   </div>
                   <div className="nav-next-meta">
@@ -620,7 +634,7 @@ export function RoutePage() {
                       : '도착'}
                   </div>
                 </div>
-                <div className="nav-current-line">현재 {currentStop?.name ?? '-'}</div>
+                <div className="nav-current-line">현재 {stopLabel(currentStop) || '-'}</div>
                 {(cameraInfo || turnInfo) && (
                   <div className="nav-guide-card" role="status" aria-live="polite">
                     {cameraInfo && (
@@ -893,7 +907,7 @@ export function RoutePage() {
                 </div>
                 <div className="stop-main">
                   <div className="stop-name">
-                    {node.name}
+                    {formatStopWithLane(node.name, getStopLane(route, node.id))}
                     {isCurrent && <span className="tag tag-red">현재</span>}
                     {isNext && <span className="tag tag-neutral">다음</span>}
                     {busList.map((bus) => (

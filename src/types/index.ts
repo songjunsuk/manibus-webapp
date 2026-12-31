@@ -2,6 +2,9 @@ export type Role = 'driver' | 'admin';
 
 export type RouteName = '9500번' | '1000번' | '1400번' | '1500번';
 
+/** 정류장 차로 구분: 중앙차선(중앙차로 정류장) / 가변차선(가로변 정류장) */
+export type StopLane = 'center' | 'curb';
+
 export const ROUTE_NAMES: RouteName[] = ['9500번', '1000번', '1400번', '1500번'];
 
 export type ShiftType = '오전' | '오후';
