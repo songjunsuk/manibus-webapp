@@ -942,6 +942,7 @@ const callCount = (calls, op) => calls.filter((u) => new URL(u).pathname.endsWit
       u3 === 'https://relay.example/api/signals?lat=37.500000&lon=127.000000' &&
       buildSignalUrl('', 37.5, 127.0) === null &&
       buildSignalUrl('ftp://relay.example', 37.5, 127.0) === null &&
+      buildSignalUrl('https://hvpnpldmqngbjuhytutq.supabase.co/functions/v1/bis-location', 37.5, 127.0) === null &&
       buildSignalUrl('https://relay.example', NaN, 127.0) === null,
     String(u1),
   );
@@ -1219,7 +1220,7 @@ try {
   );
   check(
     '5-5 signalClient: 기존 bisClient 의 중계 서버 주소 재사용 · serviceKey/키 문자열 없음 · document.hidden 정지',
-    /import \{ getBisRelayUrl, normalizeRelayUrl \} from '\.\/bisClient';/.test(client) &&
+    /import \{[^}]*getBisRelayUrl[^}]*normalizeRelayUrl[^}]*\} from '\.\/bisClient';/.test(client) &&
       /\/api\/signals\?/.test(client) &&
       !/serviceKey/.test(client) &&
       !/DATA_GO_KR/.test(client) &&

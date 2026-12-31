@@ -1,4 +1,4 @@
-import { getBisRelayUrl, normalizeRelayUrl } from './bisClient';
+import { getBisRelayUrl, isSupabaseFunctionRelay, normalizeRelayUrl } from './bisClient';
 
 /**
  * 실시간 교통안전 신호등 잔여시간 클라이언트
@@ -134,6 +134,8 @@ export interface SignalFetchOptions {
 export function buildSignalUrl(relayUrl: string, lat: number, lon: number, heading?: number | null): string | null {
   const relay = normalizeRelayUrl(relayUrl);
   if (!relay) return null;
+  // Supabase Edge Function(버스 위치 전용)에는 신호등 API(/api/signals)가 없다 → 조용히 숨김
+  if (isSupabaseFunctionRelay(relay)) return null;
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   const parts = [`lat=${encodeURIComponent(lat.toFixed(6))}`, `lon=${encodeURIComponent(lon.toFixed(6))}`];
   if (typeof heading === 'number' && Number.isFinite(heading)) {

@@ -6,8 +6,10 @@ import { normalizeCarNo } from './oncoming';
 /**
  * 실시간 BIS(버스 위치 정보) 클라이언트.
  *
- * - 공공데이터포털 키는 브라우저에 두지 않는다. Cloudflare Worker 중계 서버(`workers/bis-relay`)를 거쳐
- *   정제된 버스 위치만 받는다.
+ * - 공공데이터포털 키는 브라우저에 두지 않는다. 중계 서버를 거쳐 정제된 버스 위치만 받는다.
+ *   · Cloudflare Worker(`workers/bis-relay`): `{relay}/api/bus-locations?route=9500`
+ *   · Supabase Edge Function(`supabase/functions/bis-location`): `{relay}?route=9500`
+ *     (주소가 `/functions/v1/<이름>` 으로 끝나면 `/api/bus-locations` 를 붙이지 않는다)
  * - 중계 서버 주소: 빌드 환경변수 `VITE_BIS_RELAY_URL` 우선 → 없으면 `localStorage['manibus.bisRelayUrl']`.
  * - 주소가 없거나, 응답 오류·타임아웃·스키마 불일치면 언제나 `null` 을 돌려주고
  *   화면은 기존 배차표 시간 기준 추정으로 그대로 폴백한다.
@@ -43,6 +45,28 @@ export function normalizeRelayUrl(raw: string | null | undefined): string {
   if (!value) return '';
   if (!/^https?:\/\/[^\s]+$/i.test(value)) return '';
   return value;
+}
+
+/**
+ * Supabase Edge Function 주소(`https://<ref>.supabase.co/functions/v1/<함수명>`)인가.
+ * 이 경우 함수 자체가 엔드포인트라 뒤에 `/api/bus-locations` 를 붙이지 않고 `?route=` 만 붙인다.
+ */
+export function isSupabaseFunctionRelay(raw: string | null | undefined): boolean {
+  const relay = normalizeRelayUrl(raw);
+  if (!relay) return false;
+  return /\/functions\/v1\/[A-Za-z0-9_-]+$/i.test(relay);
+}
+
+/**
+ * 버스 위치 조회 주소를 만든다.
+ * - Supabase Edge Function: `{relay}?route=9500`
+ * - Cloudflare Worker(기본): `{relay}/api/bus-locations?route=9500`
+ */
+export function buildBusLocationsUrl(relayUrl: string, routeNo: string): string {
+  const relay = normalizeRelayUrl(relayUrl);
+  if (!relay) return '';
+  if (isSupabaseFunctionRelay(relay)) return `${relay}?route=${encodeURIComponent(routeNo)}`;
+  return `${relay}/api/bus-locations?route=${encodeURIComponent(routeNo)}`;
 }
 
 /** 빌드 환경변수 우선, 없으면 localStorage 에 저장된 중계 서버 주소 */
@@ -287,8 +311,11 @@ export async function fetchLiveBusLocations(
   const controller = typeof AbortController === 'function' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
+  const url = buildBusLocationsUrl(relay, routeNo);
+  if (!url) return null;
+
   try {
-    const res = await fetchImpl(`${relay}/api/bus-locations?route=${encodeURIComponent(routeNo)}`, {
+    const res = await fetchImpl(url, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal: controller?.signal,

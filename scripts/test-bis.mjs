@@ -22,6 +22,7 @@ writeFileSync(
     `export * from '${join('src/lib/turnGuidance.ts')}';`,
     `export { collectRouteTrips, collectActiveBuses } from '${join('src/lib/activeBuses.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
+    `export { buildNaverRouteUrl, isMobileMapUserAgent } from '${join('src/lib/busApi.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { default as worker, parseBusLocationResponse, parseIncheonBusLocationXml, parseIncheonSeat, parseIncheonCongestion, parseIncheonDir, clearRelayCache, peekRelayCache, CACHE_TTL_MS, SERVICE_NAME, ROUTE_TABLE, UPSTREAM_TIMEOUT_MS, INCHEON_FAIL_COOLDOWN_MS } from '${join('workers/bis-relay/src/index.ts')}';`,
   ].join('\n'),
@@ -68,6 +69,10 @@ const {
   BIS_TIMEOUT_MS,
   BIS_COORD_SNAP_MAX_M,
   normalizeRelayUrl,
+  isSupabaseFunctionRelay,
+  buildBusLocationsUrl,
+  buildNaverRouteUrl,
+  isMobileMapUserAgent,
   getBisRelayUrl,
   setBisRelayUrl,
   normalizeBisCarNo,
@@ -634,6 +639,28 @@ const INCHEON_DOWN_4560 = {
     calledUrls[0],
   );
 
+  // Supabase Edge Function 중계 주소(/functions/v1/bis-location)는 뒤에 /api/bus-locations 를 붙이지 않는다
+  const SB_RELAY = 'https://hvpnpldmqngbjuhytutq.supabase.co/functions/v1/bis-location';
+  let sbUrl = '';
+  const snapSb = await fetchLiveBusLocations('9500번', {
+    relayUrl: SB_RELAY + '/',
+    fetchImpl: async (url) => {
+      sbUrl = String(url);
+      return jsonResponse({ ...okJson, source: 'incheon_bis', buses: [{ vehicleNo: '인천70바4516', nodeId: '166000368', nodeOrd: 2, nodeName: '부평시장역', lat: null, lon: null, dir: '0', remainSeatCnt: 38 }] });
+    },
+  });
+  check(
+    '5-2b Supabase Edge Function 주소는 {relay}?route=9500 로 호출 · source incheon_bis · 잔여좌석 유지',
+    sbUrl === `${SB_RELAY}?route=9500` && snapSb !== null && snapSb.source === 'incheon_bis' && snapSb.buses.length === 1 && snapSb.buses[0].remainSeatCnt === 38,
+    sbUrl,
+  );
+  check(
+    '5-2c 중계 주소 판별: /functions/v1/<함수명> 은 Supabase 모드 · Worker 주소는 기존 /api/bus-locations 유지',
+    isSupabaseFunctionRelay(SB_RELAY) === true && isSupabaseFunctionRelay(RELAY) === false &&
+      buildBusLocationsUrl(RELAY, '1000') === `${RELAY}/api/bus-locations?route=1000` &&
+      buildBusLocationsUrl(SB_RELAY, '1000') === `${SB_RELAY}?route=1000`,
+  );
+
   // 미설정 → fetch 호출 없이 null
   for (const k of Object.keys(memStore)) delete memStore[k];
   let untouched = 0;
@@ -1078,6 +1105,22 @@ try {
   check(
     '8-8 Worker 폴더 파일 존재(wrangler.toml·src/index.ts·README.md·package.json·.dev.vars.example·.gitignore)',
     ['wrangler.toml', 'src/index.ts', 'README.md', 'package.json', '.dev.vars.example', '.gitignore'].every((f) => existsSync(path.join(root, 'workers', 'bis-relay', f))),
+  );
+  // 네이버 노선표 버튼: 모바일은 m.map.naver.com/bus/lane?busID=… 로 노선도가 바로 열리고, PC 는 기존 주소
+  check(
+    '8-9 네이버 노선표 URL: 4개 노선 실제 busID(21152·21130·21170·21257) · 모바일=m.map bus/lane?busID= · PC=map.naver.com/p/bus/bus-route',
+    buildNaverRouteUrl('9500번', { mobile: false }) === 'https://map.naver.com/p/bus/bus-route/-/bus-route/21152' &&
+      buildNaverRouteUrl('9500번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21152' &&
+      buildNaverRouteUrl('1000번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21130' &&
+      buildNaverRouteUrl('1400번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21170' &&
+      buildNaverRouteUrl('1500번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21257' &&
+      buildNaverRouteUrl('1500', { mobile: false }) === 'https://map.naver.com/p/bus/bus-route/-/bus-route/21257',
+  );
+  check(
+    '8-10 모바일 기기 판별: Android·iPhone UA → true, PC UA → false',
+    isMobileMapUserAgent('Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36') === true &&
+      isMobileMapUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1') === true &&
+      isMobileMapUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36') === false,
   );
   // 보안: 새 파일·테스트에 실제 키(환경변수)·64자 영숫자 문자열이 없어야 함
   const envKey = process.env.DATA_GO_KR_BIS_KEY || '';

@@ -297,21 +297,40 @@ export const busApi: BusApiAdapter = createStaticBusApi();
 
 /* ─────────────────────────────────────────────────────────────
  * 네이버 지도 링크 (단일 기준: 네이버 지도 버스 노선표·지도)
- * - 노선 버튼: https://map.naver.com/p/bus/bus-route/-/bus-route/{naverBusId}
- *   (naverBusId 가 없으면 검색 URL 로 대체)
+ * - PC: https://map.naver.com/p/bus/bus-route/-/bus-route/{naverBusId}
+ * - 모바일: https://m.map.naver.com/bus/lane?busID={naverBusId}
+ *   (모바일에서 위 PC 주소는 m.map.naver.com/appLink.naver 로 리다이렉트되어 앱 설치·지도 홈만
+ *    열리고 노선표가 바로 뜨지 않는다 → 모바일 기기에서는 모바일 노선도 주소를 바로 연다)
+ * - naverBusId 가 없으면 검색 URL 로 대체
  * - 정류장 클릭: https://map.naver.com/p/search/{정류장명}
- * ───────────────────────────────────────────────────────────── */
+ ───────────────────────────────────────────────────────────── */
+
+export const NAVER_MAP_PC_ROUTE_BASE = 'https://map.naver.com/p/bus/bus-route/-/bus-route';
+export const NAVER_MAP_MOBILE_ROUTE_BASE = 'https://m.map.naver.com/bus/lane';
 
 export function normalizeRouteLabel(route: RouteName | string): string {
   return route.endsWith('번') ? route : `${route}번`;
 }
 
-/** 네이버 지도에서 해당 노선의 실시간 버스 노선도 페이지를 바로 연다 */
-export function buildNaverRouteUrl(route: RouteName | string): string {
+/** 모바일 기기(안드로이드·아이폰·태블릿 등) 브라우저인가 */
+export function isMobileMapUserAgent(ua?: string | null): boolean {
+  const value = String(ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent : ''));
+  return /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(value);
+}
+
+/**
+ * 네이버 지도에서 해당 노선의 실시간 버스 노선도 페이지를 바로 연다.
+ * - 모바일 기기에서는 `m.map.naver.com/bus/lane?busID=…` (노선도가 바로 열림)
+ * - PC 에서는 `map.naver.com/p/bus/bus-route/-/bus-route/…`
+ * - `opts.mobile` 로 기기 판별을 덮어쓸 수 있다(테스트용).
+ */
+export function buildNaverRouteUrl(route: RouteName | string, opts: { mobile?: boolean } = {}): string {
   const label = normalizeRouteLabel(route);
   const data = (ROUTES as Record<string, RouteData | undefined>)[label];
   if (data?.naverBusId) {
-    return `https://map.naver.com/p/bus/bus-route/-/bus-route/${encodeURIComponent(data.naverBusId)}`;
+    const id = encodeURIComponent(data.naverBusId);
+    const mobile = opts.mobile ?? isMobileMapUserAgent();
+    return mobile ? `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${id}` : `${NAVER_MAP_PC_ROUTE_BASE}/${id}`;
   }
   return `https://map.naver.com/p/search/${encodeURIComponent(`${label}버스`)}`;
 }

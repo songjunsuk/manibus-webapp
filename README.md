@@ -270,6 +270,16 @@ npx wrangler deploy                          # https://manibus-bis-relay.<계정
 `localStorage.setItem('manibus.bisRelayUrl', 'https://manibus-bis-relay.<계정>.workers.dev')`.
 자세한 엔드포인트·응답 예시는 [`workers/bis-relay/README.md`](workers/bis-relay/README.md) 참고.
 
+### 현재 운영 중인 중계 — Supabase Edge Function `bis-location` (서울 리전)
+
+Cloudflare 엣지에서 인천 버스위치정보가 `04 HTTP_ERROR` 로 막혀, 서울 리전(`ap-northeast-2`) Supabase Edge Function
+`bis-location` 이 인천 버스위치정보(15059206, 잔여좌석 `REMAIND_SEAT` 포함)를 1순위로 호출하고 실패 시 TAGO 로 폴백합니다.
+
+- 주소: `https://hvpnpldmqngbjuhytutq.supabase.co/functions/v1/bis-location?route=9500|1000|1400|1500` (공개 `--no-verify-jwt`, 15초 캐시)
+- `.env.production` 의 `VITE_BIS_RELAY_URL` 에 위 주소를 넣어 배포됩니다(주소가 `/functions/v1/<함수명>` 으로 끝나면 `/api/bus-locations` 없이 `?route=` 만 붙여 호출).
+- 배포: `supabase functions deploy bis-location --no-verify-jwt --project-ref hvpnpldmqngbjuhytutq` · 키: `supabase secrets set DATA_GO_KR_BIS_KEY=...`
+- 이 중계에는 신호등(`/api/signals`)·ITS(CCTV·돌발상황) API 가 없어, 신호등 배지는 조용히 숨고 ITS 는 별도 릴레이가 필요합니다(ITS 는 클라우드/데이터센터 IP 를 차단).
+
 ### 같은 중계 Worker 에 실시간 교통안전 신호등(15157604) 도 연결
 
 행정안전부 한국지역정보개발원 **「(전국 통합데이터) 교통안전 신호등 실시간 정보」(data.go.kr 15157604)** 를 같은 Worker 의
