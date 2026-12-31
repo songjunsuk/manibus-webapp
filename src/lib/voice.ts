@@ -64,17 +64,23 @@ export function stageForDistance(distanceM: number, fork = false): VoiceStage | 
   return null;
 }
 
-/** 거리 단계별 짧은 앞말 — "1킬로 전" / "300미터 전" / "잠시 후" */
+/**
+ * 거리 단계별 앞말 — "1킬로미터 후" / "300미터 후" / "잠시 후".
+ * - "N미터 후"는 거리 먼저 → 목적지 뒤 + 존댓말: "300미터 후, 계산역입니다."
+ * - "N미터 전"은 목적지 먼저 → 거리 뒤 + 존댓말: "계산역, 300미터 전입니다."
+ */
 export function stagePrefix(stage: VoiceStage): string {
-  if (stage === '1km') return '1킬로 전';
-  if (stage === '300') return '300미터 전';
+  if (stage === '1km') return '1킬로미터 후';
+  if (stage === '300') return '300미터 후';
   return '잠시 후';
 }
 
 /**
  * 2단계 안내 멘트.
- * - 실정차 정류장: "300미터 전, 논현역 중앙차선." / "잠시 후, 논현역 중앙차선."
- *   차로가 확인되지 않은 정류장은 "300미터 전, 계산역." / "잠시 후, 계산역."
+ * - 실정차 정류장: "300미터 후, 논현역 중앙차선입니다." / "잠시 후, 논현역 중앙차선입니다."
+ *   차로가 확인되지 않은 정류장은 "300미터 후, 계산역입니다." / "잠시 후, 계산역입니다."
+ * - "N미터 후"는 거리 먼저 → 목적지 뒤, "N미터 전"은 목적지 먼저 → 거리 뒤로 어순을 맞추고
+ *   모든 안내 끝에 자연스러운 존댓말(~입니다. / ~하세요.)을 붙인다.
  * - 미정차·경유 지점용 waypoint 문구는 과거 문자열 호환용으로만 남겨 둔다.
  *   실시간 내비(planStopVoice)는 미정차·경유 구간을 아예 안내하지 않는다.
  */
@@ -87,12 +93,10 @@ export function stageAnnouncement(
   if (kind === 'stop') {
     const laneWord = stopLaneWord(lane);
     const label = `${name}${laneWord ? ` ${laneWord}` : ''}`;
-    // 300m 안내는 정류장 이름 먼저: "계산역, 300미터 후." (잠시 후 안내는 기존 어순 유지)
-    if (stage === '300') return `${label}, 300미터 후.`;
-    return `${stagePrefix(stage)}, ${label}.`;
+    return `${stagePrefix(stage)}, ${label}입니다.`;
   }
-  if (stage === 'soon') return `잠시 후 ${name} 구간을 통과합니다.`;
-  return `${stagePrefix(stage)} ${name}입니다.`;
+  if (stage === 'soon') return `잠시 후, ${name} 구간을 통과합니다.`;
+  return `${stagePrefix(stage)}, ${name}입니다.`;
 }
 
 /** 실시간 내비 음성 안내에 쓰는 노드 한 개 (실정차 + 미정차·경유 노드 포함) */

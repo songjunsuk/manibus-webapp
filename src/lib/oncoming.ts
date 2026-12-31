@@ -345,22 +345,23 @@ export function findOncomingBus(query: OncomingQuery): OncomingBus | null {
 }
 
 /**
- * 음성 안내 멘트.
- * - 같은 노선: "전방 1킬로, 반대편 4560호 홍길동 기사님."
- * - 다른 노선: "전방 1킬로, 1500번 4560호 홍길동 기사님."
+ * 음성 안내 멘트 (존댓말).
+ * - 같은 노선: "전방 1킬로, 반대편 4560호 홍길동 기사님이십니다."
+ * - 다른 노선: "전방 1킬로, 1500번 4560호 홍길동 기사님이십니다."
  */
 export function oncomingVoiceText(
   bus: Pick<OncomingBus, 'car' | 'driver'> & { route?: string | null; sameRoute?: boolean },
 ): string {
   const car = formatCarNo(bus.car);
   const driver = formatDriverTitle(bus.driver);
+  const polite = (who: string) => `${who}${who.endsWith('기사님') ? '이십니다' : '입니다'}.`;
   if (bus.sameRoute === false) {
     const routeLabel = String(bus.route ?? '').trim();
     const who = [routeLabel, car, driver].filter(Boolean).join(' ');
-    return `전방 1킬로, ${who}.`;
+    return `전방 1킬로, ${polite(who)}`;
   }
   const who = [car, driver].filter(Boolean).join(' ');
-  return `전방 1킬로, 반대편 ${who}.`;
+  return `전방 1킬로, 반대편 ${polite(who)}`;
 }
 
 /**

@@ -242,10 +242,10 @@ const allLines = [
 ];
 check(
   '5-6 음성 멘트: 실정차 정류장 2단계 짧은 문구 / 미정차 구간 통과, 좌·우회전 추측 없음',
-  allLines[0] === '계산역, 300미터 후.' &&
-    allLines[1] === '잠시 후, 계산역.' &&
-    allLines[2] === '300미터 전 고촌IC입니다.' &&
-    allLines[3] === '잠시 후 고촌IC 구간을 통과합니다.' &&
+  allLines[0] === '300미터 후, 계산역입니다.' &&
+    allLines[1] === '잠시 후, 계산역입니다.' &&
+    allLines[2] === '300미터 후, 고촌IC입니다.' &&
+    allLines[3] === '잠시 후, 고촌IC 구간을 통과합니다.' &&
     !/좌회전|우회전/.test(allLines.join(' ')) &&
     cleanVoiceName('고촌IC(미정차)') === '고촌IC',
   allLines.join(' / '),

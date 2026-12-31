@@ -169,25 +169,25 @@ const mExit = { lat: 0, lon: 0, distanceM: 3000, type: 20, instruction: '반포�
 const mRamp = { lat: 0, lon: 0, distanceM: 4000, type: 23, instruction: '오른쪽으로 계속 진행하여 일산/김포방면 100 진입', streetName: '100 / 수도권제1순환고속도로', exitNumber: '100', exitName: '100' };
 check('3-1 cleanRoadName: 도로명만 남김', cleanRoadName('강남대로 / 41') === '강남대로' && cleanRoadName('120 / 경인고속도로') === '경인고속도로');
 check(
-  '3-2 우회전 2단계 멘트 — "300미터 전, 강남대로 우회전." / "잠시 후, 강남대로 우회전."',
-  maneuverVoiceText(mRight, '300') === '300미터 전, 강남대로 우회전.' && maneuverVoiceText(mRight, 'soon') === '잠시 후, 강남대로 우회전.',
+  '3-2 우회전 2단계 멘트 — "300미터 후, 강남대로 우회전입니다." / "잠시 후, 강남대로 우회전입니다."',
+  maneuverVoiceText(mRight, '300') === '300미터 후, 강남대로 우회전입니다.' && maneuverVoiceText(mRight, 'soon') === '잠시 후, 강남대로 우회전입니다.',
   [maneuverVoiceText(mRight, '300'), maneuverVoiceText(mRight, 'soon')].join(' / '),
 );
 check(
-  '3-3 도로명 없는 회전 — "300미터 전, 우회전." / "잠시 후, 우회전."',
-  maneuverVoiceText(mBareRight, '300') === '300미터 전, 우회전.' && maneuverVoiceText(mBareRight, 'soon') === '잠시 후, 우회전.',
+  '3-3 도로명 없는 회전 — "300미터 후, 우회전입니다." / "잠시 후, 우회전입니다."',
+  maneuverVoiceText(mBareRight, '300') === '300미터 후, 우회전입니다.' && maneuverVoiceText(mBareRight, 'soon') === '잠시 후, 우회전입니다.',
   [maneuverVoiceText(mBareRight, '300'), maneuverVoiceText(mBareRight, 'soon')].join(' / '),
 );
-check('3-4 좌회전 2단계 멘트', maneuverVoiceText(mLeft, '300') === '300미터 전, 고속터미널 좌회전.' && maneuverVoiceText(mLeft, 'soon') === '잠시 후, 고속터미널 좌회전.', maneuverBase(mLeft));
+check('3-4 좌회전 2단계 멘트', maneuverVoiceText(mLeft, '300') === '300미터 후, 고속터미널 좌회전입니다.' && maneuverVoiceText(mLeft, 'soon') === '잠시 후, 고속터미널 좌회전입니다.', maneuverBase(mLeft));
 check(
-  '3-5 출구 진출(갈림길) 2단계 멘트 — "1킬로 전, 반포대교남단 출구." / "잠시 후, 반포대교남단 출구."',
-  maneuverVoiceText(mExit, '1km') === '1킬로 전, 반포대교남단 출구.' && maneuverVoiceText(mExit, 'soon') === '잠시 후, 반포대교남단 출구.',
+  '3-5 출구 진출(갈림길) 2단계 멘트 — "1킬로미터 후, 반포대교남단 출구입니다." / "잠시 후, 반포대교남단 출구입니다."',
+  maneuverVoiceText(mExit, '1km') === '1킬로미터 후, 반포대교남단 출구입니다.' && maneuverVoiceText(mExit, 'soon') === '잠시 후, 반포대교남단 출구입니다.',
   [maneuverVoiceText(mExit, '1km'), maneuverVoiceText(mExit, 'soon')].join(' / '),
 );
 check(
-  '3-5b 분기 계속(고속도로 진입) 멘트 — 1km는 방면 포함, 잠시 후는 도로명+번호만',
-  maneuverVoiceText(mRamp, '1km') === '1킬로 전, 수도권제1순환고속도로 일산 김포 방면 100 진입.' &&
-    maneuverVoiceText(mRamp, 'soon') === '잠시 후, 수도권제1순환고속도로 100 진입.',
+  '3-5b 분기 계속(고속도로 진입) 멘트 — 이정표식 "일산 김포 방면 오른쪽 도로입니다." (출구번호 100 없음)',
+  maneuverVoiceText(mRamp, '1km') === '1킬로미터 후, 일산 김포 방면 오른쪽 도로입니다.' &&
+    maneuverVoiceText(mRamp, 'soon') === '잠시 후, 일산 김포 방면 오른쪽 도로입니다.',
   [maneuverVoiceText(mRamp, '1km'), maneuverVoiceText(mRamp, 'soon')].join(' / '),
 );
 
@@ -204,19 +204,19 @@ check(
     !isForkManeuver(mRight) && !isForkManeuver(mLeft) && !isForkManeuver({ ...mRight, type: 9, instruction: '오른편 경인로/46 방향' }),
 );
 check(
-  '3b-2 갈림길 1km 멘트 예시: "1킬로 전, 올림픽대로 김포공항 방면 88 출구."',
-  maneuverVoiceText(mForkExit, '1km') === '1킬로 전, 올림픽대로 김포공항 방면 88 출구.',
+  '3b-2 갈림길 1km 멘트 예시: "1킬로미터 후, 김포공항 방면 오른쪽 출구입니다."',
+  maneuverVoiceText(mForkExit, '1km') === '1킬로미터 후, 김포공항 방면 오른쪽 출구입니다.',
   maneuverVoiceText(mForkExit, '1km'),
 );
 check(
-  '3b-3 갈림길 잠시 후 멘트 예시: "잠시 후, 올림픽대로 88 출구." (방면 꼬리말 생략)',
-  maneuverVoiceText(mForkExit, 'soon') === '잠시 후, 올림픽대로 88 출구.',
+  '3b-3 갈림길 잠시 후 멘트 예시: "잠시 후, 김포공항 방면 오른쪽 출구입니다."',
+  maneuverVoiceText(mForkExit, 'soon') === '잠시 후, 김포공항 방면 오른쪽 출구입니다.',
   maneuverVoiceText(mForkExit, 'soon'),
 );
 check(
-  '3b-4 분기 계속 1km 멘트: "1킬로 전, 왼쪽으로 계속." / 램프 진입: "1킬로 전, 경인고속도로 램프구간 진입."',
-  maneuverVoiceText(mForkKeep, '1km') === '1킬로 전, 왼쪽으로 계속.' &&
-    maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km') === '1킬로 전, 경인고속도로 램프구간 진입.',
+  '3b-4 분기 계속 1km 멘트: "1킬로미터 후, 왼쪽으로 계속입니다." / 램프 진입: "1킬로미터 후, 경인고속도로 램프구간 진입입니다."',
+  maneuverVoiceText(mForkKeep, '1km') === '1킬로미터 후, 왼쪽으로 계속입니다.' &&
+    maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km') === '1킬로미터 후, 경인고속도로 램프구간 진입입니다.',
   [maneuverVoiceText(mForkKeep, '1km'), maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km')].join(' / '),
 );
 check(
@@ -247,8 +247,8 @@ check(
   check(
     '3b-6 갈림길 2단계 발화: 1km → 잠시 후 (각 1회, 500m·300m 없음)',
     stages.length === 2 &&
-      stages[0] === '1km:1킬로 전, 올림픽대로 김포공항 방면 88 출구.' &&
-      stages[1] === 'soon:잠시 후, 올림픽대로 88 출구.',
+      stages[0] === '1km:1킬로미터 후, 김포공항 방면 오른쪽 출구입니다.' &&
+      stages[1] === 'soon:잠시 후, 김포공항 방면 오른쪽 출구입니다.',
     stages.join(' | '),
   );
   const again = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 3000 - 1000, turnsOn: true, camerasOn: true, announced: seen });
@@ -259,9 +259,9 @@ check(
   check('3b-9 일반 우회전은 500m 지점에서도 발화하지 않음 (300m부터)', turnAt500.length === 0, turnAt500.map((t) => `${t.kind}:${t.stage}:${t.text}`).join(' | '));
   const turnAt300 = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 6000 - 300, turnsOn: true, camerasOn: true, announced: new Set() });
   check(
-    '3b-9b 일반 우회전은 300m 지점에서 "300미터 전, 강남대로 우회전." 발화',
+    '3b-9b 일반 우회전은 300m 지점에서 "300미터 후, 강남대로 우회전입니다." 발화',
     turnAt300.length === 1 && turnAt300[0].kind === 'turn' && turnAt300[0].fork === false && turnAt300[0].stage === '300' &&
-      turnAt300[0].text === '300미터 전, 강남대로 우회전.',
+      turnAt300[0].text === '300미터 후, 강남대로 우회전입니다.',
     turnAt300.map((t) => t.text).join(' | '),
   );
   const forkOff = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 3000 - 1000, turnsOn: false, camerasOn: true, announced: new Set() });
@@ -279,13 +279,13 @@ check(
           forkCount += 1;
           const t1 = maneuverVoiceText(m, '1km');
           const t2 = maneuverVoiceText(m, 'soon');
-          if (!t1.startsWith('1킬로 전, ') || !t1.endsWith('.') || t1.includes('/') || /하세요|입니다/.test(t1) || t1.length > 44) bad.push(`${rn}-${dir}:${t1}`);
-          if (!t2.startsWith('잠시 후, ') || !t2.endsWith('.') || t2.includes('/') || /하세요|입니다/.test(t2) || t2.length > 36) bad.push(`${rn}-${dir}:${t2}`);
+          if (!t1.startsWith('1킬로미터 후, ') || !t1.endsWith('입니다.') || t1.includes('/') || /\b(?:way|exit)\b/i.test(t1) || /\d+[A-Za-z]/.test(t1) || /\d+\s*출구/.test(t1) || t1.length > 44) bad.push(`${rn}-${dir}:${t1}`);
+          if (!t2.startsWith('잠시 후, ') || !t2.endsWith('입니다.') || t2.includes('/') || /\b(?:way|exit)\b/i.test(t2) || /\d+[A-Za-z]/.test(t2) || /\d+\s*출구/.test(t2) || t2.length > 36) bad.push(`${rn}-${dir}:${t2}`);
         } else {
           regularCount += 1;
           const t3 = maneuverVoiceText(m, '300');
           const t4 = maneuverVoiceText(m, 'soon');
-          if (!t3.startsWith('300미터 전, ') || !t3.endsWith('.') || !t4.startsWith('잠시 후, ') || !t4.endsWith('.') || /하세요|입니다/.test(t3 + t4)) bad.push(`${rn}-${dir}:${t3}`);
+          if (!t3.startsWith('300미터 후, ') || !t3.endsWith('입니다.') || !t4.startsWith('잠시 후, ') || !t4.endsWith('입니다.') || /\b(?:way|exit)\b/i.test(t3 + t4)) bad.push(`${rn}-${dir}:${t3}`);
         }
       });
     }
@@ -309,9 +309,9 @@ const camSignal = { id: 'T1', lat: 0, lon: 0, distanceM: 500, type: 'signal', la
 const camSpeed = { id: 'T2', lat: 0, lon: 0, distanceM: 900, type: 'speed', label: '과속', speedLimit: null };
 const camCombo = { id: 'T3', lat: 0, lon: 0, distanceM: 1500, type: 'speed_signal', label: '과속·신호', speedLimit: 60 };
 const camSection = { id: 'T4', lat: 0, lon: 0, distanceM: 2500, type: 'section', label: '구간', speedLimit: 80 };
-check('4-1 신호 카메라 2단계 멘트 (제한속도 포함 · 500m 단계 없음)', cameraVoiceText(camSignal, '300') === '300미터 전방 신호 단속카메라입니다. 제한속도 50입니다.' && cameraVoiceText(camSignal, 'soon') === '잠시 후 신호 단속카메라입니다. 제한속도 50입니다.' && !/500/.test(cameraVoiceText(camSignal, '500')), cameraVoiceText(camSignal, '300'));
-check('4-2 제한속도 null이면 속도 문구 생략', cameraVoiceText(camSpeed, '300') === '300미터 전방 과속 단속카메라입니다.' && cameraVoiceText(camSpeed, 'soon') === '잠시 후 과속 단속카메라입니다.', cameraVoiceText(camSpeed, '300'));
-check('4-3 과속·신호 / 구간 라벨', cameraKindLabel(camCombo) === '과속 신호' && cameraVoiceText(camSection, 'soon') === '잠시 후 구간 단속카메라입니다. 제한속도 80입니다.', cameraVoiceText(camSection, 'soon'));
+check('4-1 신호 카메라 2단계 멘트 (제한속도 포함 · 500m 단계 없음)', cameraVoiceText(camSignal, '300') === '신호 단속카메라, 300미터 전입니다. 제한속도 50입니다.' && cameraVoiceText(camSignal, 'soon') === '잠시 후, 신호 단속카메라입니다. 제한속도 50입니다.' && !/500/.test(cameraVoiceText(camSignal, '500')), cameraVoiceText(camSignal, '300'));
+check('4-2 제한속도 null이면 속도 문구 생략', cameraVoiceText(camSpeed, '300') === '과속 단속카메라, 300미터 전입니다.' && cameraVoiceText(camSpeed, 'soon') === '잠시 후, 과속 단속카메라입니다.', cameraVoiceText(camSpeed, '300'));
+check('4-3 과속·신호 / 구간 라벨', cameraKindLabel(camCombo) === '과속 신호' && cameraVoiceText(camSection, 'soon') === '잠시 후, 구간 단속카메라입니다. 제한속도 80입니다.', cameraVoiceText(camSection, 'soon'));
 check('4-4 카메라·회전 공통 2단계 구간: 300m(180~380m) → 잠시 후(≤120m), 500m 없음', stageForDistance(280) === '300' && stageForDistance(200) === '300' && stageForDistance(100) === 'soon' && stageForDistance(500) === null && stageForDistance(400) === null);
 
 // ── 5. 우선순위(카메라 → 회전 → 정류장) + 중복 방지 + 6초 쿨다운 ──────
@@ -439,6 +439,76 @@ check('6-4 시작점보다 뒤면 진행거리 0', snapStart && snapStart.distan
   check(
     '7-4 미니앱에 500m 단계·"다음 정류장은" 멘트 제거',
     !/500미터/.test(html) && !/500미터 전방/.test(html) && !/function nextStopAnnouncement\(/.test(html) && !/다음 정류장은 /.test(html) && !/stage === '500'/.test(html) && !/'500'/.test(html),
+  );
+}
+
+// ── 8. 이정표식 한글 갈림길 안내 · 여의상류IC 직진 · 구간단속 카메라 · 내비 유지 ──
+{
+  const nav9500up = JSON.parse(readFileSync(path.join(root, 'public/routes-nav/9500-up.json'), 'utf-8'));
+  check(
+    '8-1 9500-up 여의상류IC 진출 안내 없음 — 올림픽대로 계속 직진',
+    !nav9500up.maneuvers.some((m) => /여의상류/.test(m.instruction) || /여의상류/.test(String(m.streetName || ''))),
+    nav9500up.maneuvers.filter((m) => /여의상류/.test(m.instruction)).map((m) => m.instruction).join(' | ') || 'none',
+  );
+  const snapYeoui = snapToPolyline(nav9500up.polyline, { lat: 37.5158, lng: 126.9357 });
+  check(
+    '8-2 9500-up 폴리라인 여의상류IC(37.5158,126.9357) 본선 직진 통과',
+    Boolean(snapYeoui) && snapYeoui.offsetM <= 30,
+    snapYeoui ? `offset=${snapYeoui.offsetM.toFixed(1)}m dist=${Math.round(snapYeoui.distanceM)}m` : 'no snap',
+  );
+  const camUp = JSON.parse(readFileSync(path.join(root, 'public/cameras/9500-up.json'), 'utf-8'));
+  const camDown = JSON.parse(readFileSync(path.join(root, 'public/cameras/9500-down.json'), 'utf-8'));
+  const upSec = camUp.cameras.filter((c) => c.type === 'section');
+  const downSec = camDown.cameras.filter((c) => c.type === 'section');
+  const upStart = upSec.find((c) => c.sectionPos === 'start');
+  const upEnd = upSec.find((c) => c.sectionPos === 'end');
+  check(
+    '8-3 9500-up 가양대교 남단 지난 구간단속 추가 — 염창교 앞 시점 → 여의교 앞 종점 (6.419km·80)',
+    upSec.length === 2 && Boolean(upStart) && Boolean(upEnd) &&
+      /염창교/.test(upStart.location || '') && /여의교/.test(upEnd.location || '') &&
+      upSec.every((c) => c.sectionLengthM === 6.419 && c.speedLimit === 80) &&
+      upStart.distanceM > 26000 && upEnd.distanceM - upStart.distanceM > 6000 && upEnd.distanceM - upStart.distanceM < 6800,
+    upSec.map((c) => `${c.sectionPos}:${c.location}@${c.distanceM}`).join(' | ') || 'none',
+  );
+  check(
+    '8-4 9500-down 올림픽대로 구간단속 포함 — 한강공원양화지구 → 궁산근린공원 (5.094km·80)',
+    downSec.length === 2 && downSec.some((c) => c.sectionPos === 'start' && /양화지구/.test(c.location || '')) &&
+      downSec.some((c) => c.sectionPos === 'end' && /궁산/.test(c.location || '')) &&
+      downSec.every((c) => c.sectionLengthM === 5.094 && c.speedLimit === 80),
+    downSec.map((c) => `${c.sectionPos}:${c.location}@${c.distanceM}`).join(' | ') || 'none',
+  );
+  let forkPhraseCount = 0;
+  const notSignpost = [];
+  for (const rn of ROUTES) {
+    for (const dir of DIRS) {
+      const r = JSON.parse(readFileSync(path.join(root, 'public/routes-nav', `${rn}-${dir}.json`), 'utf-8'));
+      r.maneuvers.filter(isVoiceManeuver).filter(isForkManeuver).forEach((m) => {
+        forkPhraseCount += 1;
+        for (const t of [maneuverVoiceText(m, '1km'), maneuverVoiceText(m, 'soon')]) {
+          if (!/방면\s+(?:(?:왼쪽|오른쪽)\s+)?(?:도로|출구)입니다\.$/.test(t) || /[A-Za-z]/.test(t) || /\d+\s*출구/.test(t)) notSignpost.push(`${rn}-${dir}:${t}`);
+        }
+      });
+    }
+  }
+  check(
+    '8-5 전 노선 갈림길 멘트 이정표식 한글("OO 방면 왼쪽 도로 / 오른쪽 출구입니다") — 영문·출구번호 없음',
+    forkPhraseCount >= 30 && notSignpost.length === 0,
+    `forks=${forkPhraseCount} bad=${notSignpost.slice(0, 2).join(' | ') || 'none'}`,
+  );
+  const routePageSrc = readFileSync(path.join(root, 'src', 'pages', 'driver', 'RoutePage.tsx'), 'utf-8');
+  const wakeSrc = readFileSync(path.join(root, 'src', 'hooks', 'useNavWakeLock.ts'), 'utf-8');
+  const liveSrc = readFileSync(path.join(root, 'src', 'hooks', 'useLiveNavigation.ts'), 'utf-8');
+  check(
+    '8-6 내비 중 화면 꺼짐 방지 — 내비 활성 동안 Wake Lock 요청·visibilitychange 재획득·종료/언마운트 시 release',
+    /useNavWakeLock\(navActive\)/.test(routePageSrc) && /wakeLock\.request\('screen'\)/.test(wakeSrc) &&
+      /visibilitychange/.test(wakeSrc) && /document\.visibilityState === 'visible'/.test(wakeSrc) && /release\(\)/.test(wakeSrc),
+  );
+  check(
+    '8-7 앱 열려 있는 동안 내비 유지 — 탭 전환·새로고침 시 sessionStorage 복원, GPS 일시 오류로 자동 종료 안 함',
+    /manibus\.navActive/.test(routePageSrc) && /sessionStorage\.setItem\(NAV_ACTIVE_KEY/.test(routePageSrc) &&
+      /loadSavedNav\(\)/.test(routePageSrc) && /startGps\(\)/.test(routePageSrc) &&
+      /GPS_RETRY_DELAY_MS/.test(liveSrc) && /if \(mountedRef\.current && modeRef\.current === 'gps'\) beginWatch\(\)/.test(liveSrc) &&
+      !/clearTimers\(\);\s*setMode\('idle'\);\s*setGpsError\(message\)/.test(liveSrc),
   );
 }
 

@@ -5,6 +5,7 @@ import {
   useLiveNavigation,
   type NavStop,
 } from '../../hooks/useLiveNavigation';
+import { useNavWakeLock } from '../../hooks/useNavWakeLock';
 import {
   BUS_SOURCE_NOTICE,
   collectActiveBuses,
@@ -94,6 +95,45 @@ import {
 import { ROUTE_NAMES, type RouteName, type RouteStop, type StopLane } from '../../types';
 
 const ROUTE_SESSION_KEY = 'manibus.route';
+/** 앱이 열려 있는 동안(탭 전환·새로고침 포함) GPS 내비를 이어서 할 수 있도록 sessionStorage 에 보관 */
+const NAV_ACTIVE_KEY = 'manibus.navActive';
+
+type SavedNav = { route: RouteName; direction: 'up' | 'down' };
+
+function loadSavedNav(): SavedNav | null {
+  try {
+    const raw = sessionStorage.getItem(NAV_ACTIVE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<SavedNav> | null;
+    if (
+      value &&
+      typeof value.route === 'string' &&
+      (ROUTE_NAMES as string[]).includes(value.route) &&
+      (value.direction === 'up' || value.direction === 'down')
+    ) {
+      return { route: value.route as RouteName, direction: value.direction };
+    }
+  } catch {
+    // 무시
+  }
+  return null;
+}
+
+function saveNav(route: RouteName, direction: 'up' | 'down'): void {
+  try {
+    sessionStorage.setItem(NAV_ACTIVE_KEY, JSON.stringify({ route, direction }));
+  } catch {
+    // 무시
+  }
+}
+
+function clearSavedNav(): void {
+  try {
+    sessionStorage.removeItem(NAV_ACTIVE_KEY);
+  } catch {
+    // 무시
+  }
+}
 
 /** 음성 안내 중복 방지 기록 (내비 시작·노선/방향 변경 때 초기화) */
 interface VoiceLog extends StopVoiceLog {
@@ -399,6 +439,40 @@ export function RoutePage() {
   // 화면의 현재/다음 정류장·거리 표시와 GPS 추적을 갱신하고, 음성이 켜져 있으면 음성 안내만 읽어 준다.
   const { progress, startGps, stop } = useLiveNavigation(navStops, navRoute?.polyline ?? null);
 
+  // GPS 내비가 켜져 있는 동안 화면이 자동으로 꺼지지 않게 Screen Wake Lock 을 잡아 둔다.
+  const navActive = progress.mode === 'gps';
+  useNavWakeLock(navActive);
+
+  // 내비 상태를 sessionStorage 에 보관: 다른 탭을 보고 돌아오거나 새로고침돼도 이어서 안내한다.
+  useEffect(() => {
+    if (progress.mode === 'gps') saveNav(route, direction);
+  }, [progress.mode, route, direction]);
+
+  // 탭 전환 등으로 화면이 다시 열리면 보관된 내비를 자동으로 이어서 시작한다(최초 1회).
+  const navResumeRef = useRef(false);
+  useEffect(() => {
+    if (navResumeRef.current) return;
+    navResumeRef.current = true;
+    const saved = loadSavedNav();
+    if (!saved || saved.route !== route) {
+      if (saved) clearSavedNav();
+      return;
+    }
+    if (saved.direction !== direction) setDirection(saved.direction);
+    resetVoiceLog();
+    startGps();
+    if (voiceOn) {
+      speakKorean(
+        `${route} ${saved.direction === 'up' ? '상행' : '하행'} 실시간 안내를 이어서 시작합니다.`,
+        true,
+      );
+      const log = voiceRef.current;
+      log.lastSpokenAt = Date.now();
+      log.lastPriority = voicePriority('start');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // 실시간 신호등 폴러가 매 틱 읽는 현재 위치·진행 방향 (GPS 내비 중이 아니면 null)
   const signalPosRef = useRef<SignalPosition | null>(null);
   signalPosRef.current = progress.position
@@ -426,6 +500,7 @@ export function RoutePage() {
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
     stop();
+    clearSavedNav();
     cancelSpeech();
     resetVoiceLog();
     setRoute(next);
@@ -646,6 +721,7 @@ export function RoutePage() {
   // 내비 시작: 사용자 탭 이벤트 안에서 바로 첫 음성을 읽어 모바일 브라우저의 음성 잠금을 푼다.
   const handleStartGps = () => {
     resetVoiceLog();
+    saveNav(route, direction);
     startGps();
     if (voiceOn) {
       speakKorean(
@@ -660,6 +736,7 @@ export function RoutePage() {
 
   const handleStopGps = () => {
     stop();
+    clearSavedNav();
     cancelSpeech();
     resetVoiceLog();
   };

@@ -140,7 +140,7 @@ check('5-6 schema: 실시간 publication 에 personal_notices 포함', /'persona
 check('5-7 schema: 재실행 안전 (drop policy if exists / if not exists)', (schema.match(/drop policy if exists "personal_notices_/g) ?? []).length === 4);
 
 const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('5-8 sw: 캐시 manibus-shell-v23', sw.includes("const CACHE_NAME = 'manibus-shell-v23'"));
+check('5-8 sw: 캐시 manibus-shell-v24', sw.includes("const CACHE_NAME = 'manibus-shell-v24'"));
 check('5-9 sw: push · notificationclick 핸들러', sw.includes("addEventListener('push'") && sw.includes("addEventListener('notificationclick'") && sw.includes('showNotification(payload.title'));
 check("5-10 sw: '/' → 앱 첫 화면(하위 경로) 정규화", sw.includes('function resolveNotifyUrl') && sw.includes("raw === '/'") && sw.includes('ROOT_URL'));
 

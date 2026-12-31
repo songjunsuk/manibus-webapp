@@ -4,8 +4,9 @@
  *
  * - 원천: data.go.kr 표준데이터 CSV 다운로드와 같은 원천(/download/standard.json, 44,933행)
  *         → 작업공간 downloads/manibus-cameras-national-2026-12-31.json 로 보관
- * - 정제: 중복 제거(관리번호+좌표, 경찰청 행 우선), 불법주정차(4)·기타(99) 제외,
- *         과속(1)·신호(2)·과속신호(1+2)·통행위반(3)만 유지
+ * - 정제: 중복 제거(관리번호+좌표, 경찰청 행 우선), 불법주정차(4) 제외,
+ *         과속(1)·신호(2)·과속신호(1+2)·통행위반(3)과 구간단속(REGLT_SE=99 + 구간길이·시점/종점) 유지
+ *         · 구간단속 99 행은 같은 노선에서 시점·종점이 짝으로 잡힌 경우만 유지(지하도로 등 오인 방지)
  * - 노선 필터:
  *     ① 8개 경로 폴리라인 기준 버퍼(30m)
  *     ② 진행 방향 기준 우측 오프셋(반대 차로 제거, 왼쪽 −5m 미만 제외)
@@ -51,6 +52,15 @@ function classify(raw) {
 }
 
 const LABEL = { speed: '과속', signal: '신호', speed_signal: '과속·신호', lane: '통행위반', section: '구간' };
+
+/** 표준데이터에 없거나(현장 제보) 좌표가 달라 수동으로 보강한 카메라 — 빌드 재생성 시에도 유지 */
+const EXTRA_CAMERAS = {
+  '9500-up': [
+    { id: 'SERIM-01', lat: 37.506677, lon: 126.720918, distanceM: 3034, offsetM: 7.7, lateralM: 7.7, type: 'speed_signal', label: '과속·신호', speedLimit: 50, sectionLengthM: null, sectionPos: null, roadName: '부평대로', roadDir: '3', location: '세림병원 사거리 (부평대로, 후방)', agency: '현장 제보', refDate: '2027-01-01' },
+    { id: 'GM-01', lat: 37.512084, lon: 126.720892, distanceM: 3642, offsetM: 0.0, lateralM: 0.0, type: 'speed_signal', label: '과속·신호', speedLimit: 50, sectionLengthM: null, sectionPos: null, roadName: '부평대로', roadDir: '3', location: '한국지엠 사거리 (부평대로)', agency: '현장 제보', refDate: '2027-01-01' },
+    { id: 'SINDAE-01', lat: 37.5276, lon: 126.7226, distanceM: 5370, offsetM: 13.4, lateralM: 13.4, type: 'speed_signal', label: '과속·신호', speedLimit: 50, sectionLengthM: null, sectionPos: null, roadName: '부평대로', roadDir: '3', location: '신대사거리 (계양소방서→부평IC 길목)', agency: '현장 제보', refDate: '2027-01-01' },
+  ],
+};
 
 const RAD = Math.PI / 180;
 function metersVector(fromLat, fromLng, toLat, toLng) {
@@ -219,8 +229,14 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
     if (dir === 'down' && itlpc.includes('서울방향')) continue;
     if (dir === 'up' && itlpc.includes('인천방향')) continue;
 
+    const sectionPosRaw0 = normReglt(c.REGLT_SCTN_LC_SE);
+    const sectionLenRaw0 = Number(String(c.OVRSPD_REGLT_SCTN_LT ?? '').trim());
+    const sectionLen0 = Number.isFinite(sectionLenRaw0) && sectionLenRaw0 > 0 ? sectionLenRaw0 : null;
+    // 경찰청 표준데이터의 구간단속 행은 REGLT_SE='99'(기타) + 구간길이·시점/종점(1/2)으로 들어온다.
+    const sectionBy99 = String(c.REGLT_SE ?? '').trim() === '99' && sectionLen0 !== null && (sectionPosRaw0 === '1' || sectionPosRaw0 === '2');
     let type = classify(c.REGLT_SE);
-    if (!type) continue;
+    if (!type && !sectionBy99) continue;
+    if (sectionBy99) type = 'section';
     let sectionPos = null;
     if (itlpc.includes('구간단속')) {
       type = 'section';
@@ -236,13 +252,13 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
 
     const speedRaw = Number(String(c.LMTT_VE ?? '').trim());
     const speedLimit = Number.isFinite(speedRaw) && speedRaw > 0 ? speedRaw : null;
-    const sectionPosRaw = normReglt(c.REGLT_SCTN_LC_SE);
-    const sectionLenRaw = Number(String(c.OVRSPD_REGLT_SCTN_LT ?? '').trim());
-    const sectionLengthM = Number.isFinite(sectionLenRaw) && sectionLenRaw > 0 ? sectionLenRaw : null;
-    const isSection = type === 'speed' && sectionLengthM !== null && (sectionPosRaw === '1' || sectionPosRaw === '2');
+    const sectionPosRaw = sectionPosRaw0;
+    const sectionLengthM = sectionLen0;
+    const isSection = type === 'section' || (type === 'speed' && sectionLengthM !== null && (sectionPosRaw === '1' || sectionPosRaw === '2'));
 
     const finalType = isSection ? 'section' : type;
     out.push({
+      _section99: sectionBy99,
       id: String(c.MNLSS_REGLT_CAMERA_MANAGE_NO ?? ''),
       lat: Number(camLat.toFixed(6)),
       lon: Number(camLon.toFixed(6)),
@@ -253,7 +269,7 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
       label: LABEL[finalType],
       speedLimit,
       sectionLengthM: isSection ? sectionLengthM : null,
-      sectionPos: isSection ? (sectionPosRaw === '1' ? 'start' : 'end') : sectionPos,
+      sectionPos: isSection ? (sectionPosRaw === '1' ? 'start' : sectionPosRaw === '2' ? 'end' : sectionPos) : null,
       roadName: c.ROAD_ROUTE_NM || '',
       roadDir: normReglt(c.ROAD_ROUTE_DRC) || '',
       location: itlpc,
@@ -261,10 +277,26 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
       refDate: c.REFERENCE_DATE || '',
     });
   }
-  out.sort((x, y) => x.distanceM - y.distanceM || x.offsetM - y.offsetM);
+  // ⑤b 구간단속(99)은 같은 도로·같은 구간길이의 시점·종점이 모두 경로에 잡힌 경우만 유지
+  const pairCounts = new Map();
+  for (const cam of out) {
+    if (!cam._section99 || cam.type !== 'section') continue;
+    const key = `${squash(cam.roadName)}|${cam.sectionLengthM}`;
+    const cnt = pairCounts.get(key) ?? { start: 0, end: 0 };
+    if (cam.sectionPos === 'start') cnt.start += 1;
+    if (cam.sectionPos === 'end') cnt.end += 1;
+    pairCounts.set(key, cnt);
+  }
+  const paired = out.filter((cam) => {
+    if (!cam._section99 || cam.type !== 'section') return true;
+    const cnt = pairCounts.get(`${squash(cam.roadName)}|${cam.sectionLengthM}`);
+    return Boolean(cnt && cnt.start > 0 && cnt.end > 0);
+  });
+  paired.forEach((cam) => delete cam._section99);
+  paired.sort((x, y) => x.distanceM - y.distanceM || x.offsetM - y.offsetM);
   // ⑥ 같은 지점·같은 종류(차로별 카메라) 병합
   const merged = [];
-  for (const cam of out) {
+  for (const cam of paired) {
     const prev = merged[merged.length - 1];
     if (prev && cam.distanceM - prev.distanceM <= 60 && cam.type === prev.type) continue;
     merged.push(cam);
@@ -274,8 +306,13 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
 
 function main() {
   const { rows, dedup } = loadSource();
-  const kept = dedup.filter((r) => classify(r.REGLT_SE));
-  console.log(`원천 ${rows.length}행 → 관리번호+좌표 중복 제거 ${dedup.length}개 → 단속구분(1·2·1+2·3) 유지 ${kept.length}개`);
+  // 구간단속 행은 경찰청 표준데이터에서 REGLT_SE='99'(기타) + 구간길이·시점/종점으로 표기된다.
+  const isSection99Row = (r) =>
+    String(r.REGLT_SE ?? '').trim() === '99' &&
+    Number(String(r.OVRSPD_REGLT_SCTN_LT ?? '').trim()) > 0 &&
+    ['1', '2'].includes(normReglt(r.REGLT_SCTN_LC_SE));
+  const kept = dedup.filter((r) => classify(r.REGLT_SE) || isSection99Row(r));
+  console.log(`원천 ${rows.length}행 → 관리번호+좌표 중복 제거 ${dedup.length}개 → 단속구분(1·2·1+2·3)+구간단속(99) 유지 ${kept.length}개`);
 
   const ROUTES_DATA = loadRoutes();
   fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -285,8 +322,14 @@ function main() {
     for (const dir of DIRS) {
       const routeJson = JSON.parse(fs.readFileSync(path.join(NAV_DIR, `${rn}-${dir}.json`), 'utf-8'));
       const cams = extractForRoute(routeJson, ROUTES_DATA[routeKey], dir, kept);
+      // 기준일은 경찰청 표준데이터 기준(현장 제보 보강 카메라의 날짜는 제외)
       const dates = cams.map((c) => c.refDate).filter(Boolean).sort();
       const dataDate = dates.length ? dates[dates.length - 1] : null;
+      const extras = EXTRA_CAMERAS[`${rn}-${dir}`] ?? [];
+      if (extras.length) {
+        cams.push(...extras.map((c) => ({ ...c })));
+        cams.sort((x, y) => x.distanceM - y.distanceM || x.offsetM - y.offsetM);
+      }
       const out = {
         route: rn,
         direction: dir,

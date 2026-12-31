@@ -73,6 +73,8 @@ export function isVoiceManeuver(m: NavManeuver): boolean {
   if (m.type === 23 || m.type === 24 || m.type === 25) {
     if (!m.streetName && /^분기점에서 (왼쪽|오른쪽)으로 계속$/.test(ins)) return false;
   }
+  // 도로명·목적지 없는 "램프구간 진입"은 소음만 되므로 안내하지 않는다.
+  if (!m.streetName && /^(?:직진하여\s+|좌측\s+|우측\s+)?램프\s*구간\s*진입$/.test(ins)) return false;
   return true;
 }
 
@@ -137,6 +139,9 @@ export function maneuverPlace(m: NavManeuver): string {
 }
 
 export function maneuverBase(m: NavManeuver): string {
+  // 이정표식 지시문("OO 방면 왼쪽 도로" · "OO 방면 오른쪽 출구" · "OO 방면 도로")은 그대로 쓴다
+  const sign = normalizeInstruction(m).match(/^(.+?)\s*방면\s+(?:(왼쪽|오른쪽)\s*)?(도로|출구)$/);
+  if (sign) return `${sign[1].trim()} 방면 ${sign[2] ? `${sign[2]} ` : ''}${sign[3]}`;
   const place = maneuverPlace(m);
   const action = maneuverAction(m.type);
   if (place && action) return `${place} ${action}`;
@@ -146,7 +151,8 @@ export function maneuverBase(m: NavManeuver): string {
 /** 갈림길·IC·분기점·진출입 램프로 분류하는 maneuver 종류 (Valhalla) */
 const FORK_MANEUVER_TYPES = new Set([18, 19, 20, 21, 23, 24]);
 /** instruction 에 이정표 낱말이 있으면 갈림길로 본다 */
-const FORK_INSTRUCTION_RE = /방면|출구|분기점|진출|JC|IC|램프/;
+// "부평IC사거리 우회전" 같은 일반 교차로 이름은 갈림길로 보지 않는다 (IC/JC 뒤 사거리·교차로 제외)
+const FORK_INSTRUCTION_RE = /방면|출구|분기점|진출|JC|IC(?!\s*(?:사거리|교차로))|램프/;
 
 /**
  * 갈림길(fork/ramp) 판별 — 갈림길·IC·분기점·진출입 램프는 1km(550~1,100m) → 잠시 후(≤180m) 2단계로 안내한다.
@@ -175,6 +181,53 @@ function normalizeInstruction(m: NavManeuver): string {
   return s;
 }
 
+/**
+ * 영문·숫자 출구/노선 코드(20A·120·88·307·way·exit 등)가 음성에 그대로 읽히지 않도록 정제한다.
+ * (이정표식 지시문이 아닌 옛 Valhalla 원문을 말할 때의 안전망)
+ */
+function sanitizeSpoken(s: string): string {
+  return String(s || '')
+    .replace(/\b\d+[A-Za-z]\b/g, ' ')
+    .replace(/\b[A-Za-z]+\b/g, ' ')
+    .replace(/(^|\s)\d{1,3}(?=\s|$)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 지시문을 이정표식 한글 멘트로 바꾼다: "OO 방면 왼쪽 도로" / "OO 방면 오른쪽 출구".
+ * - 이미 이정표식으로 다듬은 지시문은 그대로 돌려준다.
+ * - Valhalla 원문("올림픽대로/김포공항 방면 88 출구로 진출" 등)은 방면 목적지와 좌/우만 남긴다.
+ * - 방면 목적지가 없으면 null → 기존 축약 로직으로 넘긴다.
+ */
+function signpostPhrase(m: NavManeuver, ins: string): string | null {
+  const curated = ins.match(/^(.+?)\s*방면\s+(?:(왼쪽|오른쪽)\s*)?(도로|출구)$/);
+  if (curated) return `${curated[1].trim()} 방면 ${curated[2] ? `${curated[2]} ` : ''}${curated[3]}`;
+  if (!ins.includes('방면')) return null;
+  const body = ins
+    .replace(/^(?:왼쪽|오른쪽)으로\s*계속\s*진행(?:하여)?\s*/, '')
+    .replace(/^직진(?:하여)?\s*/, '')
+    .replace(/^분기점에서\s+/, '');
+  const destPart = body.split('방면')[0].replace(/[,/]/g, ' ').trim();
+  const road = cleanRoadName(m.streetName || '');
+  const dest = destPart
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((t) => !/\d/.test(t) && !/^[A-Za-z]+$/.test(t))
+    .filter((t) => !road || t !== road)
+    .join(' ');
+  if (!dest) return null;
+  const side = /왼쪽/.test(ins)
+    ? '왼쪽'
+    : /오른쪽/.test(ins)
+      ? '오른쪽'
+      : m.type === 19 || m.type === 21 || m.type === 24
+        ? '왼쪽'
+        : '오른쪽';
+  const kind = m.type === 20 || m.type === 21 || /출구/.test(ins) ? '출구' : '도로';
+  return sanitizeSpoken(`${dest} 방면 ${side} ${kind}`);
+}
+
 /** 출구로 빠지는 갈림길 문구 끝 ("…출구로 진출", "…출구로 오른쪽으로 계속 진행") */
 const FORK_EXIT_END_RE = /출구로\s*(?:진출|(?:왼쪽|오른쪽)으로\s*계속\s*진행)$/;
 /** 갈림길 동작을 나타내는 낱말 (아니면 일반 회전문으로 본다) */
@@ -187,6 +240,8 @@ const FORK_VERB_RE = /출구|진출|진입|계속|따라\s*진행|분기점|램�
  */
 function forkShortPhrase(m: NavManeuver, soon: boolean): string {
   const ins = normalizeInstruction(m);
+  const sign = signpostPhrase(m, ins);
+  if (sign) return sign;
   const road = cleanRoadName(m.streetName || '');
   const joinRoad = (core: string): string => {
     const body = core.replace(/,\s*/g, ' ').replace(/\s+/g, ' ').trim();
@@ -225,22 +280,24 @@ function forkShortPhrase(m: NavManeuver, soon: boolean): string {
   if (soon) core = core.replace(/^.*?방면\s+/, '');
   // "반포대로 31"·"장제로 53"(도로명 뒤 노선 번호) → 도로명만
   if (/[가-힣]\s+\d+[A-Za-z]?$/.test(core)) core = core.replace(/\s+\d+[A-Za-z]?$/, '');
-  if (/^\d+[A-Za-z]?$/.test(core)) core = `${core}번 도로`;
-  return joinRoad(core);
+  if (/^\d+[A-Za-z]?$/.test(core)) core = '';
+  return sanitizeSpoken(joinRoad(core));
 }
 
-/** 갈림길·IC·분기점·진출입 램프 2단계 멘트: "1킬로 전, 올림픽대로 김포공항 방면 88 출구." / "잠시 후, 올림픽대로 88 출구." */
+/**
+ * 갈림길·IC·분기점·진출입 램프 2단계 멘트.
+ * "1킬로미터 후, 서울 김포공항 방면 왼쪽 도로입니다." / "잠시 후, 김포 방면 오른쪽 출구입니다."
+ */
 export function forkVoiceText(m: NavManeuver, stage: VoiceStage): string {
   const soon = stage === 'soon';
-  const prefix = soon ? '잠시 후' : stage === '1km' ? '1킬로 전' : '300미터 전';
-  return `${prefix}, ${forkShortPhrase(m, soon)}.`;
+  return `${stagePrefix(stage)}, ${forkShortPhrase(m, soon)}입니다.`;
 }
 
-/** 일반 회전 2단계 멘트: "300미터 전, 우회전." / "잠시 후, 우회전." (도로명 있으면 짧게 앞에) */
+/** 일반 회전 2단계 멘트: "300미터 후, 강남대로 우회전입니다." / "잠시 후, 우회전입니다." */
 export function maneuverVoiceText(m: NavManeuver, stage: VoiceStage): string {
   if (isForkManeuver(m)) return forkVoiceText(m, stage);
   const base = maneuverBase(m);
-  return `${stagePrefix(stage)}, ${base}.`;
+  return `${stagePrefix(stage)}, ${base}입니다.`;
 }
 
 export function cameraKindLabel(cam: CameraItem): string {
@@ -264,8 +321,9 @@ export function cameraVoiceText(cam: CameraItem, stage: VoiceStage): string {
   const label = cameraKindLabel(cam);
   const speed =
     cam.speedLimit && cam.speedLimit > 0 ? ` 제한속도 ${cam.speedLimit}입니다.` : '';
-  if (stage === '300') return `300미터 전방 ${label} 단속카메라입니다.${speed}`;
-  return `잠시 후 ${label} 단속카메라입니다.${speed}`;
+  // "N미터 전"은 목적지 먼저 → 거리 뒤: "과속 단속카메라, 300미터 전입니다."
+  if (stage === '300') return `${label} 단속카메라, 300미터 전입니다.${speed}`;
+  return `잠시 후, ${label} 단속카메라입니다.${speed}`;
 }
 
 const RAD = Math.PI / 180;

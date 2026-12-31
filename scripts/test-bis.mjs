@@ -1029,7 +1029,7 @@ const INCHEON_DOWN_4560 = {
   );
   check(
     '7-6 실시간 교행 멘트·칩: "🤝 전방 약 0.8km · ○○○○호 ○○○ 기사님"',
-    resLive !== null && oncomingVoiceText(resLive) === `전방 1킬로, 반대편 ${trip.car} ${trip.driver} 기사님.` && /^🤝 전방 약 \d+\.\d+km · \d{4}호 .+ 기사님$/.test(oncomingChipText(resLive)),
+    resLive !== null && oncomingVoiceText(resLive) === `전방 1킬로, 반대편 ${trip.car} ${trip.driver} 기사님이십니다.` && /^🤝 전방 약 \d+\.\d+km · \d{4}호 .+ 기사님$/.test(oncomingChipText(resLive)),
     resLive ? oncomingChipText(resLive) : '',
   );
 

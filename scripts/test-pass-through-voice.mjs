@@ -89,7 +89,7 @@ const syn = [
     const plan = planStopVoice(syn, { position: pos, anchorActual: currentIndex }, log);
     messages.push(...plan.stageMessages);
     if (i === 0) {
-      check('2-1 정류장 A(중앙차선) 120m 이내 → "잠시 후, 정류장A 중앙차선." 안내', plan.stageMessages.some((m) => m === '잠시 후, 정류장A 중앙차선.'), plan.stageMessages.join(' / '));
+      check('2-1 정류장 A(중앙차선) 120m 이내 → "잠시 후, 정류장A 중앙차선입니다." 안내', plan.stageMessages.some((m) => m === '잠시 후, 정류장A 중앙차선입니다.'), plan.stageMessages.join(' / '));
       check('2-2 "다음 정류장은 …" 별도 멘트 없음(planStopVoice 는 stageMessages 만 반환)', Object.keys(plan).sort().join(',') === 'arrivedNow,stageMessages' && plan.nextMessage === undefined, Object.keys(plan).join(','));
     }
     void dA;
@@ -101,8 +101,8 @@ const syn = [
   );
   check(
     '2-4 실정차 정류장 B 2단계 안내 모두 발화 (300m → 잠시 후)',
-    messages.includes('정류장B 가변차선, 300미터 후.') &&
-      messages.includes('잠시 후, 정류장B 가변차선.'),
+    messages.includes('300미터 후, 정류장B 가변차선입니다.') &&
+      messages.includes('잠시 후, 정류장B 가변차선입니다.'),
     messages.filter((m) => m.includes('정류장B')).join(' | '),
   );
   check(
@@ -166,9 +166,9 @@ const syn = [
   const stage300Names = new Set();
   const soonNames = new Set();
   messages.forEach((m) => {
-    const st300 = m.match(/^(.+?)(?: (?:중앙차선|가변차선))?, 300미터 후\.$/);
+    const st300 = m.match(/^300미터 후, (.+?)(?: (?:중앙차선|가변차선))?입니다\.$/);
     if (st300) { stage300Names.add(st300[1]); return; }
-    const stSoon = m.match(/^잠시 후, (.+?)(?: (?:중앙차선|가변차선))?\.$/);
+    const stSoon = m.match(/^잠시 후, (.+?)(?: (?:중앙차선|가변차선))?입니다\.$/);
     if (stSoon) soonNames.add(stSoon[1]);
   });
   const unknownStage = [...stage300Names, ...soonNames].filter((n) => !realNames.has(n));
@@ -178,8 +178,8 @@ const syn = [
     `300=${stage300Names.size} soon=${soonNames.size} unknown=${unknownStage.join(',') || 'none'}`,
   );
   check(
-    '3-3 실정차 21곳 모두 "잠시 후" 안내 완료 · 출발지 제외 20곳 "300미터 전" 안내',
-    soonNames.size === 21 && stage300Names.size === 20 && messages.every((m) => /^(잠시 후, .+|.+, 300미터 후)\.$/.test(m)) && messages.every((m) => !/500/.test(m)),
+    '3-3 실정차 21곳 모두 "잠시 후" 안내 완료 · 출발지 제외 20곳 "300미터 후" 안내',
+    soonNames.size === 21 && stage300Names.size === 20 && messages.every((m) => /^(?:300미터 후, .+|잠시 후, .+)입니다\.$/.test(m)) && messages.every((m) => !/500/.test(m)),
     `300=${stage300Names.size} soon=${soonNames.size} total=${messages.length}`,
   );
   check(
@@ -188,8 +188,8 @@ const syn = [
     `${messages.length}건`,
   );
   const laneKept =
-    messages.some((m) => /^.+ (?:중앙차선|가변차선), 300미터 후\.$/.test(m)) &&
-    messages.some((m) => /^잠시 후, .+ (?:중앙차선|가변차선)\.$/.test(m));
+    messages.some((m) => /^300미터 후, .+ (?:중앙차선|가변차선)입니다\.$/.test(m)) &&
+    messages.some((m) => /^잠시 후, .+ (?:중앙차선|가변차선)입니다\.$/.test(m));
   check('3-5 실정차 정류장 중앙차선/가변차선 음성 유지', laneKept, messages.filter((m) => /(중앙차선|가변차선)/.test(m)).slice(0, 3).join(' | '));
   check(
     '3-6 모든 멘트 중복 없음',

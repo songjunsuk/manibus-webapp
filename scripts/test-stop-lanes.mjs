@@ -153,23 +153,23 @@ check('3-6 9500번 하행 2번 말죽거리공원사거리(중) → 중앙차선
   formatStopWithLane(r9500.downStops.find((s) => s.id === '31005').name, getStopLane('9500번', '31005')) === '말죽거리공원사거리(중앙차선)');
 
 // ── 4. 음성 안내 (2단계 · 짧은 멘트 · 인천 구간은 이름만) ──
-check('4-1 중앙차선 300m — "논현역 중앙차선, 300미터 후."',
-  stageAnnouncement('논현역', 'stop', '300', 'center') === '논현역 중앙차선, 300미터 후.',
+check('4-1 중앙차선 300m — "300미터 후, 논현역 중앙차선입니다."',
+  stageAnnouncement('논현역', 'stop', '300', 'center') === '300미터 후, 논현역 중앙차선입니다.',
   stageAnnouncement('논현역', 'stop', '300', 'center'));
-check('4-2 중앙차선 잠시 후 — "잠시 후, 논현역 중앙차선."',
-  stageAnnouncement('논현역', 'stop', 'soon', 'center') === '잠시 후, 논현역 중앙차선.',
+check('4-2 중앙차선 잠시 후 — "잠시 후, 논현역 중앙차선입니다."',
+  stageAnnouncement('논현역', 'stop', 'soon', 'center') === '잠시 후, 논현역 중앙차선입니다.',
   stageAnnouncement('논현역', 'stop', 'soon', 'center'));
-check('4-3 가변차선 300m — "부평역 가변차선, 300미터 후."',
-  stageAnnouncement('부평역', 'stop', '300', 'curb') === '부평역 가변차선, 300미터 후.');
-check('4-4 가변차선 잠시 후 — "잠시 후, 부평역 가변차선."',
-  stageAnnouncement('부평역', 'stop', 'soon', 'curb') === '잠시 후, 부평역 가변차선.');
-check('4-5 차로 미표시 300m — "계산역, 300미터 후."',
-  stageAnnouncement('계산역', 'stop', '300', null) === '계산역, 300미터 후.');
-check('4-6 차로 미표시 잠시 후 — "잠시 후, 계산역."',
-  stageAnnouncement('계산역', 'stop', 'soon', null) === '잠시 후, 계산역.');
+check('4-3 가변차선 300m — "300미터 후, 부평역 가변차선입니다."',
+  stageAnnouncement('부평역', 'stop', '300', 'curb') === '300미터 후, 부평역 가변차선입니다.');
+check('4-4 가변차선 잠시 후 — "잠시 후, 부평역 가변차선입니다."',
+  stageAnnouncement('부평역', 'stop', 'soon', 'curb') === '잠시 후, 부평역 가변차선입니다.');
+check('4-5 차로 미표시 300m — "300미터 후, 계산역입니다."',
+  stageAnnouncement('계산역', 'stop', '300', null) === '300미터 후, 계산역입니다.');
+check('4-6 차로 미표시 잠시 후 — "잠시 후, 계산역입니다."',
+  stageAnnouncement('계산역', 'stop', 'soon', null) === '잠시 후, 계산역입니다.');
 check('4-7 미정차·경유 지점 waypoint 문구 호환 유지',
-  stageAnnouncement('고촌IC', 'waypoint', 'soon', 'center') === '잠시 후 고촌IC 구간을 통과합니다.' &&
-    stageAnnouncement('고촌IC', 'waypoint', '300', 'center') === '300미터 전 고촌IC입니다.');
+  stageAnnouncement('고촌IC', 'waypoint', 'soon', 'center') === '잠시 후, 고촌IC 구간을 통과합니다.' &&
+    stageAnnouncement('고촌IC', 'waypoint', '300', 'center') === '300미터 후, 고촌IC입니다.');
 check('4-8 "다음 정류장은 …" 별도 멘트 제거 (nextStopAnnouncement 없음)', nextStopAnnouncement === undefined);
 check('4-9 500m 단계 없음 — stageAnnouncement(…, "500") 은 2단계 문구를 만들지 않는다',
   /^잠시 후, /.test(stageAnnouncement('논현역', 'stop', '500', 'center')) && !/500/.test(stageAnnouncement('논현역', 'stop', '500', 'center')),

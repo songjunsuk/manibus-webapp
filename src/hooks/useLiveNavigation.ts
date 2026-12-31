@@ -33,11 +33,17 @@ export interface NavProgress {
 
 export const ARRIVE_THRESHOLD_M = 150;
 
+/** 일시적인 GPS 오류 뒤 다시 위치 추적을 시작하기까지 기다리는 시간(ms) */
+const GPS_RETRY_DELAY_MS = 2000;
+const GPS_PERMISSION_RETRY_DELAY_MS = 8000;
+
 /**
  * 인앱 실시간 GPS 내비 훅.
  * - `startGps()`: navigator.geolocation.watchPosition 으로 현재 위치 추적
  * - 가장 가까운 정류장·다음 정류장까지 직선 거리와 150m 이내 도착 여부를 계산만 한다.
  * - 내비 실행 중에는 도착 알림·진동·소리·브라우저 Notification 을 보내지 않는다.
+ * - 터널·실내 등으로 위치 확인이 잠시 실패해도 내비를 자동 종료하지 않고
+ *   오류 문구만 보여 준 뒤 다시 추적한다(종료는 사용자가 직접 누를 때만).
  */
 export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] | null) {
   const [mode, setMode] = useState<NavMode>('idle');
@@ -48,8 +54,11 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
   const watchIdRef = useRef<number | null>(null);
+  const retryTimerRef = useRef<number | null>(null);
+  const modeRef = useRef<NavMode>('idle');
+  const mountedRef = useRef(true);
 
-  const clearTimers = useCallback(() => {
+  const clearWatch = useCallback(() => {
     if (watchIdRef.current !== null) {
       if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
         navigator.geolocation.clearWatch(watchIdRef.current);
@@ -58,48 +67,32 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
     }
   }, []);
 
-  useEffect(() => () => clearTimers(), [clearTimers]);
+  const clearRetry = useCallback(() => {
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
 
-  const stop = useCallback(() => {
-    clearTimers();
-    setMode('idle');
-    setPosition(null);
-    setAccuracy(null);
-    setHeading(null);
-    setGpsError(null);
-    setLastUpdated(null);
+  const clearTimers = useCallback(() => {
+    clearRetry();
+    clearWatch();
+  }, [clearRetry, clearWatch]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimers();
+    };
   }, [clearTimers]);
 
-  const stopsKey = stops.map((s) => `${s.id}:${s.lat}:${s.lng}`).join('|');
-  const prevStopsKeyRef = useRef(stopsKey);
-  useEffect(() => {
-    if (prevStopsKeyRef.current !== stopsKey) {
-      prevStopsKeyRef.current = stopsKey;
-      clearTimers();
-      setMode('idle');
-      setPosition(null);
-      setAccuracy(null);
-      setHeading(null);
-      setGpsError(null);
-      setLastUpdated(null);
-    }
-  }, [stopsKey, clearTimers]);
-
-  const startGps = useCallback(() => {
-    clearTimers();
-    setGpsError(null);
-    setAccuracy(null);
-    setHeading(null);
-    setLastUpdated(null);
-    setPosition(null);
-
+  const beginWatch = useCallback(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
-      setMode('idle');
       setGpsError('이 기기/브라우저는 위치(GPS)를 지원하지 않아요.');
       return;
     }
-
-    setMode('gps');
+    clearWatch();
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
         setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude });
@@ -121,13 +114,65 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
         } else if (err.code === 3) {
           message = '위치 확인 시간이 초과됐어요. 잠시 후 다시 시도해 주세요.';
         }
-        clearTimers();
-        setMode('idle');
         setGpsError(message);
+        // 내비가 켜져 있는 동안은 일시 오류로 종료하지 않고 잠시 뒤 다시 추적한다.
+        if (modeRef.current !== 'gps') return;
+        clearWatch();
+        clearRetry();
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          if (mountedRef.current && modeRef.current === 'gps') beginWatch();
+        }, err.code === 1 ? GPS_PERMISSION_RETRY_DELAY_MS : GPS_RETRY_DELAY_MS);
       },
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
     );
+  }, [clearWatch, clearRetry]);
+
+  const stop = useCallback(() => {
+    clearTimers();
+    modeRef.current = 'idle';
+    setMode('idle');
+    setPosition(null);
+    setAccuracy(null);
+    setHeading(null);
+    setGpsError(null);
+    setLastUpdated(null);
   }, [clearTimers]);
+
+  const startGps = useCallback(() => {
+    clearTimers();
+    setGpsError(null);
+    setAccuracy(null);
+    setHeading(null);
+    setLastUpdated(null);
+    setPosition(null);
+
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      modeRef.current = 'idle';
+      setMode('idle');
+      setGpsError('이 기기/브라우저는 위치(GPS)를 지원하지 않아요.');
+      return;
+    }
+
+    modeRef.current = 'gps';
+    setMode('gps');
+    beginWatch();
+  }, [clearTimers, beginWatch]);
+
+  const stopsKey = stops.map((s) => `${s.id}:${s.lat}:${s.lng}`).join('|');
+  const prevStopsKeyRef = useRef(stopsKey);
+  useEffect(() => {
+    if (prevStopsKeyRef.current === stopsKey) return;
+    prevStopsKeyRef.current = stopsKey;
+    clearTimers();
+    setPosition(null);
+    setAccuracy(null);
+    setHeading(null);
+    setGpsError(null);
+    setLastUpdated(null);
+    // 내비 중에 정류장 목록만 갱신된 경우에는 종료하지 않고 추적을 다시 건다.
+    if (modeRef.current === 'gps') beginWatch();
+  }, [stopsKey, clearTimers, beginWatch]);
 
   const progress = useMemo<NavProgress>(() => {
     if (mode === 'idle' || !position || stops.length === 0) {

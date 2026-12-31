@@ -139,8 +139,8 @@ const baseQuery = {
     `${ONCOMING_MIN_M}~${ONCOMING_MAX_M}`,
   );
   check(
-    '1-4 같은 노선 음성 멘트(간결): "전방 1킬로, 반대편 4560호 홍길동 기사님."',
-    res && oncomingVoiceText(res) === '전방 1킬로, 반대편 4560호 홍길동 기사님.',
+    '1-4 같은 노선 음성 멘트(간결·존댓말): "전방 1킬로, 반대편 4560호 홍길동 기사님이십니다."',
+    res && oncomingVoiceText(res) === '전방 1킬로, 반대편 4560호 홍길동 기사님이십니다.',
     res ? oncomingVoiceText(res) : '',
   );
   check(
@@ -154,7 +154,7 @@ const baseQuery = {
   check(
     '1-6 기사님 중복 없음 (이미 "기사님"이면 그대로)',
     oncomingVoiceText({ car: '4560호', driver: '홍길동 기사님' }) ===
-      '전방 1킬로, 반대편 4560호 홍길동 기사님.',
+      '전방 1킬로, 반대편 4560호 홍길동 기사님이십니다.',
     oncomingVoiceText({ car: '4560호', driver: '홍길동 기사님' }),
   );
   check(
@@ -238,7 +238,7 @@ const baseQuery = {
   const first = buildOncomingAnnouncement(res, dayKey, announced);
   check(
     '1-18 첫 감지 시 안내 1회 (키 = 날짜|차량번호|회차)',
-    first !== null && first.text === '전방 1킬로, 반대편 4560호 홍길동 기사님.' &&
+    first !== null && first.text === '전방 1킬로, 반대편 4560호 홍길동 기사님이십니다.' &&
       first.key === `${dayKey}|4560|${oncomingTripKey(aheadBus)}`,
     first ? first.key : 'null',
   );
@@ -288,8 +288,8 @@ const baseQuery = {
     rOpp ? `${rOpp.route} ${rOpp.car} ${rOpp.driver} d=${Math.round(rOpp.distanceM)}m ahead=${Math.round(rOpp.aheadM)}m` : 'null',
   );
   check(
-    '1b-2 다른 노선 음성 멘트: \"전방 1킬로, 1500번 4560호 홍길동 기사님.\"',
-    rOpp && oncomingVoiceText(rOpp) === '전방 1킬로, 1500번 4560호 홍길동 기사님.',
+    '1b-2 다른 노선 음성 멘트: \"전방 1킬로, 1500번 4560호 홍길동 기사님이십니다.\"',
+    rOpp && oncomingVoiceText(rOpp) === '전방 1킬로, 1500번 4560호 홍길동 기사님이십니다.',
     rOpp ? oncomingVoiceText(rOpp) : '',
   );
   check(
@@ -346,7 +346,7 @@ function polyPointAt(poly, dist) {
 }
 
 const ROUTE_LIST = ['9500번', '1000번', '1400번', '1500번'];
-const VOICE_RE = /^전방 1킬로, 반대편 \d+호 [가-힣]+ 기사님\.$/;
+const VOICE_RE = /^전방 1킬로, 반대편 \d+호 [가-힣]+ 기사님이십니다\.$/;
 
 function findRealScenario(routeName, meDir) {
   const r = ROUTES[routeName];
@@ -470,9 +470,9 @@ check(
       res ? `${res.route} ${res.car} ${res.driver} d=${Math.round(res.distanceM)}m ahead=${Math.round(res.aheadM)}m dir=${res.direction}` : 'null',
     );
     check(
-      '2b-3 1500번 교행 멘트: "전방 1킬로, 1500번 ○○○○호 ○○○ 기사님."',
-      Boolean(other1500) && new RegExp(`^전방 1킬로, 1500번 \\d+호 .+ 기사님\\.$`).test(oncomingVoiceText(res)) &&
-        oncomingVoiceText(res) === `전방 1킬로, 1500번 ${res.car} ${res.driver} 기사님.` && !oncomingVoiceText(res).includes('반대편'),
+      '2b-3 1500번 교행 멘트: "전방 1킬로, 1500번 ○○○○호 ○○○ 기사님이십니다."',
+      Boolean(other1500) && new RegExp(`^전방 1킬로, 1500번 \\d+호 .+ 기사님이십니다\\.$`).test(oncomingVoiceText(res)) &&
+        oncomingVoiceText(res) === `전방 1킬로, 1500번 ${res.car} ${res.driver} 기사님이십니다.` && !oncomingVoiceText(res).includes('반대편'),
       res ? oncomingVoiceText(res) : '',
     );
     check(
