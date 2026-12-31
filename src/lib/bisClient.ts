@@ -106,6 +106,8 @@ export interface BisBusLocation {
   nodeName: string;
   lat: number;
   lon: number;
+  /** 잔여좌석 수 — 업스트림(BIS)이 실제 값을 줄 때만 숫자, 없으면 null (추정값 금지) */
+  remainSeatCnt?: number | null;
 }
 
 /** 정규화된 실시간 버스 한 대 */
@@ -114,6 +116,8 @@ export interface LiveBus extends BisBusLocation {
   carNo: string;
   /** 표시용 차량번호 (`4559호`) */
   carLabel: string;
+  /** 잔여좌석 수 — 실제 BIS 값이 0 이상의 정수일 때만 그 숫자, 아니면 null */
+  remainSeatCnt: number | null;
 }
 
 export interface LiveBusSnapshot {
@@ -135,6 +139,28 @@ function finiteNumber(value: unknown): number | null {
     return Number.isFinite(n) ? n : null;
   }
   return null;
+}
+
+/**
+ * 잔여좌석 수 검증: 0 이상의 정수(숫자·숫자 문자열)만 인정한다.
+ * 빈 값·null·음수·소수·문자·NaN 은 모두 null → 화면에 좌석 수를 표시하지 않는다.
+ */
+export function parseRemainSeatCnt(value: unknown): number | null {
+  const n = finiteNumber(value);
+  if (n === null) return null;
+  if (!Number.isInteger(n) || n < 0) return null;
+  return n;
+}
+
+/**
+ * 차량 배지에 붙는 잔여좌석 문구.
+ * - 실제 값(0 이상 정수)이 있을 때만 `32석`, 0이면 `만석`.
+ * - null/undefined/잘못된 값이면 '' (아무것도 표시하지 않는다 — 추정 좌석 금지).
+ */
+export function seatBadgeText(remainSeatCnt: number | null | undefined): string {
+  const n = parseRemainSeatCnt(remainSeatCnt);
+  if (n === null) return '';
+  return n === 0 ? '만석' : `${n}석`;
 }
 
 /**
@@ -162,6 +188,7 @@ export function parseLiveBusResponse(json: unknown): { source: string; fetchedAt
       nodeName: String(raw.nodeName ?? '').trim(),
       lat,
       lon,
+      remainSeatCnt: parseRemainSeatCnt(raw.remainSeatCnt),
       carNo: normalizeBisCarNo(vehicleNo),
       carLabel: formatBisCarLabel(vehicleNo),
     });
@@ -398,8 +425,8 @@ export function mapBusesToNodes(
  * 배차표 결합 · 교행 감지용 변환
  * ───────────────────────────────────────────────────────────── */
 
-/** 실시간 BIS 위치 기반 운행 차량 (ActiveBus 와 같은 모양 + source) */
-export type LiveActiveBus = ActiveBus & { source: 'bis' };
+/** 실시간 BIS 위치 기반 운행 차량 (ActiveBus 와 같은 모양 + source + 잔여좌석) */
+export type LiveActiveBus = ActiveBus & { source: 'bis'; remainSeatCnt?: number | null };
 
 /** 노드 인덱스를 전체 노드 누적 거리 기준 진행률(0~1)로 바꾼다 — activeBuses.legFrac 과 같은 기준 */
 export function legFracForNodeIndex(stops: RouteStop[], nodeIndex: number): number {
@@ -464,6 +491,8 @@ export function liveBusesToActive(
       stopIndex: bus.stopIndex ?? 0,
       nodeIndex: bus.nodeIndex,
       source: 'bis',
+      // 실제 BIS 잔여좌석이 있을 때만 숫자, 없으면 null (시간표 추정 배지는 이 값이 없어 좌석을 표시하지 않는다)
+      remainSeatCnt: bus.remainSeatCnt ?? null,
     });
   }
   out.sort((a, b) => b.progress - a.progress);

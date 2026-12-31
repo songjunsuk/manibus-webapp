@@ -12,10 +12,13 @@ import type { DispatchData } from '../types';
  *   반영했습니다. (src/data/official9500.ts) 런타임에도 applyOfficial9500ToDispatch 로 다시 보강합니다.
  * - 2027-01-01(금)은 신정(공휴일), 1/2(토)·1/3(일)은 주말이라 휴일 배차표(운행 대수·시각이 다름)를 그대로 두고
  *   평일 공식 시간표를 적용하지 않습니다. (applyOfficial9500ToDispatch 가 공휴일을 제외)
+ * - 2026-12-31 17:19 사용자 전송 카톡 승무지시서(정비휴차 반영본)로 1/1(금) 9500번 차량 4칸 교체:
+ *   오전 05·오후 05번 4585 → 4516(권현태·석성근), 오전 10·오후 10번 4602 → 4590(김대행·최영현).
+ *   같은 날 9500번 예비차량은 4602·4585·4613 이 '정비휴차'(reserveOffDuty), 4536·4613 이 예비차 목록.
  */
 export const SEED_DISPATCH: DispatchData = {
- "updatedAt": "2026-12-31 09:50",
- "source": "마니버스 밴드 승무지시서·시간표 (12/29~12/31, 1/1~1/4)",
+ "updatedAt": "2026-12-31 17:30",
+ "source": "마니버스 밴드 승무지시서·시간표 (12/29~12/31, 1/1~1/4) · 1/1 카톡 수정본(정비휴차)",
  "reserves": {
   "9500번": "4613호",
   "1000번": "4588호",
@@ -8570,6 +8573,11 @@ export const SEED_DISPATCH: DispatchData = {
     "9500번": {
      "route": "9500번",
      "reserve": "4613호",
+     "reserveOffDuty": [
+      "4602",
+      "4585",
+      "4613"
+     ],
      "offDuty": [
       "오경화",
       "조큰빛",
@@ -8672,7 +8680,7 @@ export const SEED_DISPATCH: DispatchData = {
         },
         {
          "seq": "05",
-         "car": "4585",
+         "car": "4516",
          "driver": "권현태",
          "t1": "06:40~08:50",
          "t2": "11:50~13:55",
@@ -8772,7 +8780,7 @@ export const SEED_DISPATCH: DispatchData = {
         },
         {
          "seq": "10",
-         "car": "4602",
+         "car": "4590",
          "driver": "김대행",
          "t1": "08:50~11:15",
          "t2": "",
@@ -8901,7 +8909,7 @@ export const SEED_DISPATCH: DispatchData = {
         },
         {
          "seq": "05",
-         "car": "4585",
+         "car": "4516",
          "driver": "석성근",
          "t1": "",
          "t2": "17:40~20:00",
@@ -9026,7 +9034,7 @@ export const SEED_DISPATCH: DispatchData = {
         },
         {
          "seq": "10",
-         "car": "4602",
+         "car": "4590",
          "driver": "최영현",
          "t1": "14:30~16:55",
          "t2": "19:50~21:40",
@@ -20599,7 +20607,7 @@ export const SEED_DISPATCH: DispatchData = {
     "route": "9500번",
     "order": "05",
     "driver": "권현태",
-    "car": "4585호",
+    "car": "4516호",
     "shift": "오전",
     "time": "06:40~13:55"
    },
@@ -20639,7 +20647,7 @@ export const SEED_DISPATCH: DispatchData = {
     "route": "9500번",
     "order": "10",
     "driver": "김대행",
-    "car": "4602호",
+    "car": "4590호",
     "shift": "오전",
     "time": "08:50~11:15"
    },
@@ -20679,7 +20687,7 @@ export const SEED_DISPATCH: DispatchData = {
     "route": "9500번",
     "order": "05",
     "driver": "석성근",
-    "car": "4585호",
+    "car": "4516호",
     "shift": "오후",
     "time": "17:40~24:30"
    },
@@ -20719,7 +20727,7 @@ export const SEED_DISPATCH: DispatchData = {
     "route": "9500번",
     "order": "10",
     "driver": "최영현",
-    "car": "4602호",
+    "car": "4590호",
     "shift": "오후",
     "time": "14:30~21:40"
    },

@@ -67,6 +67,8 @@ const {
   normalizeBisCarNo,
   formatBisCarLabel,
   parseLiveBusResponse,
+  parseRemainSeatCnt,
+  seatBadgeText,
   fetchLiveBusLocations,
   cleanStopNameForMatch,
   mapBusToNodes,
@@ -204,12 +206,13 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
     firstUrl.pathname,
   );
   check(
-    '2-2 응답 정제: { ok:true, source:"TAGO", route:"9500", count:2, buses[{ vehicleNo, nodeId, nodeOrd, nodeName, lat, lon }] }',
+    '2-2 응답 정제: { ok:true, source:"TAGO", route:"9500", count:2, buses[{ vehicleNo, nodeId, nodeOrd, nodeName, lat, lon, remainSeatCnt }] }',
     res.status === 200 && body.ok === true && body.source === 'TAGO' && body.route === '9500' && body.routeId === 'ICB165000163' &&
       body.count === 2 && Array.isArray(body.buses) && typeof body.fetchedAt === 'string' &&
       body.buses[0].vehicleNo === '인천70바4559' && body.buses[0].nodeId === '31057' && body.buses[0].nodeOrd === 26 &&
       body.buses[0].nodeName === '신논현역.우신빌딩' && body.buses[0].lat === 37.501813 && body.buses[0].lon === 127.02547 &&
-      Object.keys(body.buses[0]).sort().join(',') === 'lat,lon,nodeId,nodeName,nodeOrd,vehicleNo',
+      body.buses[0].remainSeatCnt === null &&
+      Object.keys(body.buses[0]).sort().join(',') === 'lat,lon,nodeId,nodeName,nodeOrd,remainSeatCnt,vehicleNo',
     JSON.stringify(body.buses && body.buses[0]),
   );
   check(
@@ -312,6 +315,20 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   const badCode = parseBusLocationResponse(tagoBody(null, '99', 'UNKNOWN'));
   const notJsonShape = parseBusLocationResponse('oops');
   check('3-5 resultCode 오류 → upstream_error · 비객체 → invalid_response', badCode.ok === false && badCode.status === 'upstream_error' && notJsonShape.ok === false && notJsonShape.status === 'invalid_response');
+
+  // 잔여좌석: TAGO 버스위치정보에는 좌석 필드가 없어 null · 있으면 0 이상 정수만 통과
+  const noSeat = parseBusLocationResponse(tagoBody(UP_ITEM));
+  const withSeat = parseBusLocationResponse(tagoBody({ ...UP_ITEM, remainseatcnt: 12 }));
+  const zeroSeat = parseBusLocationResponse(tagoBody({ ...UP_ITEM, remainSeatCnt: '0' }));
+  const badSeat = parseBusLocationResponse(tagoBody({ ...UP_ITEM, remainseatcnt: -3 }));
+  check(
+    '3-6 잔여좌석: 좌석 필드 없으면 null · 있으면 0 이상 정수 통과 · 음수는 null',
+    noSeat.ok === true && noSeat.buses[0].remainSeatCnt === null &&
+      withSeat.ok === true && withSeat.buses[0].remainSeatCnt === 12 &&
+      zeroSeat.ok === true && zeroSeat.buses[0].remainSeatCnt === 0 &&
+      badSeat.ok === true && badSeat.buses[0].remainSeatCnt === null,
+    JSON.stringify([noSeat.ok && noSeat.buses[0].remainSeatCnt, withSeat.ok && withSeat.buses[0].remainSeatCnt, zeroSeat.ok && zeroSeat.buses[0].remainSeatCnt, badSeat.ok && badSeat.buses[0].remainSeatCnt]),
+  );
 
   // 업스트림 인증 오류 → 502 · 응답에 키 없음
   clearRelayCache();
@@ -497,6 +514,27 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   // parseLiveBusResponse 직접 검증
   const parsed = parseLiveBusResponse(okJson);
   check('5-12 parseLiveBusResponse: ok:true+buses 배열 검증 · fetchedAt 없으면 현재 시각 대체', parsed !== null && parsed.buses.length === 2 && parseLiveBusResponse({ ok: true, route: '9500' }) === null && parseLiveBusResponse(null) === null);
+  check('5-12b 좌석 필드 없는 실시간 응답 → remainSeatCnt null (가짜 좌석 금지)', parsed !== null && parsed.buses.every((b) => b.remainSeatCnt === null));
+  const seatParsed = parseLiveBusResponse({
+    ok: true,
+    buses: [
+      { vehicleNo: '인천70바4559', nodeId: '', nodeOrd: 1, nodeName: '', lat: 37.5, lon: 127.0, remainSeatCnt: 32 },
+      { vehicleNo: '인천70바4560', nodeId: '', nodeOrd: 2, nodeName: '', lat: 37.5, lon: 127.0, remainSeatCnt: 0 },
+      { vehicleNo: '인천70바4561', nodeId: '', nodeOrd: 3, nodeName: '', lat: 37.5, lon: 127.0 },
+    ],
+  });
+  check(
+    '5-12c parseLiveBusResponse: remainSeatCnt 실제 값(32·0)만 숫자로 통과 · 없으면 null',
+    seatParsed !== null && seatParsed.buses[0].remainSeatCnt === 32 && seatParsed.buses[1].remainSeatCnt === 0 && seatParsed.buses[2].remainSeatCnt === null,
+    seatParsed ? JSON.stringify(seatParsed.buses.map((b) => b.remainSeatCnt)) : 'null',
+  );
+  check(
+    '5-12d parseRemainSeatCnt/seatBadgeText: 0 이상 정수만 인정 · 0은 만석 · 없으면 빈 문자열(추정 금지)',
+    parseRemainSeatCnt(32) === 32 && parseRemainSeatCnt('12') === 12 && parseRemainSeatCnt(0) === 0 &&
+      parseRemainSeatCnt(-1) === null && parseRemainSeatCnt(1.5) === null && parseRemainSeatCnt(null) === null && parseRemainSeatCnt(undefined) === null && parseRemainSeatCnt('') === null && parseRemainSeatCnt('abc') === null &&
+      seatBadgeText(32) === '32석' && seatBadgeText(0) === '만석' && seatBadgeText(null) === '' && seatBadgeText(undefined) === '' && seatBadgeText(-1) === '',
+    `${seatBadgeText(32)}|${seatBadgeText(0)}|${seatBadgeText(null)}`,
+  );
   // relayUrl 옵션 없이 localStorage 주소 사용
   setBisRelayUrl(RELAY);
   let storeUrlUsed = '';
@@ -802,6 +840,15 @@ try {
   check(
     '8-10 기존 배지 클래스 표현식 유지(기존 테스트 호환)',
     (page.match(/bus-badge\$\{isOwnBus\(bus, profile\?\.name, myCar\) \? ' mine' : ''\}/g) || []).length === 2,
+  );
+  // 정류장 차량 배지: 순번 표기 제거 · 실제 잔여좌석이 있을 때만 좌석 표시
+  check(
+    '8-11 정류장 차량 배지에서 순번(‘N번’) 표기 제거 + 잔여좌석(seatBadgeText)만 조건부 표시',
+    !/bus\.seq\s*\?\s*` · \$\{bus\.seq\}번`/.test(page) &&
+      !/\$\{bus\.seq\}번/.test(page) &&
+      (page.match(/const seatText = seatBadgeText\(bus\.remainSeatCnt\);/g) || []).length === 2 &&
+      (page.match(/\{seatText \? ` · \$\{seatText\}` : ''\}/g) || []).length === 2 &&
+      /remainSeatCnt\?: number \| null/.test(page),
   );
 } catch (e) {
   check('8-0 배선 검사', false, String(e));

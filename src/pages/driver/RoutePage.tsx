@@ -20,6 +20,7 @@ import {
   getBisRelayUrl,
   liveBusesToActive,
   mapBusesToNodes,
+  seatBadgeText,
   type LiveActiveBus,
   type LiveBusSnapshot,
   type MappedLiveBus,
@@ -119,8 +120,11 @@ function emptyVoiceLog(): VoiceLog {
   };
 }
 
-/** 정류장 배지·교행 감지에 쓰는 운행 차량 — source 'bis' 면 실시간 BIS(GPS) 위치 */
-type DisplayBus = ActiveBus & { source?: 'bis' | 'estimated' };
+/**
+ * 정류장 배지·교행 감지에 쓰는 운행 차량 — source 'bis' 면 실시간 BIS(GPS) 위치.
+ * remainSeatCnt 는 실시간 BIS 가 실제 잔여좌석을 줄 때만 숫자(시간표 추정 배차에는 없음 → null).
+ */
+type DisplayBus = ActiveBus & { source?: 'bis' | 'estimated'; remainSeatCnt?: number | null };
 
 interface StopRow {
   node: RouteStop;
@@ -345,9 +349,11 @@ export function RoutePage() {
     return map;
   }, [activeBuses, direction]);
 
+  // 정류장 배지 제목(툴팁): 차량번호 뒤 순번은 표시하지 않고, 실제 잔여좌석이 있을 때만 함께 보여 준다.
   const busBadgeTitle = (bus: DisplayBus) => {
+    const seat = seatBadgeText(bus.remainSeatCnt);
     if (bus.source === 'bis') {
-      const who = [bus.driver, bus.seq ? `${bus.seq}번` : '', bus.label].filter(Boolean).join(' · ');
+      const who = [bus.driver, bus.label, seat].filter(Boolean).join(' · ');
       return `실시간 BIS(GPS)${who ? ` · ${who}` : ''} · ${bus.direction === 'up' ? '상행' : '하행'}`;
     }
     return `${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`;
@@ -1130,16 +1136,19 @@ export function RoutePage() {
                   <div className="stop-main">
                     <div className="stop-name">
                       <span className="stop-name-text">{displayName}</span>
-                      {busList.map((bus) => (
-                        <span
-                          key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
-                          className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
-                          title={busBadgeTitle(bus)}
-                        >
-                          🚌 {bus.car}
-                          {bus.seq ? ` · ${bus.seq}번` : bus.driver ? ` · ${bus.driver}` : ''}
-                        </span>
-                      ))}
+                      {busList.map((bus) => {
+                        const seatText = seatBadgeText(bus.remainSeatCnt);
+                        return (
+                          <span
+                            key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
+                            className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
+                            title={busBadgeTitle(bus)}
+                          >
+                            🚌 {bus.car}
+                            {seatText ? ` · ${seatText}` : ''}
+                          </span>
+                        );
+                      })}
                     </div>
                     <div className="stop-meta">
                       정류소 {node.id} · 승하차 불가 경유 노드
@@ -1174,16 +1183,19 @@ export function RoutePage() {
                   <div className="stop-name">
                     {formatStopWithLane(node.name, getStopLane(route, node.id))}
                     {isNext && <span className="tag tag-neutral">다음</span>}
-                    {busList.map((bus) => (
-                      <span
-                        key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
-                        className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
-                        title={busBadgeTitle(bus)}
-                      >
-                        🚌 {bus.car}
-                        {bus.seq ? ` · ${bus.seq}번` : bus.driver ? ` · ${bus.driver}` : ''}
-                      </span>
-                    ))}
+                    {busList.map((bus) => {
+                      const seatText = seatBadgeText(bus.remainSeatCnt);
+                      return (
+                        <span
+                          key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
+                          className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
+                          title={busBadgeTitle(bus)}
+                        >
+                          🚌 {bus.car}
+                          {seatText ? ` · ${seatText}` : ''}
+                        </span>
+                      );
+                    })}
                   </div>
                   <div className="stop-meta">{metaParts.join(' · ')}</div>
                 </div>

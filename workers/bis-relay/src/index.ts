@@ -79,6 +79,8 @@ export interface RelayBus {
   nodeName: string;
   lat: number;
   lon: number;
+  /** 잔여좌석 수 — 업스트림 응답에 실제 좌석 필드가 있을 때만 숫자, 없으면 null */
+  remainSeatCnt: number | null;
 }
 
 export interface BusLocationsPayload {
@@ -193,6 +195,25 @@ function extractItems(items: unknown): unknown[] {
   return [];
 }
 
+/**
+ * 잔여좌석 수 필드 후보 이름(소문자 비교).
+ * TAGO 버스위치정보(BusLcInfo/GetRouteAcctoBusLcList) 응답에는 좌석 필드가 없어 보통 null 이 된다.
+ * 상위/인천 BIS 등 좌석을 주는 스키마가 붙으면 그대로 통과시킨다.
+ */
+const SEAT_FIELD_CANDIDATES = ['remainseatcnt', 'remainseat', 'remainseatcount', 'remain_seat_cnt', 'seatcnt'];
+
+/** 잔여좌석 수: 0 이상의 정수(숫자·숫자 문자열)만 인정, 없거나 잘못된 값이면 null (추정값 금지) */
+export function pickRemainSeatCnt(rec: Record<string, unknown>): number | null {
+  const keys = Object.keys(rec);
+  for (const name of SEAT_FIELD_CANDIDATES) {
+    const found = keys.find((k) => k.toLowerCase() === name);
+    if (!found) continue;
+    const n = toNumber(rec[found]);
+    if (n !== null && Number.isInteger(n) && n >= 0) return n;
+  }
+  return null;
+}
+
 function normalizeBusItem(raw: unknown): RelayBus | null {
   const rec = asRecord(raw);
   if (!rec) return null;
@@ -206,7 +227,7 @@ function normalizeBusItem(raw: unknown): RelayBus | null {
   if (nodeOrd === null || lat === null || lon === null) return null;
   // 0,0 같은 비정상 좌표는 버린다
   if (lat === 0 && lon === 0) return null;
-  return { vehicleNo, nodeId, nodeOrd, nodeName, lat, lon };
+  return { vehicleNo, nodeId, nodeOrd, nodeName, lat, lon, remainSeatCnt: pickRemainSeatCnt(rec) };
 }
 
 /**

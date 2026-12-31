@@ -93,6 +93,11 @@ export interface DispatchShiftDetail {
 export interface DispatchRouteDay {
   route: string;
   reserve: string;
+  /**
+   * 예비차량 중 원본에 '정비휴차'로 표시된 차량 (운행 불가 · 예: 1/1 9500번 4602·4585·4613).
+   * 원본에 표시가 없으면 생략한다. 화면에는 예비차 자체를 표시하지 않으므로(사용자 요청으로 제거) 데이터 보존용.
+   */
+  reserveOffDuty?: string[];
   offDuty: string[];
   notes: string[];
   shifts: Partial<Record<ShiftType, DispatchShiftDetail>>;
