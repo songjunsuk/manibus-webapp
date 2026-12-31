@@ -261,7 +261,27 @@ export function buildDispatchDay(
     (['오전', '오후'] as const).forEach((shift) => {
       const shiftRows = rows.filter((row) => row.route === route && row.shift === shift);
       if (shiftRows.length === 0) return;
-      rd.shifts[shift] = buildShiftDetail(shiftRows);
+      const detail = buildShiftDetail(shiftRows);
+      // 승무지시서 사진만 있어 회차 시각이 비어 있으면 기존(base) 시각을 그 행 순번에 맞춰 유지한다.
+      const baseDetail = baseRd?.shifts?.[shift];
+      const parsedHasTrips = shiftRows.some((row) => row.trips.length > 0);
+      if (!parsedHasTrips && baseDetail) {
+        detail.tripLabels = [...baseDetail.tripLabels];
+        detail.rows = detail.rows.map((row) => {
+          const baseRow = baseDetail.rows.find(
+            (item) => normalizeOrder(item.seq) === normalizeOrder(row.seq),
+          );
+          if (!baseRow) return row;
+          return {
+            ...row,
+            trips: baseRow.trips.map((trip) => ({ ...trip })),
+            t1: baseRow.t1,
+            t2: baseRow.t2,
+            t3: baseRow.t3 ?? '',
+          };
+        });
+      }
+      rd.shifts[shift] = detail;
     });
     // 휴무·대기 행은 고정 근무자 휴무 목록에 이름을 더한다 (기존 목록은 유지)
     const offRows = rows.filter((row) => row.route === route && row.shift === '휴무');
@@ -436,6 +456,12 @@ export interface DiffResult {
  * 바뀐 차량·기사명·회차 시각을 사람이 읽는 문장으로 돌려준다. (예: '차량 4585호 → 4516호')
  */
 export function diffDispatcherDay(baseDay: DispatchDay | undefined, rows: DayRowInput[]): DiffResult {
+  // 회차 시각까지 읽은 노선·근무 칸만 시각을 비교한다 (승무지시서 1장만 올린 경우 기존 시각 유지).
+  const parsedTripsScopes = new Set(
+    rows
+      .filter((row) => row.trips.some((trip) => Boolean(trip.start || trip.end)))
+      .map((row) => `${row.route}|${row.shift}`),
+  );
   const items: DiffItem[] = rows.map((row) => {
     if (row.shift !== '오전' && row.shift !== '오후') {
       return { row, status: baseDay ? 'same' : 'new', changes: [], excluded: false };
@@ -452,9 +478,10 @@ export function diffDispatcherDay(baseDay: DispatchDay | undefined, rows: DayRow
     if (baseRow.driver.trim() !== row.driverName.trim()) {
       changes.push(`기사 ${baseRow.driver} → ${row.driverName}`);
     }
-    const oldTrips = boardTripsOf(baseDay, row.route, shift, baseRow);
+    const hasParsedTrips = parsedTripsScopes.has(`${row.route}|${shift}`);
+    const oldTrips = hasParsedTrips ? boardTripsOf(baseDay, row.route, shift, baseRow) : [];
     const oldByLabel = new Map(oldTrips.map((trip) => [trip.label, trip]));
-    const newByLabel = new Map(row.trips.map((trip) => [trip.label, trip]));
+    const newByLabel = new Map((hasParsedTrips ? row.trips : []).map((trip) => [trip.label, trip]));
     const labels = Array.from(new Set([...oldByLabel.keys(), ...newByLabel.keys()])).sort(
       (a, b) => tripNumber(a) - tripNumber(b),
     );

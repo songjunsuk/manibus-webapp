@@ -147,6 +147,19 @@ check('6-2 기존 고정 휴무 유지', rebuilt.routes['9500번'].offDuty.inclu
 check('6-3 판독에 없는 9500 오후·다른 노선은 기존 유지', rebuilt.routes['9500번'].shifts['오후'].rows.length === baseDay.routes['9500번'].shifts['오후'].rows.length && rebuilt.routes['1000번'].shifts['오전'].rows.length === baseDay.routes['1000번'].shifts['오전'].rows.length);
 check('6-4 새 날짜(base 없음)도 배차표 생성', (() => { const day = buildDispatchDay('2027-02-01', addedRows, undefined); return day.key === '2027-02-01' && day.routes['9500번'].shifts['오전'].rows.length === 11 && day.label === '2/1'; })());
 
+// ── 6-1. 승무지시서 1장(시각 없음)만 판독: 차량·기사만 반영, 기존 시각 유지 ──
+const rosterOnly = clone(jan1Rows).map((row) => ({
+  ...row,
+  car: row.order === '01' ? '9999' : row.car,
+  trips: [],
+}));
+const rosterDiff = diffDispatcherDay(baseDay, rosterOnly);
+check('6-5 시각 없는 사진: 시각 삭제로 표시하지 않음', rosterDiff.items.every((item) => !item.changes.some((text) => text.includes('삭제'))), rosterDiff.items.flatMap((item) => item.changes).join(' | '));
+check('6-6 시각 없는 사진: 차량 변경만 감지', rosterDiff.counts.changed === 1 && rosterDiff.items[0].changes.some((text) => text.includes('9999호')));
+const rosterDay = buildDispatchDay('2027-01-01', rosterOnly, baseDay);
+const rosterRow01 = rosterDay.routes['9500번'].shifts['오전'].rows.find((row) => row.seq === '01');
+check('6-7 시각 없는 사진: 기존 시각 유지', rosterRow01?.car === '9999' && rosterRow01?.trips[0].start === '05:00' && rosterDay.routes['9500번'].shifts['오전'].tripLabels.length === 2, JSON.stringify(rosterRow01?.trips?.[0]));
+
 // ── 7. DispatchData 병합 + 기사 myDates ─────────────────────
 const seedClone = clone(SEED_DISPATCH);
 const merged = applyDayRowOverrides(seedClone, { '2027-01-01': changedRows }, '송준석');
@@ -212,7 +225,7 @@ check('9-7 Edge Function: JSON 스키마·빈 결과 가드', fnSrc.includes('re
 check('9-8 supabaseStore: invoke·replaceDispatchDay 구현', storeSrc.includes("invoke('parse-dispatch-image'") && storeSrc.includes('replaceDispatchDay') && storeSrc.includes("from('dispatches').delete().eq('service_date'"));
 const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('9-9 기사 홈 다가오는 마감 일정 칸 삭제', !dispatchPageSrc.includes('다가오는 마감 일정'));
-check('9-10 서비스워커 캐시 v16', swSrc.includes("manibus-shell-v16"));
+check('9-10 서비스워커 캐시 v17', swSrc.includes("manibus-shell-v17"));
 
 rmSync(tempDir, { recursive: true, force: true });
 
