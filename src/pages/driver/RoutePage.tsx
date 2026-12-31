@@ -27,6 +27,15 @@ import {
   type NavVoiceStop,
   type StopVoiceLog,
 } from '../../lib/voice';
+import {
+  buildOncomingAnnouncement,
+  findOncomingBus,
+  isOwnBus,
+  loadOncomingEnabled,
+  oncomingChipText,
+  saveOncomingEnabled,
+  type OncomingBus,
+} from '../../lib/oncoming';
 import { formatStopWithLane, getStopLane } from '../../data/stopLanes';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
 import {
@@ -67,6 +76,8 @@ interface VoiceLog extends StopVoiceLog {
   announced: Set<string>;
   /** 종점 도착 안내까지 끝났는지 */
   finished: boolean;
+  /** 반대편 교행 안내: 이미 안내한 (날짜|차량번호|회차) 키 */
+  oncoming: Set<string>;
 }
 
 function emptyVoiceLog(): VoiceLog {
@@ -74,6 +85,7 @@ function emptyVoiceLog(): VoiceLog {
     ...createStopVoiceLog(),
     announced: new Set<string>(),
     finished: false,
+    oncoming: new Set<string>(),
   };
 }
 
@@ -103,6 +115,7 @@ export function RoutePage() {
   const [voiceOn, setVoiceOn] = useState<boolean>(() => loadVoiceEnabled());
   const [turnsOn, setTurnsOn] = useState<boolean>(() => loadTurnsEnabled());
   const [camerasOn, setCamerasOn] = useState<boolean>(() => loadCamerasEnabled());
+  const [oncomingOn, setOncomingOn] = useState<boolean>(() => loadOncomingEnabled());
   const speechSupported = isSpeechSupported();
   // 사전 생성 턴바이트턴 경로 · 고정식 단속카메라 JSON (정적 파일, 1회 로드)
   const [navRoute, setNavRoute] = useState<NavRouteData | null>(null);
@@ -204,6 +217,11 @@ export function RoutePage() {
   const prevKeyStr = toDateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1));
   const todayDay = dispatchDates.find((d) => d.key === todayKeyStr);
   const prevDay = dispatchDates.find((d) => d.key === prevKeyStr);
+  const driverToday = (snapshot?.dispatch.myDates ?? []).find((d) => d.key === todayKeyStr);
+  // 내 차량번호 — 오늘 배차 차량 우선, 휴무·미배차면 고정차 (교행 대상에서 본인 차량 제외용)
+  const myCar =
+    (driverToday && driverToday.car && driverToday.car !== '-' ? driverToday.car : profile?.fixed_car) ??
+    '';
   const todayTrips = useMemo(() => collectRouteTrips(todayDay, route), [todayDay, route]);
   const prevTrips = useMemo(() => collectRouteTrips(prevDay, route), [prevDay, route]);
 
@@ -295,8 +313,34 @@ export function RoutePage() {
   const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
   const sourceNote = NAV_SOURCE_NOTE(cameraData?.dataDate ?? null);
 
+  // ===== 반대편 교행 차량 (실시간 GPS 내비 중 · 4개 노선 공통) =====
+  // 같은 노선의 반대 방향 차량을 배차표 기준 추정 위치로 계산해 내 앞쪽 1km 이내일 때만 고른다.
+  // 본인 차량·본인 이름은 제외하고, 토글 OFF 이면 계산하지 않는다.
+  const oncomingBus = useMemo<OncomingBus | null>(() => {
+    if (!oncomingOn || progress.mode !== 'gps' || !progress.position) return null;
+    return findOncomingBus({
+      direction,
+      position: progress.position,
+      buses: activeBuses,
+      upStops: data.upStops,
+      downStops: data.downStops,
+      myPolyline: navRoute?.polyline ?? null,
+      myName: profile?.name ?? '',
+      myCar,
+    });
+  }, [
+    oncomingOn,
+    progress.mode,
+    progress.position,
+    direction,
+    activeBuses,
+    data,
+    navRoute,
+    profile?.name,
+    myCar,
+  ]);
+
   // ===== 9500번 양재꽃시장 회차 감지 (GPS 회차지 350m 이내 · 시간 기준 복귀 구간) =====
-  const driverToday = (snapshot?.dispatch.myDates ?? []).find((d) => d.key === todayKeyStr);
   const turnaroundTrips =
     route === TURNAROUND_ROUTE
       ? getDriverTurnaroundTrips(todayDay, route, driverToday?.type, profile?.name ?? '')
@@ -471,6 +515,13 @@ export function RoutePage() {
     if (!next) cancelSpeech();
   };
 
+  const toggleOncoming = () => {
+    const next = !oncomingOn;
+    setOncomingOn(next);
+    saveOncomingEnabled(next);
+    if (!next) cancelSpeech();
+  };
+
   // 화면을 떠나면 진행 중인 음성 안내를 멈춘다.
   useEffect(() => () => cancelSpeech(), []);
 
@@ -528,12 +579,24 @@ export function RoutePage() {
     const cameraMessages = guidance.filter((t) => t.kind === 'camera').map((t) => t.text);
     const turnMessages = guidance.filter((t) => t.kind === 'turn').map((t) => t.text);
 
-    // 우선순위: 단속카메라 → 회전 → 정류장(도착 안내 포함) · 짧은 큐(최대 3개)
+    // 5) 반대편 교행 차량 안내 (토글 ON · 내 앞쪽 1km 이내 · 한 번 만날 때 1회)
+    //    우선순위: 단속카메라 → 회전 → 교행 → 정류장(도착 안내 포함)
+    const oncomingNote = oncomingOn
+      ? buildOncomingAnnouncement(oncomingBus, todayKeyStr, log.oncoming)
+      : null;
+    const oncomingMessages = oncomingNote ? [oncomingNote.text] : [];
     const stopMessages = arrivedNow
       ? [...stageMessages, ...(nextMessage ? [nextMessage] : [])]
       : [...(nextMessage ? [nextMessage] : []), ...stageMessages];
-    const queue = [...cameraMessages, ...turnMessages, ...stopMessages];
-    queue.slice(0, 3).forEach((text, i) => speakKorean(text, i === 0));
+    const queue = [
+      ...cameraMessages,
+      ...turnMessages,
+      ...oncomingMessages,
+      ...stopMessages,
+    ].slice(0, 3);
+    // 실제로 음성 큐에 들어간 경우에만 안내 완료로 기록한다 (한 번 만날 때 딱 1번)
+    if (oncomingNote && queue.includes(oncomingNote.text)) log.oncoming.add(oncomingNote.key);
+    queue.forEach((text, i) => speakKorean(text, i === 0));
   }, [
     progress,
     voiceOn,
@@ -544,6 +607,9 @@ export function RoutePage() {
     cameraData,
     turnsOn,
     camerasOn,
+    oncomingOn,
+    oncomingBus,
+    todayKeyStr,
   ]);
 
   return (
@@ -597,6 +663,17 @@ export function RoutePage() {
                   </div>
                 </div>
                 <div className="nav-current-line">현재 {stopLabel(currentStop) || '-'}</div>
+                {oncomingBus && (
+                  <div
+                    className="nav-oncoming-chip"
+                    role="status"
+                    aria-live="polite"
+                    title="배차 시간표 기준 위치 추정 · 실시간 BIS 연동 전"
+                  >
+                    <span className="nav-oncoming-text">{oncomingChipText(oncomingBus)}</span>
+                    <span className="tag tag-neutral nav-oncoming-badge">추정</span>
+                  </div>
+                )}
                 {(cameraInfo || turnInfo) && (
                   <div className="nav-guide-card" role="status" aria-live="polite">
                     {cameraInfo && (
@@ -719,6 +796,15 @@ export function RoutePage() {
             aria-label={`단속카메라 안내 ${camerasOn ? 'ON' : 'OFF'}`}
           >
             📷 카메라
+          </button>
+          <button
+            type="button"
+            className={`btn btn-fill nav-toggle-btn${oncomingOn ? ' on' : ''}`}
+            onClick={toggleOncoming}
+            aria-pressed={oncomingOn}
+            aria-label={`반대편 교행 안내 ${oncomingOn ? 'ON' : 'OFF'}`}
+          >
+            🤝 교행
           </button>
         </div>
 
@@ -852,7 +938,7 @@ export function RoutePage() {
                       {busList.map((bus) => (
                         <span
                           key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
-                          className="tag bus-badge"
+                          className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
                           title={`${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`}
                         >
                           🚌 {bus.car} · {bus.seq}번
@@ -878,7 +964,7 @@ export function RoutePage() {
             return (
               <a
                 key={`${direction}-${node.seq}-${node.id}`}
-                className={`stop-row stop-link${isCurrent ? ' current' : ''}${isPassed ? ' passed' : ''}`}
+                className={`stop-row stop-link${isPassed ? ' passed' : ''}`}
                 href={stopUrl}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -891,12 +977,11 @@ export function RoutePage() {
                 <div className="stop-main">
                   <div className="stop-name">
                     {formatStopWithLane(node.name, getStopLane(route, node.id))}
-                    {isCurrent && <span className="tag tag-red">현재</span>}
                     {isNext && <span className="tag tag-neutral">다음</span>}
                     {busList.map((bus) => (
                       <span
                         key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
-                        className="tag bus-badge"
+                        className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
                         title={`${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`}
                       >
                         🚌 {bus.car} · {bus.seq}번
