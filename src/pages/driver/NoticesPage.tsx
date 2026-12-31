@@ -1,10 +1,14 @@
 import { Icon } from '../../components/Icons';
+import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
 import { ddayLabel, todayKey } from '../../lib/date';
 import { noticeContent, noticeMeta } from '../../lib/notice';
 
 export function NoticesPage() {
   const { snapshot, checks, toggleCheck } = useApp();
+  // 목록이 끝없이 쌓이지 않게 앞 5건 + 더보기/접기
+  const deadlineShow = useShowMore(snapshot?.deadlines.length ?? 0);
+  const noticeShow = useShowMore(snapshot?.notices.length ?? 0);
 
   if (!snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
@@ -22,7 +26,7 @@ export function NoticesPage() {
         {snapshot.deadlines.length === 0 ? (
           <p className="empty-msg">등록된 마감 일정이 없어요.</p>
         ) : (
-          snapshot.deadlines.map((dl) => {
+          snapshot.deadlines.slice(0, deadlineShow.shown).map((dl) => {
           const done = Boolean(checks[dl.id]);
           const label = ddayLabel(dl.due, today);
           const urgent = label === 'D-DAY' || label === 'D-1';
@@ -50,6 +54,12 @@ export function NoticesPage() {
           );
         })
         )}
+        <ShowMoreButton
+          open={deadlineShow.open}
+          hidden={deadlineShow.hidden}
+          hasMore={deadlineShow.hasMore}
+          onToggle={deadlineShow.toggle}
+        />
       </section>
 
       <section className="card">
@@ -60,7 +70,7 @@ export function NoticesPage() {
         {snapshot.notices.length === 0 ? (
           <p className="empty-msg">등록된 공지가 없어요.</p>
         ) : (
-          snapshot.notices.map((notice) => (
+          snapshot.notices.slice(0, noticeShow.shown).map((notice) => (
             <div className="list-row" key={notice.id}>
               <div className="row-main">
                 <div className="row-title notice-content">{noticeContent(notice)}</div>
@@ -69,6 +79,12 @@ export function NoticesPage() {
             </div>
           ))
         )}
+        <ShowMoreButton
+          open={noticeShow.open}
+          hidden={noticeShow.hidden}
+          hasMore={noticeShow.hasMore}
+          onToggle={noticeShow.toggle}
+        />
       </section>
     </>
   );

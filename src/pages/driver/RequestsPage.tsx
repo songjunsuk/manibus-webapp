@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { MonthCalendar } from '../../components/MonthCalendar';
 import { MyOffCalendarCard } from '../../components/MyOffCalendarCard';
 import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
+import { LIST_PREVIEW_COUNT, ShowMoreButton } from '../../components/ShowMore';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { daysUntilKey, LEAVE_CANCEL_MIN_DAYS, parseDateKey, todayKey } from '../../lib/date';
@@ -40,6 +41,9 @@ export function RequestsPage() {
   const [zoomPhoto, setZoomPhoto] = useState<ZoomPhoto | null>(null);
   const [cancelingLeaveId, setCancelingLeaveId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // 내 신청 내역 · 정비 요청 목록이 끝없이 쌓이지 않게 앞 5건 + 더보기/접기
+  const [showAllLeaves, setShowAllLeaves] = useState(false);
+  const [showAllMaint, setShowAllMaint] = useState(false);
 
   if (!profile || !snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
@@ -311,7 +315,7 @@ export function RequestsPage() {
             {myLeaves.length === 0 ? (
               <p className="empty-msg">아직 신청한 내역이 없어요.</p>
             ) : (
-              myLeaves.map((item) => {
+              myLeaves.slice(0, showAllLeaves ? myLeaves.length : LIST_PREVIEW_COUNT).map((item) => {
                 const canCancelStatus = item.status === '대기' || item.status === '승인';
                 const remainingDays = daysUntilKey(item.date, today);
                 const cancellable = canCancelStatus && remainingDays >= LEAVE_CANCEL_MIN_DAYS;
@@ -375,6 +379,12 @@ export function RequestsPage() {
                 );
               })
             )}
+            <ShowMoreButton
+              open={showAllLeaves}
+              hidden={Math.max(0, myLeaves.length - LIST_PREVIEW_COUNT)}
+              hasMore={myLeaves.length > LIST_PREVIEW_COUNT}
+              onToggle={() => setShowAllLeaves((value) => !value)}
+            />
           </section>
         </>
       ) : (
@@ -486,7 +496,7 @@ export function RequestsPage() {
             {myMaintenance.length === 0 ? (
               <p className="empty-msg">접수한 정비 요청이 없어요.</p>
             ) : (
-              myMaintenance.map((item) => {
+              myMaintenance.slice(0, showAllMaint ? myMaintenance.length : LIST_PREVIEW_COUNT).map((item) => {
                 const metaLines = [`${item.note} (${item.date})`];
                 if (item.replace_car && item.status !== '완료') {
                   metaLines.push(`대차 배정: ${item.replace_car}`);
@@ -524,6 +534,12 @@ export function RequestsPage() {
                 );
               })
             )}
+            <ShowMoreButton
+              open={showAllMaint}
+              hidden={Math.max(0, myMaintenance.length - LIST_PREVIEW_COUNT)}
+              hasMore={myMaintenance.length > LIST_PREVIEW_COUNT}
+              onToggle={() => setShowAllMaint((value) => !value)}
+            />
           </section>
         </>
       )}

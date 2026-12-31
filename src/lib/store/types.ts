@@ -8,6 +8,7 @@ import type {
   MaintenanceRequest,
   MaintStatus,
   Notice,
+  PersonalNotice,
   Profile,
   PushSubscriptionPayload,
 } from '../../types';
@@ -21,6 +22,8 @@ export interface AppSnapshot {
   leaves: LeaveRequest[];
   maintenance: MaintenanceRequest[];
   notices: Notice[];
+  /** 개별 기사 공지 — 관리자는 전체, 기사는 본인 것만 (RLS + 클라이언트 필터) */
+  personalNotices: PersonalNotice[];
   deadlines: Deadline[];
   /** 관리자가 올린 수정 배차표 이미지 (localStorage 보관) */
   amendedDispatches: AmendedDispatch[];
@@ -65,6 +68,17 @@ export interface CreateNoticeInput {
   body: string;
 }
 
+export interface CreatePersonalNoticeInput {
+  driver_id: string;
+  driver_name: string;
+  /** 구분 (예: '블랙박스 제출' · '사무실 방문' · '서류 제출' · '기타' → '개별 공지') */
+  category: string;
+  title: string;
+  body: string;
+  /** 보낸 사람 표시 (기본 '관리자') */
+  created_by?: string;
+}
+
 /**
  * 로컬(데모) 저장소와 Supabase 저장소가 공유하는 인터페이스.
  * - `local`: localStorage 기반 즉시 실행 (환경변수 없이 데모)
@@ -100,6 +114,14 @@ export interface ManibusStore {
   createNotice(input: CreateNoticeInput): Promise<void>;
   updateNotice(id: string, input: CreateNoticeInput): Promise<void>;
   deleteNotice(id: string): Promise<void>;
+
+  // 개별 기사 공지 (1:1 공지 + 읽음 확인)
+  createPersonalNotice(input: CreatePersonalNoticeInput): Promise<void>;
+  deletePersonalNotice(id: string): Promise<void>;
+  /** 기사 본인이 '확인했어요' → read_at 기록 (RLS 대신 RPC mark_personal_notice_read) */
+  markPersonalNoticeRead(id: string): Promise<void>;
+  /** 관리자 개별 공지 발송용 기사 목록 (Supabase 모드는 실제 profiles UUID) */
+  listDriverProfiles(): Promise<Profile[]>;
 
   // 수정 배차표 이미지 (관리자 업로드 · localStorage 보관)
   addAmendedDispatch(input: { date: string; memo: string; images: string[]; created_by?: string }): Promise<void>;

@@ -134,6 +134,23 @@ create table if not exists public.notices (
   created_at timestamptz not null default now()
 );
 
+-- 6-1) 개별 기사 공지 (1:1 개인 공지 + 읽음 확인) ----------
+-- 특정 기사 1명에게만 보이는 공지. read_at 이 null 이면 미확인, 시각이 있으면 '확인 완료'.
+create table if not exists public.personal_notices (
+  id uuid primary key default gen_random_uuid(),
+  driver_id uuid not null references public.profiles (id) on delete cascade,
+  driver_name text not null,
+  category text not null default '개별 공지',   -- 예: '블랙박스 제출', '사무실 방문', '서류 제출', '개별 공지'
+  title text not null,
+  body text not null,
+  created_by text not null default '관리자',
+  created_at timestamptz not null default now(),
+  read_at timestamptz                            -- null = 미확인
+);
+
+create index if not exists personal_notices_driver_idx on public.personal_notices (driver_id, created_at desc);
+create index if not exists personal_notices_created_idx on public.personal_notices (created_at desc);
+
 -- 7) 교육·행정 마감 일정 -------------------------------------
 create table if not exists public.deadlines (
   id uuid primary key default gen_random_uuid(),
@@ -272,9 +289,24 @@ as $$
      and driver_id = auth.uid();
 $$;
 
+-- 기사님이 '확인했어요' 를 탭했을 때 본인 개별 공지만 읽음 처리 (RLS 우회 대신 전용 함수)
+create or replace function public.mark_personal_notice_read(p_id uuid)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.personal_notices
+     set read_at = now()
+   where id = p_id
+     and driver_id = auth.uid()
+     and read_at is null;
+$$;
+
 grant execute on function public.resolve_login_email(text) to anon, authenticated;
 grant execute on function public.mark_password_changed() to authenticated;
 grant execute on function public.mark_maintenance_read(uuid) to authenticated;
+grant execute on function public.mark_personal_notice_read(uuid) to authenticated;
 
 -- ============================================================
 -- 기본 데이터
@@ -300,6 +332,7 @@ alter table public.closed_dates enable row level security;
 alter table public.leave_requests enable row level security;
 alter table public.maintenance_requests enable row level security;
 alter table public.notices enable row level security;
+alter table public.personal_notices enable row level security;
 alter table public.deadlines enable row level security;
 alter table public.push_subscriptions enable row level security;
 
@@ -370,6 +403,29 @@ create policy "deadlines_admin_write" on public.deadlines
   for all to authenticated
   using (public.is_admin())
   with check (public.is_admin());
+
+-- personal_notices: 관리자는 전체, 기사는 본인 것만 조회. 쓰기는 관리자만.
+-- (기사 본인의 '확인했어요' 읽음 처리는 mark_personal_notice_read() RPC 로 한다)
+drop policy if exists "personal_notices_select_admin_or_driver" on public.personal_notices;
+create policy "personal_notices_select_admin_or_driver" on public.personal_notices
+  for select to authenticated
+  using (public.is_admin() or driver_id = auth.uid());
+
+drop policy if exists "personal_notices_insert_admin" on public.personal_notices;
+create policy "personal_notices_insert_admin" on public.personal_notices
+  for insert to authenticated
+  with check (public.is_admin());
+
+drop policy if exists "personal_notices_update_admin_or_driver" on public.personal_notices;
+create policy "personal_notices_update_admin_or_driver" on public.personal_notices
+  for update to authenticated
+  using (public.is_admin() or driver_id = auth.uid())
+  with check (public.is_admin() or driver_id = auth.uid());
+
+drop policy if exists "personal_notices_delete_admin" on public.personal_notices;
+create policy "personal_notices_delete_admin" on public.personal_notices
+  for delete to authenticated
+  using (public.is_admin());
 
 -- leave_requests: 본인 것만 조회/신청, 승인·반려는 관리자
 drop policy if exists "leave_select_own_or_admin" on public.leave_requests;
@@ -451,6 +507,7 @@ begin
     'maintenance_requests',
     'closed_dates',
     'notices',
+    'personal_notices',
     'dispatches',
     'route_reserves',
     'deadlines'

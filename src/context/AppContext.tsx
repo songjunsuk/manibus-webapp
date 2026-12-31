@@ -17,8 +17,10 @@ import {
 import {
   ensureNotificationPermission,
   getVapidPublicKey,
+  notificationSupport,
   showLocalNotification,
   subscribeWebPush,
+  type NotificationPermissionState,
 } from '../lib/notifications';
 import { getStore, storeMode } from '../lib/store';
 import type { AppSnapshot, ManibusStore, StoreMode } from '../lib/store/types';
@@ -27,6 +29,23 @@ import type { Profile } from '../types';
 export interface AlarmPrefs {
   enabled: boolean;
   leadMinutes: number;
+}
+
+/** 휴대폰 푸시 알림(Web Push 구독) 상태 — 내 정보 모달의 '🔔 휴대폰 알림 켜기' 버튼용 */
+export interface PushState {
+  supported: boolean;
+  permission: NotificationPermissionState;
+  subscribed: boolean;
+}
+
+function pushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  );
 }
 
 interface AppContextValue {
@@ -43,6 +62,11 @@ interface AppContextValue {
   toggleCheck: (deadlineId: string) => void;
   alarm: AlarmPrefs;
   setAlarmEnabled: (enabled: boolean) => Promise<void>;
+  /** 휴대폰 푸시 알림(Web Push) 상태와 원탭 켜기 */
+  push: PushState;
+  pushBusy: boolean;
+  refreshPushState: () => Promise<void>;
+  enablePush: () => Promise<void>;
   notify: (message: string) => void;
 }
 
@@ -82,6 +106,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [checks, setChecks] = useState<Record<string, boolean>>({});
   const [alarm, setAlarm] = useState<AlarmPrefs>(DEFAULT_ALARM);
+  const [push, setPush] = useState<PushState>({
+    supported: false,
+    permission: 'default',
+    subscribed: false,
+  });
+  const [pushBusy, setPushBusy] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef<number | null>(null);
 
@@ -218,8 +248,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const setAlarmEnabled = useCallback(
-    async (enabled: boolean) => {
-      if (!profile) return;
+    async (enabled: boolean) => {      if (!profile) return;
       if (!enabled) {
         const off: AlarmPrefs = { ...alarm, enabled: false };
         setAlarm(off);
@@ -255,6 +284,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               alarm_enabled: true,
               lead_minutes: on.leadMinutes,
             });
+            setPush({ supported: true, permission: 'granted', subscribed: true });
             notify(
               `${alarmTitle}이 켜졌어요. 앱을 닫아도 백그라운드 푸시로 알려드려요.`,
             );
@@ -272,6 +302,74 @@ export function AppProvider({ children }: { children: ReactNode }) {
     },
     [alarm, notify, profile, store],
   );
+
+  // 휴대폰 푸시 알림(Web Push) 구독 상태 확인
+  const refreshPushState = useCallback(async () => {
+    const permission = notificationSupport();
+    if (!pushSupported()) {
+      setPush({ supported: false, permission, subscribed: false });
+      return;
+    }
+    let subscribed = false;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration();
+      const sub = reg ? await reg.pushManager.getSubscription() : null;
+      subscribed = Boolean(sub);
+    } catch {
+      subscribed = false;
+    }
+    setPush({ supported: true, permission, subscribed });
+  }, []);
+
+  useEffect(() => {
+    if (profile) void refreshPushState();
+  }, [profile, refreshPushState]);
+
+  // '🔔 휴대폰 알림 켜기' 원탭: 권한 허용 → pushManager.subscribe → push_subscriptions 저장
+  const enablePush = useCallback(async () => {
+    if (!profile) return;
+    if (!pushSupported()) {
+      notify('이 브라우저는 휴대폰 알림을 지원하지 않아요.');
+      return;
+    }
+    const vapidKey = getVapidPublicKey();
+    if (!vapidKey) {
+      notify('푸시 알림 설정이 아직 준비되지 않았어요.');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const permission = await ensureNotificationPermission();
+      if (permission === 'denied') {
+        notify(
+          '알림 권한이 차단되어 있어요. 주소창의 사이트 설정에서 알림을 허용해 주세요.',
+        );
+        await refreshPushState();
+        return;
+      }
+      if (permission !== 'granted') {
+        notify('알림 권한을 허용해야 휴대폰 알림이 와요.');
+        return;
+      }
+      const payload = await subscribeWebPush(vapidKey);
+      if (!payload) {
+        notify('푸시 구독에 실패했어요. 잠시 후 다시 시도해 주세요.');
+        await refreshPushState();
+        return;
+      }
+      await store.savePushSubscription(profile.id, {
+        ...payload,
+        alarm_enabled: true,
+        lead_minutes: alarm.leadMinutes,
+      });
+      setPush({ supported: true, permission: 'granted', subscribed: true });
+      notify('휴대폰 알림이 켜졌어요. 앱을 닫아도 개별 공지·출발 알림이 와요.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '휴대폰 알림을 켜지 못했어요.');
+    } finally {
+      setPushBusy(false);
+    }
+  }, [alarm.leadMinutes, notify, profile, refreshPushState, store]);
 
   // 앱이 열려 있는 동안 회차별 "부평·양재 출발 10분 전" 로컬 알림 예약 (7일 이내 배차)
   // 각 회차의 기점(부평) 출발 10분 전 + 회차지(양재) 출발 10분 전을 모두 예약하고,
@@ -322,6 +420,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleCheck,
       alarm,
       setAlarmEnabled,
+      push,
+      pushBusy,
+      refreshPushState,
+      enablePush,
       notify,
     }),
     [
@@ -337,6 +439,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleCheck,
       alarm,
       setAlarmEnabled,
+      push,
+      pushBusy,
+      refreshPushState,
+      enablePush,
       notify,
     ],
   );

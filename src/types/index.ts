@@ -175,6 +175,25 @@ export interface Notice {
   category?: string;
 }
 
+/**
+ * 개별 기사 공지 (관리자 → 특정 기사 1명에게만 보이는 1:1 공지 · 읽음 확인).
+ * DB: public.personal_notices · read_at 이 null 이면 미확인.
+ */
+export interface PersonalNotice {
+  id: string;
+  driver_id: string;
+  driver_name: string;
+  /** 구분 (예: '블랙박스 제출', '사무실 방문', '서류 제출', '개별 공지') */
+  category: string;
+  title: string;
+  body: string;
+  /** 보낸 사람 (예: '관리자' · '관리자 송준석') */
+  created_by: string;
+  created_at: string;
+  /** null 이면 미확인, 시각이 있으면 기사님이 '확인했어요'를 누른 시각 */
+  read_at: string | null;
+}
+
 /** 관리자가 직접 올린 수정 배차표 이미지 (Canvas 리사이즈·JPEG 압축 Data URL) */
 export interface AmendedDispatch {
   id: string;

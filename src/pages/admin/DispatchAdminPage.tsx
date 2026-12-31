@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AmendedDispatchModal } from '../../components/AmendedDispatchModal';
 import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
+import { DispatchHistoryList } from '../../components/DispatchHistoryList';
+import { PersonalNoticeAdminCard } from '../../components/PersonalNoticeAdminCard';
+import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
-import { formatShortDateTime, shortLabel, toDateKey } from '../../lib/date';
+import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
+import { searchDispatchHistory } from '../../lib/dispatchSearch';
 import { compressImageFile } from '../../lib/image';
 import { noticeContent, noticeMeta } from '../../lib/notice';
 import { ROUTE_NAMES, type AmendedDispatch, type Notice } from '../../types';
@@ -11,10 +15,14 @@ export function DispatchAdminPage() {
   const { profile, snapshot, store, refresh, notify } = useApp();
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
-  const [selectedDate, setSelectedDate] = useState('');
+  // 배차 현황 날짜: 어제·오늘·내일·모레 4칸 + '다른 날짜' 달력 선택 (기본 = 오늘)
+  const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
+  const [dateTouched, setDateTouched] = useState(false);
   const [routeFilter, setRouteFilter] = useState('전체');
   const [query, setQuery] = useState('');
-  // 최근 공지 인라인 수정/삭제 (window.confirm 금지: 인라인 확인 버튼 사용)
+  // 검색어가 있을 때 전체 날짜 이력 검색을 강제로 켜는 토글 (기본: 날짜를 고르지 않았으면 전체 날짜 자동 검색)
+  const [searchAllDates, setSearchAllDates] = useState(false);
+  // 최근 공지 인라인 수정/삭제 (window.confirm 금지: 인라인 저장 버튼 사용)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editBody, setEditBody] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -35,12 +43,50 @@ export function DispatchAdminPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const dates = snapshot ? Object.keys(snapshot.dispatch.byDate).sort() : [];
+  // 목록이 끝없이 쌓이지 않게 앞 5건만 보여 주고 '더보기/접기'
+  const amendedShow = useShowMore(snapshot?.amendedDispatches.length ?? 0);
+  const noticeAdminShow = useShowMore(snapshot?.notices.length ?? 0);
 
+  // 처음 한 번만: 오늘 배차가 없으면 오늘과 가장 가까운 배차 날짜를 기본으로
   useEffect(() => {
-    if (dates.length === 0) return;
-    if (selectedDate && dates.includes(selectedDate)) return;
-    setSelectedDate(dates[dates.length - 1]);
-  }, [dates, selectedDate]);
+    if (dateTouched || dates.length === 0) return;
+    if (dates.includes(selectedDate)) return;
+    const todayMs = Date.parse(`${todayKey()}T00:00:00`);
+    let best = dates[0];
+    let bestDiff = Number.POSITIVE_INFINITY;
+    for (const key of dates) {
+      const diff = Math.abs(Date.parse(`${key}T00:00:00`) - todayMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = key;
+      }
+    }
+    setSelectedDate(best);
+  }, [dates, dateTouched, selectedDate]);
+
+  // 어제·오늘·내일·모레 4칸 (byDate 에 없는 날짜도 선택 가능 — 선택 시 빈 안내)
+  const nowDateObj = new Date();
+  const dayChips = [
+    { delta: -1, rel: '어제' },
+    { delta: 0, rel: '오늘' },
+    { delta: 1, rel: '내일' },
+    { delta: 2, rel: '모레' },
+  ].map(({ delta, rel }) => {
+    const key = toDateKey(
+      new Date(nowDateObj.getFullYear(), nowDateObj.getMonth(), nowDateObj.getDate() + delta),
+    );
+    return {
+      key,
+      rel,
+      label: `${rel} ${shortLabel(key)}`,
+      hasBoard: dates.includes(key),
+    };
+  });
+  const pickDate = (key: string) => {
+    if (!key) return;
+    setDateTouched(true);
+    setSelectedDate(key);
+  };
 
   if (!snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
@@ -174,9 +220,17 @@ export function DispatchAdminPage() {
     : undefined;
   const totalRows = countDayRows(dayBoard, routeOrder);
   const matchedRows = countMatchedRows(dayBoard, routeOrder, routeFilter, query);
+  // 검색 모드: 검색어가 있으면 (전체 날짜 토글 ON 또는 날짜를 지정하지 않은 경우) 저장된 전 날짜 이력에서 찾는다.
+  const trimmedQuery = query.trim();
+  const searchAllActive = trimmedQuery !== '' && (searchAllDates || !dateTouched);
+  const historyHits = searchAllActive
+    ? searchDispatchHistory(snapshot.dispatch, trimmedQuery)
+    : [];
 
   return (
     <>
+      <PersonalNoticeAdminCard />
+
       <section className="card">
         <div className="section-head">
           <h2>새 공지</h2>
@@ -268,7 +322,7 @@ export function DispatchAdminPage() {
           {snapshot.amendedDispatches.length === 0 ? (
             <p className="empty-msg">등록된 수정 배차표가 없어요.</p>
           ) : (
-            snapshot.amendedDispatches.map((sheet) => {
+            snapshot.amendedDispatches.slice(0, amendedShow.shown).map((sheet) => {
               const isDeleting = deletingSheetId === sheet.id;
               return (
                 <div className="amended-row" key={sheet.id}>
@@ -331,6 +385,12 @@ export function DispatchAdminPage() {
               );
             })
           )}
+          <ShowMoreButton
+            open={amendedShow.open}
+            hidden={amendedShow.hidden}
+            hasMore={amendedShow.hasMore}
+            onToggle={amendedShow.toggle}
+          />
         </div>
       </section>
 
@@ -342,7 +402,7 @@ export function DispatchAdminPage() {
         {snapshot.notices.length === 0 ? (
           <p className="empty-msg">등록된 공지가 없어요.</p>
         ) : (
-          snapshot.notices.map((notice) => {
+          snapshot.notices.slice(0, noticeAdminShow.shown).map((notice) => {
             const isEditing = editingId === notice.id;
             const isDeleting = deletingId === notice.id;
             if (isEditing) {
@@ -430,6 +490,12 @@ export function DispatchAdminPage() {
             );
           })
         )}
+        <ShowMoreButton
+          open={noticeAdminShow.open}
+          hidden={noticeAdminShow.hidden}
+          hasMore={noticeAdminShow.hasMore}
+          onToggle={noticeAdminShow.toggle}
+        />
       </section>
 
       <section className="card card-dispatch">
@@ -438,17 +504,36 @@ export function DispatchAdminPage() {
           <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
         </div>
 
-        <div className="chip-row">
-          {dates.map((dateKey) => (
-            <button
-              key={dateKey}
-              type="button"
-              className={`chip${selectedDate === dateKey ? ' active' : ''}`}
-              onClick={() => setSelectedDate(dateKey)}
-            >
-              {dateKey.slice(5).replace('-', '/')}
-            </button>
-          ))}
+        <div className="form-row">
+          <span className="field-label">날짜</span>
+          <div className="chip-row" role="group" aria-label="배차 날짜">
+            {dayChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                className={`chip${selectedDate === chip.key ? ' active' : ''}${chip.hasBoard ? '' : ' chip-empty'}`}
+                onClick={() => pickDate(chip.key)}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+          <div className="date-pick-row">
+            <label className="field-label date-pick-label" htmlFor="admin-dispatch-other-date">
+              다른 날짜
+            </label>
+            <input
+              id="admin-dispatch-other-date"
+              className="field date-pick-input"
+              type="date"
+              aria-label="다른 날짜 배차표 보기"
+              value={selectedDate}
+              onChange={(event) => pickDate(event.target.value)}
+            />
+            <span className="date-pick-hint">
+              {selectedDate ? `${shortLabel(selectedDate)} (${dateKeyToDow(selectedDate)}) 배차표` : ''}
+            </span>
+          </div>
         </div>
 
         <div className="chip-row">
@@ -469,28 +554,54 @@ export function DispatchAdminPage() {
             className="search-input"
             type="search"
             aria-label="배차표 검색"
-            placeholder="이름·차량·순번 검색"
+            placeholder="이름 · 차량번호 · 순번 · 날짜(12/29)"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             style={{ paddingLeft: 14 }}
           />
         </div>
 
-        <div className="search-count">
-          {matchedRows}건 / 전체 {totalRows}건 · 출처: {snapshot.dispatch.source}
+        <div className="search-scope-row">
+          <button
+            type="button"
+            className={`chip${searchAllActive ? ' active' : ''}`}
+            aria-pressed={searchAllActive}
+            onClick={() => {
+              if (searchAllActive) {
+                setSearchAllDates(false);
+                setDateTouched(true);
+              } else {
+                setSearchAllDates(true);
+              }
+            }}
+          >
+            전체 날짜에서 검색
+          </button>
         </div>
 
-        {!dayBoard ? (
-          <p className="empty-msg">이 날짜의 배차표가 없어요.</p>
-        ) : matchedRows === 0 && query.trim() !== '' ? (
-          <p className="empty-msg">검색 결과가 없어요.</p>
+        {searchAllActive ? (
+          <>
+            <div className="search-count">전체 날짜 검색 {historyHits.length}건 · 최신순</div>
+            <DispatchHistoryList rows={historyHits} />
+          </>
         ) : (
-          <DispatchBoard
-            day={dayBoard}
-            routeOrder={routeOrder}
-            routeFilter={routeFilter}
-            query={query}
-          />
+          <>
+            <div className="search-count">
+              {matchedRows}건 / 전체 {totalRows}건 · 출처: {snapshot.dispatch.source}
+            </div>
+            {!dayBoard ? (
+              <p className="empty-msg">해당 날짜 배차표가 없어요.</p>
+            ) : matchedRows === 0 && trimmedQuery !== '' ? (
+              <p className="empty-msg">검색 결과가 없어요.</p>
+            ) : (
+              <DispatchBoard
+                day={dayBoard}
+                routeOrder={routeOrder}
+                routeFilter={routeFilter}
+                query={query}
+              />
+            )}
+          </>
         )}
       </section>
 

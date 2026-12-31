@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { DispatchBoard, visibleNoteText } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
+import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
 import {
   dateKeyToDow,
@@ -11,11 +12,19 @@ import {
   shortLabel,
   toDateKey,
 } from '../../lib/date';
+import { estimateDayNote, findMyDayForDate, summarizeMyDay } from '../../lib/dayLookup';
+import { readStoredOffAnchor, resolveOffAnchor } from '../../lib/offCycle';
 import { buildDayAlarms, departureAlarmTitle } from '../../lib/alarmSchedule';
 import { findActiveReplacement, replacementCars } from '../../lib/directSwap';
 import { noticeContent, noticeMeta, noticeSummary, pickImportantNotice } from '../../lib/notice';
+import {
+  personalNoticeReadLabel,
+  readPersonalNotices,
+  unreadPersonalNotices,
+  visiblePersonalNotices,
+} from '../../lib/personalNotice';
 import { loadTurnaroundFlags, resolveDriverTurnaround } from '../../lib/turnaround';
-import { ROUTE_NAMES, type MyDay } from '../../types';
+import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
 
@@ -36,6 +45,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       ? profile.route
       : '9500번';
   const [routeFilter, setRouteFilter] = useState<string>(myRoute);
+  // 개별 공지 '확인했어요' 처리 중인 공지 id
+  const [ackBusyId, setAckBusyId] = useState<string | null>(null);
+  // 날짜로 내 배차 조회 (YYYY-MM-DD · 비우면 조회 박스 없음)
+  const [lookupDate, setLookupDate] = useState('');
 
   // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 종료 후 다음 날로 자동 전환
   useEffect(() => {
@@ -63,6 +76,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
 
   const selectDate = (key: string) => {
     setManualDate(key);
+    // 날짜 칩을 누르면 날짜 조회 박스는 접는다
+    setLookupDate('');
     try {
       sessionStorage.setItem(DATE_KEY, key);
     } catch {
@@ -155,8 +170,80 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     }
   };
 
+  // 개별 공지: 본인 것만 표시 (다른 기사에게는 RLS + 클라 필터로 보이지 않음)
+  const myPersonalNotices = visiblePersonalNotices(snapshot.personalNotices ?? [], profile);
+  const unreadPersonal = unreadPersonalNotices(myPersonalNotices);
+  const readPersonal = readPersonalNotices(myPersonalNotices);
+
+  // 날짜로 내 배차 조회 — 본인 기록만 한 장의 요약 박스로
+  const lookupDay = lookupDate
+    ? findMyDayForDate(snapshot.dispatch, profile.name, lookupDate, profile.name)
+    : null;
+  const lookupSummary = lookupDay ? summarizeMyDay(lookupDay) : null;
+  const lookupEstimate = lookupDate && !lookupDay
+    ? estimateDayNote({
+        dateKey: lookupDate,
+        anchor: resolveOffAnchor(
+          profile.name,
+          snapshot.dispatch.dates,
+          readStoredOffAnchor(profile.name),
+        ).anchor,
+        myLeaves: snapshot.leaves.filter(
+          (item) => item.driver_id === profile.id || item.driver_name === profile.name,
+        ),
+        dates: snapshot.dispatch.dates,
+      })
+    : '';
+
+  const handleAckPersonal = async (id: string) => {
+    setAckBusyId(id);
+    try {
+      await store.markPersonalNoticeRead(id);
+      await refresh();
+      notify('개별 공지를 확인했어요.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '확인 처리에 실패했어요.');
+    } finally {
+      setAckBusyId(null);
+    }
+  };
+
   return (
     <>
+      {/* 미확인 개별 공지: 히어로 배차 카드 위 최상단 강조 배너 */}
+      {unreadPersonal.map((notice) => (
+        <section className="personal-notice-banner" key={notice.id} aria-label={`개별 공지: ${notice.title}`}>
+          <div className="personal-notice-head">
+            <span className="personal-notice-icon" aria-hidden="true">
+              <Icon name="megaphone" size={18} />
+            </span>
+            <div className="personal-notice-headtext">
+              <div className="personal-notice-label">
+                개별 공지 · {notice.category}
+              </div>
+              <div className="personal-notice-title">{notice.title}</div>
+            </div>
+          </div>
+          <div className="personal-notice-body">{notice.body}</div>
+          <div className="personal-notice-foot">
+            <span className="personal-notice-time">
+              {formatShortDateTime(notice.created_at)}
+              {notice.created_by ? ` · ${notice.created_by}` : ''}
+            </span>
+            <button
+              type="button"
+              className="btn btn-brand btn-sm personal-ack-btn"
+              disabled={ackBusyId === notice.id}
+              onClick={() => void handleAckPersonal(notice.id)}
+            >
+              {ackBusyId === notice.id ? '확인 중…' : '확인했어요'}
+            </button>
+          </div>
+        </section>
+      ))}
+
+      {readPersonal.length > 0 && <PersonalReadDetails notices={readPersonal} />}
+
       {unreadDone.map((item) => (
         <div className="alert-banner done" key={item.id}>
           <div className="row-main">
@@ -193,6 +280,45 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           </button>
         ))}
       </div>
+
+      <div className="day-lookup-row">
+        <label className="day-lookup-label" htmlFor="driver-day-lookup">
+          날짜로 내 배차 조회
+        </label>
+        <input
+          id="driver-day-lookup"
+          className="field day-lookup-input"
+          type="date"
+          aria-label="날짜로 내 배차 조회"
+          value={lookupDate}
+          onChange={(event) => setLookupDate(event.target.value)}
+        />
+        {lookupDate && (
+          <button type="button" className="btn btn-fill btn-sm" onClick={() => setLookupDate('')}>
+            지우기
+          </button>
+        )}
+      </div>
+
+      {lookupDate && (
+        <section className="card day-lookup-result" aria-live="polite">
+          {lookupSummary ? (
+            <>
+              <div className={`day-lookup-main${lookupSummary.isOff ? ' off' : ''}`}>
+                {lookupSummary.line}
+              </div>
+              {lookupSummary.detail && (
+                <div className="day-lookup-detail">{lookupSummary.detail}</div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="day-lookup-empty">해당 날짜 배차표가 없어요.</div>
+              {lookupEstimate && <div className="day-lookup-estimate">{lookupEstimate}</div>}
+            </>
+          )}
+        </section>
+      )}
 
       {!dayBoard ? (
         <section className="card">
@@ -404,5 +530,32 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         </>
       )}
     </>
+  );
+}
+
+/** 확인한 개별 공지 — 접힌 목록(최근 5건 + 더보기/접기) */
+function PersonalReadDetails({ notices }: { notices: PersonalNotice[] }) {
+  const show = useShowMore(notices.length);
+  return (
+    <details className="card personal-read-details">
+      <summary>확인한 개별 공지 {notices.length}건</summary>
+      {notices.slice(0, show.shown).map((notice) => (
+        <div className="personal-read-row" key={notice.id}>
+          <div className="row-main">
+            <div className="row-title">
+              [{notice.category}] {notice.title}
+            </div>
+            <div className="row-sub">{notice.body}</div>
+          </div>
+          <span className="tag tag-green">{personalNoticeReadLabel(notice)}</span>
+        </div>
+      ))}
+      <ShowMoreButton
+        open={show.open}
+        hidden={show.hidden}
+        hasMore={show.hasMore}
+        onToggle={show.toggle}
+      />
+    </details>
   );
 }

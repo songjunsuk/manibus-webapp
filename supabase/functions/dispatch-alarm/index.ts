@@ -15,7 +15,23 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+// 새 API 키(SUPABASE_SECRET_KEYS JSON) 우선, 없으면 레거시 SUPABASE_SERVICE_ROLE_KEY 사용
+function pickSecretKey(): string {
+  const jsonEnv = Deno.env.get('SUPABASE_SECRET_KEYS');
+  if (jsonEnv) {
+    try {
+      const parsed = JSON.parse(jsonEnv) as Record<string, unknown>;
+      const values = Object.values(parsed).filter(
+        (value): value is string => typeof value === 'string' && value.length > 0,
+      );
+      if (values.length > 0) return values[0];
+    } catch {
+      // JSON 이 아니면 레거시 키로
+    }
+  }
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
+}
+const serviceRoleKey = pickSecretKey();
 const vapidPublicKey = Deno.env.get('VAPID_PUBLIC_KEY')!;
 const vapidPrivateKey = Deno.env.get('VAPID_PRIVATE_KEY')!;
 const vapidSubject = Deno.env.get('VAPID_SUBJECT') ?? 'mailto:dispatch@manibus.example';

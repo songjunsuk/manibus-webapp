@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { MonthCalendar } from '../../components/MonthCalendar';
+import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { parseDateKey, todayKey } from '../../lib/date';
@@ -23,6 +24,8 @@ export function ApprovalsPage() {
   const [calMonth, setCalMonth] = useState(todayMonth);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [togglingDate, setTogglingDate] = useState<string | null>(null);
+  // 승인 목록이 끝없이 쌓이지 않게 앞 5건 + 더보기/접기
+  const leaveShow = useShowMore(snapshot?.leaves.length ?? 0);
 
   if (!profile || !snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
@@ -117,7 +120,7 @@ export function ApprovalsPage() {
               <p className="empty-msg">신청 내역이 없어요.</p>
             </section>
           ) : (
-            snapshot.leaves.map((item) => (
+            snapshot.leaves.slice(0, leaveShow.shown).map((item) => (
               <section className="card" key={item.id}>
                 <div className="list-row" style={{ paddingTop: 0 }}>
                   <div className="row-main">
@@ -155,6 +158,12 @@ export function ApprovalsPage() {
               </section>
             ))
           )}
+          <ShowMoreButton
+            open={leaveShow.open}
+            hidden={leaveShow.hidden}
+            hasMore={leaveShow.hasMore}
+            onToggle={leaveShow.toggle}
+          />
         </>
       ) : (
         <section className="card">

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
+import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { DEMO_PROFILES } from '../../data/seedStore';
@@ -26,6 +27,8 @@ function formatDirectDate(key: string): string {
 
 export function MaintenancePage() {
   const { snapshot } = useApp();
+  // 정비 요청 목록이 끝없이 쌓이지 않게 앞 5건 + 더보기/접기
+  const maintShow = useShowMore(snapshot?.maintenance.length ?? 0);
 
   if (!snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
@@ -51,8 +54,14 @@ export function MaintenancePage() {
           <p className="empty-msg">접수된 정비 요청이 없어요.</p>
         </section>
       ) : (
-        snapshot.maintenance.map((item) => <MaintAdminCard key={item.id} item={item} />)
+        snapshot.maintenance.slice(0, maintShow.shown).map((item) => <MaintAdminCard key={item.id} item={item} />)
       )}
+      <ShowMoreButton
+        open={maintShow.open}
+        hidden={maintShow.hidden}
+        hasMore={maintShow.hasMore}
+        onToggle={maintShow.toggle}
+      />
     </>
   );
 }

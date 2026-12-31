@@ -20,16 +20,19 @@ import type {
   LeaveRequest,
   MaintenanceRequest,
   Notice,
+  PersonalNotice,
   Profile,
   PushSubscriptionPayload,
 } from '../../types';
-import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, MaintenancePatch, ManibusStore } from './types';
+import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, CreatePersonalNoticeInput, MaintenancePatch, ManibusStore } from './types';
+import { normalizePersonalCategory, visiblePersonalNotices } from '../personalNotice';
 
 const K = {
   closedDates: 'manibus.v1.closed_dates',
   leaves: 'manibus.v1.leaves',
   maintenance: 'manibus.v1.maintenance',
   notices: 'manibus.v1.notices',
+  personalNotices: 'manibus.v1.personal_notices',
   amendedDispatches: 'manibus.v1.amended_dispatches',
   legacyDeadlines: 'manibus.v1.deadlines',
   cleanSeed: 'manibus.v2.clean_seed',
@@ -245,6 +248,10 @@ export function createLocalStore(): ManibusStore {
         leaves: readJSON<LeaveRequest[]>(K.leaves, SEED_LEAVES),
         maintenance: readJSON<MaintenanceRequest[]>(K.maintenance, SEED_MAINTENANCE),
         notices: readJSON<Notice[]>(K.notices, SEED_NOTICES),
+        personalNotices: visiblePersonalNotices(
+          readJSON<PersonalNotice[]>(K.personalNotices, []),
+          profile,
+        ),
         deadlines: clone(SEED_DEADLINES),
         amendedDispatches: readJSON<AmendedDispatch[]>(K.amendedDispatches, []),
       };
@@ -414,6 +421,47 @@ export function createLocalStore(): ManibusStore {
         notices.filter((item) => item.id !== id),
       );
       emit();
+    },
+
+    async createPersonalNotice(input: CreatePersonalNoticeInput): Promise<void> {
+      const list = readJSON<PersonalNotice[]>(K.personalNotices, []);
+      const item: PersonalNotice = {
+        id: newId('pn'),
+        driver_id: input.driver_id,
+        driver_name: input.driver_name,
+        category: normalizePersonalCategory(input.category),
+        title: input.title.trim(),
+        body: input.body.trim(),
+        created_by: input.created_by?.trim() || '관리자',
+        created_at: new Date().toISOString(),
+        read_at: null,
+      };
+      list.unshift(item);
+      writeJSON(K.personalNotices, list);
+      emit();
+    },
+
+    async deletePersonalNotice(id: string): Promise<void> {
+      const list = readJSON<PersonalNotice[]>(K.personalNotices, []);
+      writeJSON(
+        K.personalNotices,
+        list.filter((item) => item.id !== id),
+      );
+      emit();
+    },
+
+    async markPersonalNoticeRead(id: string): Promise<void> {
+      const list = readJSON<PersonalNotice[]>(K.personalNotices, []);
+      const now = new Date().toISOString();
+      const next = list.map((item) =>
+        item.id === id && !item.read_at ? { ...item, read_at: now } : item,
+      );
+      writeJSON(K.personalNotices, next);
+      emit();
+    },
+
+    async listDriverProfiles(): Promise<Profile[]> {
+      return DEMO_PROFILES.filter((p) => p.role === 'driver').map((p) => decorateProfile(p));
     },
 
     async addAmendedDispatch(input: {

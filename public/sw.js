@@ -18,7 +18,7 @@ const asset = (path) => `${BASE}${path}`;
 const ROOT_URL = BASE;
 const INDEX_URL = asset('index.html');
 
-const CACHE_NAME = 'manibus-shell-v9';
+const CACHE_NAME = 'manibus-shell-v10';
 const SHELL_ASSETS = [
   ROOT_URL,
   INDEX_URL,
@@ -98,6 +98,16 @@ self.addEventListener('fetch', (event) => {
 });
 
 // Web Push 수신 (Supabase Edge Function / FCM 등에서 보낸 payload)
+// 알림을 탭하면 payload.url 로 이동한다. '/' 또는 빈 값이면 앱 첫 화면(ROOT_URL, 하위 경로 포함).
+function resolveNotifyUrl(raw) {
+  if (!raw || raw === '/' || raw === '.') return ROOT_URL;
+  try {
+    return new URL(raw, ROOT_URL).href;
+  } catch (e) {
+    return ROOT_URL;
+  }
+}
+
 self.addEventListener('push', (event) => {
   let payload = { title: '마니버스', body: '새 알림이 도착했어요.', url: ROOT_URL, tag: 'manibus-push' };
   if (event.data) {
@@ -113,7 +123,7 @@ self.addEventListener('push', (event) => {
       icon: asset('icons/icon-192.png'),
       badge: asset('icons/icon-192.png'),
       tag: payload.tag || 'manibus-push',
-      data: { url: payload.url || ROOT_URL },
+      data: { url: resolveNotifyUrl(payload.url) },
     }),
   );
 });
@@ -146,7 +156,7 @@ self.addEventListener('message', (event) => {
         icon: asset('icons/icon-192.png'),
         badge: asset('icons/icon-192.png'),
         tag: data.tag || 'manibus-local',
-        data: { url: data.url || ROOT_URL },
+        data: { url: resolveNotifyUrl(data.url) },
       }),
     );
   }

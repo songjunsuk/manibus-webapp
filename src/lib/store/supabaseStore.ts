@@ -21,6 +21,7 @@ import type {
   MaintStatus,
   MyDay,
   Notice,
+  PersonalNotice,
   Profile,
   PushSubscriptionPayload,
   RouteName,
@@ -30,9 +31,11 @@ import type {
   CreateLeaveInput,
   CreateMaintenanceInput,
   CreateNoticeInput,
+  CreatePersonalNoticeInput,
   MaintenancePatch,
   ManibusStore,
 } from './types';
+import { normalizePersonalCategory, visiblePersonalNotices } from '../personalNotice';
 
 interface ProfileRecord {
   id: string;
@@ -109,6 +112,18 @@ interface NoticeRecord {
   created_at: string | null;
 }
 
+interface PersonalNoticeRecord {
+  id: string;
+  driver_id: string;
+  driver_name: string;
+  category: string | null;
+  title: string;
+  body: string | null;
+  created_by: string | null;
+  created_at: string | null;
+  read_at: string | null;
+}
+
 interface DeadlineRecord {
   id: string;
   title: string;
@@ -182,6 +197,33 @@ function mapNotice(row: NoticeRecord): Notice {
     body: row.body ?? '',
     created_at: row.created_at,
   };
+}
+
+function mapPersonalNotice(row: PersonalNoticeRecord): PersonalNotice {
+  return {
+    id: row.id,
+    driver_id: row.driver_id,
+    driver_name: row.driver_name,
+    category: normalizePersonalCategory(row.category),
+    title: row.title,
+    body: row.body ?? '',
+    created_by: row.created_by ?? '관리자',
+    created_at: row.created_at ?? '',
+    read_at: row.read_at ?? null,
+  };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** personal_notices 테이블이 아직 없을 때(스키마 적용 전)만 빈 배열로 대체하기 위한 판별 */
+function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? '';
+  return (
+    error.code === 'PGRST205' ||
+    error.code === '42P01' ||
+    /Could not find the table|does not exist/i.test(message)
+  );
 }
 
 function buildDispatchData(
@@ -349,7 +391,7 @@ export function createSupabaseStore(): ManibusStore {
 
     async fetchSnapshot(profile: Profile): Promise<AppSnapshot> {
       const sb = getSupabase();
-      const [dispatchRes, reserveRes, closedRes, leaveRes, maintRes, noticeRes, deadlineRes] =
+      const [dispatchRes, reserveRes, closedRes, leaveRes, maintRes, noticeRes, personalRes, deadlineRes] =
         await Promise.all([
           sb.from('dispatches').select('*').order('service_date', { ascending: true }),
           sb.from('route_reserves').select('route, car'),
@@ -357,8 +399,19 @@ export function createSupabaseStore(): ManibusStore {
           sb.from('leave_requests').select('*').order('created_at', { ascending: false }),
           sb.from('maintenance_requests').select('*').order('created_at', { ascending: false }),
           sb.from('notices').select('*').order('created_at', { ascending: false }),
+          sb.from('personal_notices').select('*').order('created_at', { ascending: false }),
           sb.from('deadlines').select('*').eq('active', true).order('due_date', { ascending: true }),
         ]);
+
+      // personal_notices 는 이번에 추가된 테이블 — 스키마 적용 전에만 빈 목록으로 대체한다.
+      let personalRows: PersonalNoticeRecord[] = [];
+      if (personalRes.error && isMissingTableError(personalRes.error)) {
+        console.warn('[manibus] personal_notices 테이블이 아직 없습니다 (schema.sql 실행 필요):', personalRes.error.message);
+      } else if (personalRes.error) {
+        throw new Error(`데이터를 불러오지 못했어요: ${personalRes.error.message}`);
+      } else {
+        personalRows = (personalRes.data ?? []) as PersonalNoticeRecord[];
+      }
 
       const firstError = [
         dispatchRes.error,
@@ -381,6 +434,10 @@ export function createSupabaseStore(): ManibusStore {
       const leaves = ((leaveRes.data ?? []) as LeaveRecord[]).map(mapLeave);
       const maintenance = ((maintRes.data ?? []) as MaintRecord[]).map(mapMaint);
       const notices = ((noticeRes.data ?? []) as NoticeRecord[]).map(mapNotice);
+      const personalNotices = visiblePersonalNotices(
+        personalRows.map(mapPersonalNotice),
+        profile,
+      );
       const deadlines = ((deadlineRes.data ?? []) as DeadlineRecord[]).map((row) => ({
         id: row.id,
         title: row.title,
@@ -398,6 +455,7 @@ export function createSupabaseStore(): ManibusStore {
         leaves,
         maintenance,
         notices,
+        personalNotices,
         deadlines,
         amendedDispatches: readAmended(),
       };
@@ -490,8 +548,7 @@ export function createSupabaseStore(): ManibusStore {
       // 관리자 직접 대차 등록 화면은 데모 프로필(u-driver-… 등 UUID가 아닌 id)로 기사 목록을 만든다.
       // Supabase 모드에서는 이름으로 실제 profiles.id(UUID)를 찾아 넣어야 FK·RLS를 통과한다.
       let driverId = input.driver_id;
-      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-      if (!uuidPattern.test(driverId)) {
+      if (!UUID_PATTERN.test(driverId)) {
         const { data: profile, error: lookupError } = await sb
           .from('profiles')
           .select('id')
@@ -567,6 +624,80 @@ export function createSupabaseStore(): ManibusStore {
       assertOk(error, '공지 삭제');
     },
 
+    async createPersonalNotice(input: CreatePersonalNoticeInput): Promise<void> {
+      const sb = getSupabase();
+      // 데모 프로필 id(u-driver-…)처럼 UUID 가 아니면 이름으로 실제 profiles.id 를 찾아 넣는다.
+      let driverId = input.driver_id;
+      if (!UUID_PATTERN.test(driverId)) {
+        const { data: profile, error: lookupError } = await sb
+          .from('profiles')
+          .select('id')
+          .eq('name', input.driver_name)
+          .limit(1)
+          .maybeSingle();
+        assertOk(lookupError, '기사 프로필 확인');
+        if (!profile) {
+          throw new Error(`${input.driver_name}님의 직원 프로필을 찾을 수 없어요.`);
+        }
+        driverId = (profile as { id: string }).id;
+      }
+      const { data, error } = await sb
+        .from('personal_notices')
+        .insert({
+          driver_id: driverId,
+          driver_name: input.driver_name,
+          category: normalizePersonalCategory(input.category),
+          title: input.title.trim(),
+          body: input.body.trim(),
+          created_by: input.created_by?.trim() || '관리자',
+        })
+        .select('id')
+        .single();
+      assertOk(error, '개별 공지 발송');
+      const noticeId = (data as { id?: string } | null)?.id;
+      if (noticeId) {
+        // 해당 기사님 휴대폰으로 Web Push 즉시 발송 (실패해도 공지 등록은 유지)
+        try {
+          const { error: pushError } = await sb.functions.invoke('personal-notice-push', {
+            body: { notice_id: noticeId },
+          });
+          if (pushError) {
+            console.warn('[manibus] 개별 공지 푸시 발송 실패(공지는 등록됨):', pushError.message);
+          }
+        } catch (pushErr) {
+          console.warn('[manibus] 개별 공지 푸시 호출 실패(공지는 등록됨):', pushErr);
+        }
+      }
+    },
+
+    async deletePersonalNotice(id: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.from('personal_notices').delete().eq('id', id);
+      assertOk(error, '개별 공지 삭제');
+    },
+
+    async markPersonalNoticeRead(id: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb.rpc('mark_personal_notice_read', { p_id: id });
+      assertOk(error, '개별 공지 확인');
+    },
+
+    async listDriverProfiles(): Promise<Profile[]> {
+      const sb = getSupabase();
+      const { data, error } = await sb
+        .from('profiles')
+        .select('id, name, employee_no, phone, role, route, fixed_car, password_changed')
+        .eq('role', 'driver')
+        .order('name', { ascending: true });
+      if (error) {
+        console.warn('[manibus] 기사 목록 조회 실패:', error.message);
+        return [];
+      }
+      return ((data ?? []) as ProfileRecord[])
+        .map(mapProfile)
+        .sort((a, b) => (a.route ?? '').localeCompare(b.route ?? '') || a.name.localeCompare(b.name, 'ko'));
+    },
+
     async addAmendedDispatch(input: {
       date: string;
       memo: string;
@@ -625,6 +756,7 @@ export function createSupabaseStore(): ManibusStore {
         'maintenance_requests',
         'closed_dates',
         'notices',
+        'personal_notices',
         'dispatches',
         'route_reserves',
         'deadlines',

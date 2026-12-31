@@ -23,7 +23,9 @@
     "test:oncoming": "node scripts/test-oncoming.mjs",
     "test:bis": "node scripts/test-bis.mjs",
     "test:signals": "node scripts/test-signals.mjs",
-    "test:direct-swap": "node scripts/test-direct-swap.mjs"
+    "test:direct-swap": "node scripts/test-direct-swap.mjs",
+    "test:personal-notice": "node scripts/test-personal-notice.mjs",
+    "test:day-lookup": "node scripts/test-day-lookup.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

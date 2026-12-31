@@ -51,6 +51,21 @@ async function getActiveRegistration(): Promise<ServiceWorkerRegistration | null
   }
 }
 
+/** 등록된 서비스 워커가 없으면 활성화될 때까지 잠시 기다린다 (앱 첫 로드 직후 '휴대폰 알림 켜기') */
+async function getReadyRegistration(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing) return existing;
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
+    ]);
+  } catch {
+    return null;
+  }
+}
+
 /** 앱이 열려 있을 때의 로컬 알림 (Service Worker 있으면 showNotification, 없으면 Notification) */
 export async function showLocalNotification(
   title: string,
@@ -103,8 +118,8 @@ export async function subscribeWebPush(
   if (typeof window === 'undefined') return null;
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
   try {
-    const reg = await navigator.serviceWorker.getRegistration();
-    if (!reg) return null;
+    const reg = await getReadyRegistration();
+    if (!reg || !reg.pushManager) return null;
     const existing = await reg.pushManager.getSubscription();
     const subscription =
       existing ??
