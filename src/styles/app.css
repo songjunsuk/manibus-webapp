@@ -3015,17 +3015,20 @@ html[data-theme='dark'] .official-table .ot-arr-head { color: var(--accent); }
 }
 
 /* ── 개별 기사 공지 (1:1 공지 + 읽음 확인) ──────────────── */
+/* 진한 인디고(남보라) — 오전 하늘색·오후 주황·대차 초록·경고 빨강과 겹치지 않는 색.
+   흰 본문(14px)이 그라데이션 밝은 끝(#4f46e5)에서도 대비 4.5:1 이상이 되도록
+   가장 밝은 끝을 #6366f1 대신 #4f46e5로 낮추고, #6366f1 은 그림자 빛에 쓴다. */
 .personal-notice-banner {
-  background: linear-gradient(135deg, #d84315 0%, #c62828 100%);
+  background: linear-gradient(135deg, #3730a3 0%, #4338ca 45%, #4f46e5 100%);
   color: #fff;
   border-radius: 18px;
   padding: 16px 16px 14px;
   margin-bottom: 12px;
-  box-shadow: 0 6px 18px rgb(198 40 40 / 0.28);
+  box-shadow: 0 6px 18px rgb(99 102 241 / 0.32);
 }
 html[data-theme='dark'] .personal-notice-banner {
-  background: linear-gradient(135deg, #b23c17 0%, #8f1d1d 100%);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.4);
+  background: linear-gradient(135deg, #312e81 0%, #3730a3 45%, #4338ca 100%);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 0.45), 0 0 0 1px rgb(129 140 248 / 0.28);
 }
 .personal-notice-head {
   display: flex;
@@ -3036,7 +3039,8 @@ html[data-theme='dark'] .personal-notice-banner {
   width: 34px;
   height: 34px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 0.18);
+  background: rgb(255 255 255 / 0.2);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3046,10 +3050,15 @@ html[data-theme='dark'] .personal-notice-banner {
   min-width: 0;
 }
 .personal-notice-label {
-  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.18);
+  font-size: 11.5px;
   font-weight: 800;
-  letter-spacing: 0.01em;
-  opacity: 0.92;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
 }
 .personal-notice-title {
   font-size: 17px;
@@ -3063,7 +3072,8 @@ html[data-theme='dark'] .personal-notice-banner {
   margin-top: 10px;
   padding: 10px 12px;
   border-radius: 12px;
-  background: rgb(255 255 255 / 0.14);
+  background: rgb(255 255 255 / 0.15);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
   font-size: 14px;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -3079,14 +3089,18 @@ html[data-theme='dark'] .personal-notice-banner {
 .personal-notice-time {
   font-size: 12px;
   font-weight: 600;
-  opacity: 0.9;
+  color: #e0e7ff;
 }
 .personal-notice-banner .personal-ack-btn {
   background: #fff;
-  color: #b71c1c;
+  color: #3730a3;
   font-weight: 800;
   flex-shrink: 0;
   padding: 9px 16px;
+  box-shadow: 0 2px 8px rgb(30 27 75 / 0.28);
+}
+.personal-notice-banner .personal-ack-btn:active:not(:disabled) {
+  background: #e0e7ff;
 }
 .personal-notice-banner .personal-ack-btn:disabled {
   opacity: 0.7;
