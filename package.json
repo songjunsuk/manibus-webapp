@@ -12,6 +12,7 @@
     "test:off": "node scripts/test-off-cycle.mjs",
     "test:official": "node scripts/test-official-9500.mjs",
     "test:holidays": "node scripts/test-holidays.mjs",
+    "test:turn-camera": "node scripts/test-turn-camera.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

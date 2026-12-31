@@ -26,6 +26,19 @@ import {
   type VoiceStage,
 } from '../../lib/voice';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
+import {
+  NAV_SAFETY_NOTE,
+  NAV_SOURCE_NOTE,
+  collectGuidanceTriggers,
+  loadCamerasEnabled,
+  loadTurnsEnabled,
+  nextCameraInfo,
+  nextTurnInfo,
+  saveCamerasEnabled,
+  saveTurnsEnabled,
+  type CameraData,
+  type NavRouteData,
+} from '../../lib/turnGuidance';
 import { ROUTE_NAMES, type RouteName, type RouteStop } from '../../types';
 
 const ROUTE_SESSION_KEY = 'manibus.route';
@@ -40,6 +53,8 @@ interface VoiceLog {
   lastDist: Map<number, number>;
   /** 150m 이내 도착을 안내한 실정차 정류장 인덱스 */
   arrived: Set<number>;
+  /** 회전·단속카메라 안내: 이미 읽은 (종류:번호:거리:단계) 키 */
+  announced: Set<string>;
   /** 종점 도착 안내까지 끝났는지 */
   finished: boolean;
 }
@@ -50,6 +65,7 @@ function emptyVoiceLog(): VoiceLog {
     stages: new Map<number, Set<VoiceStage>>(),
     lastDist: new Map<number, number>(),
     arrived: new Set<number>(),
+    announced: new Set<string>(),
     finished: false,
   };
 }
@@ -78,7 +94,13 @@ export function RoutePage() {
   const [direction, setDirection] = useState<'up' | 'down'>('up');
   const [now, setNow] = useState(() => new Date());
   const [voiceOn, setVoiceOn] = useState<boolean>(() => loadVoiceEnabled());
+  const [turnsOn, setTurnsOn] = useState<boolean>(() => loadTurnsEnabled());
+  const [camerasOn, setCamerasOn] = useState<boolean>(() => loadCamerasEnabled());
   const speechSupported = isSpeechSupported();
+  // 사전 생성 턴바이트턴 경로 · 고정식 단속카메라 JSON (정적 파일, 1회 로드)
+  const [navRoute, setNavRoute] = useState<NavRouteData | null>(null);
+  const [cameraData, setCameraData] = useState<CameraData | null>(null);
+  const [navDataError, setNavDataError] = useState<string | null>(null);
   // 같은 안내를 두 번 읽지 않기 위한 기록 (내비 시작·노선/방향 변경 때 초기화)
   const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
   const resetVoiceLog = () => {
@@ -103,6 +125,41 @@ export function RoutePage() {
 
   const data = ROUTES[route];
   const orderedNodes: RouteStop[] = direction === 'up' ? data.upStops : data.downStops;
+
+  // 노선·방향이 바뀌면 해당 경로의 회전 안내·단속카메라 JSON을 불러온다.
+  useEffect(() => {
+    let cancelled = false;
+    setNavRoute(null);
+    setCameraData(null);
+    setNavDataError(null);
+    const base = import.meta.env.BASE_URL || '/';
+    const id = `${data.routeNumber}-${direction}`;
+    fetch(`${base}routes-nav/${id}.json`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`경로 안내 데이터 ${res.status}`);
+        return res.json();
+      })
+      .then((json: NavRouteData) => {
+        if (!cancelled) setNavRoute(json);
+      })
+      .catch(() => {
+        if (!cancelled) setNavDataError('회전 안내 데이터를 불러오지 못했어요.');
+      });
+    fetch(`${base}cameras/${id}.json`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`단속카메라 데이터 ${res.status}`);
+        return res.json();
+      })
+      .then((json: CameraData) => {
+        if (!cancelled) setCameraData(json);
+      })
+      .catch(() => {
+        if (!cancelled) setCameraData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.routeNumber, direction]);
 
   // 정류장 목록 행: 실정차 정류장은 순번(번호 원)을 매기고, 경유 노드는 번호 없이 개별 행으로 표시
   const rows = useMemo<StopRow[]>(() => {
@@ -175,7 +232,7 @@ export function RoutePage() {
 
   // 실시간 내비 중에는 팝업·토스트·진동·브라우저 알림을 보내지 않는다.
   // 화면의 현재/다음 정류장·거리 표시와 GPS 추적을 갱신하고, 음성이 켜져 있으면 음성 안내만 읽어 준다.
-  const { progress, startGps, stop } = useLiveNavigation(navStops);
+  const { progress, startGps, stop } = useLiveNavigation(navStops, navRoute?.polyline ?? null);
 
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
@@ -204,6 +261,9 @@ export function RoutePage() {
   const currentStop =
     progress.currentIndex !== null ? navStops[progress.currentIndex] : null;
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
+  const turnInfo = turnsOn ? nextTurnInfo(navRoute, progress.routeDistanceM) : null;
+  const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
+  const sourceNote = NAV_SOURCE_NOTE(cameraData?.dataDate ?? null);
 
   // 내비 시작: 사용자 탭 이벤트 안에서 바로 첫 음성을 읽어 모바일 브라우저의 음성 잠금을 푼다.
   const handleStartGps = () => {
@@ -227,6 +287,20 @@ export function RoutePage() {
     const next = !voiceOn;
     setVoiceOn(next);
     saveVoiceEnabled(next);
+    if (!next) cancelSpeech();
+  };
+
+  const toggleTurns = () => {
+    const next = !turnsOn;
+    setTurnsOn(next);
+    saveTurnsEnabled(next);
+    if (!next) cancelSpeech();
+  };
+
+  const toggleCameras = () => {
+    const next = !camerasOn;
+    setCamerasOn(next);
+    saveCamerasEnabled(next);
     if (!next) cancelSpeech();
   };
 
@@ -308,10 +382,24 @@ export function RoutePage() {
       nextMessage = `다음 정류장은 ${nextStop.name}입니다.`;
     }
 
-    // 도착 안내가 있으면 도착을 먼저, 그 밖에는 "다음 정류장은 …"을 먼저 읽는다.
-    const queue: string[] = arrivedNow
+    // 4) 사전 생성 경로의 회전·분기 안내 + 고정식 단속카메라 안내 (500m → 300m → 잠시 후)
+    const guidance = collectGuidanceTriggers({
+      route: navRoute,
+      cameras: cameraData,
+      progressM: progress.routeDistanceM,
+      turnsOn,
+      camerasOn,
+      announced: log.announced,
+    });
+    guidance.forEach((t) => log.announced.add(t.key));
+    const cameraMessages = guidance.filter((t) => t.kind === 'camera').map((t) => t.text);
+    const turnMessages = guidance.filter((t) => t.kind === 'turn').map((t) => t.text);
+
+    // 우선순위: 단속카메라 → 회전 → 정류장(도착 안내 포함) · 짧은 큐(최대 3개)
+    const stopMessages = arrivedNow
       ? [...stageMessages, ...(nextMessage ? [nextMessage] : [])]
       : [...(nextMessage ? [nextMessage] : []), ...stageMessages];
+    const queue = [...cameraMessages, ...turnMessages, ...stopMessages];
     queue.slice(0, 3).forEach((text, i) => speakKorean(text, i === 0));
   }, [
     progress,
@@ -321,6 +409,10 @@ export function RoutePage() {
     nextStop,
     rows,
     nodeIndexByActual,
+    navRoute,
+    cameraData,
+    turnsOn,
+    camerasOn,
   ]);
 
   return (
@@ -394,9 +486,37 @@ export function RoutePage() {
                       : ' 음성 안내가 꺼져 있습니다.'
                     : ' 이 브라우저는 음성 안내를 지원하지 않습니다.'}
                 </p>
+                {(turnInfo || cameraInfo) && (
+                  <div className="nav-guide-card" role="status" aria-live="polite">
+                    {cameraInfo && (
+                      <div className="nav-guide-row">
+                        <span className="nav-guide-icon" aria-hidden="true">📷</span>
+                        <div className="nav-guide-body">
+                          <div className="nav-guide-label">
+                            단속카메라 · {formatDistance(cameraInfo.distanceM)}
+                          </div>
+                          <div className="nav-guide-title">{cameraInfo.title}</div>
+                          <div className="nav-guide-sub">{cameraInfo.sub}</div>
+                        </div>
+                      </div>
+                    )}
+                    {turnInfo && (
+                      <div className="nav-guide-row">
+                        <span className="nav-guide-icon" aria-hidden="true">🧭</span>
+                        <div className="nav-guide-body">
+                          <div className="nav-guide-label">
+                            다음 회전 · {formatDistance(turnInfo.distanceM)}
+                          </div>
+                          <div className="nav-guide-title">{turnInfo.title}</div>
+                          <div className="nav-guide-sub">{turnInfo.sub}</div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 <p className="caption nav-voice-note">
-                  음성 안내는 500m → 300m → 잠시 후 3단계 거리 기준입니다. · 좌·우회전 실제 도로
-                  안내는 미지원(네이버 지도 병행 권장)
+                  음성 안내는 500m → 300m → 잠시 후 3단계입니다. · 우선순위: 단속카메라 → 회전 → 정류장
+                  {navDataError ? ` · ${navDataError}` : ''}
                 </p>
               </>
             ) : (
@@ -416,12 +536,13 @@ export function RoutePage() {
                 <p className="nav-hint">
                   <Icon name="navigation" size={16} /> 내비를 시작하면 현재 위치에서 가장 가까운
                   실정차 정류장과 다음 정류장까지 직선 거리·예상 시간·도착 여부(150m 이내)를
-                  안내합니다. 내비 중에는 팝업·진동·알림 없이 음성 안내만 들려드립니다.
+                  안내하고, 사전 생성한 도로 경로로 회전·분기와 고정식 단속카메라를 3단계 음성으로
+                  알려드립니다. 내비 중에는 팝업·진동·알림 없이 음성 안내만 들려드립니다.
                   {!speechSupported && ' (이 브라우저는 음성 안내를 지원하지 않습니다.)'}
                 </p>
                 <p className="caption nav-voice-note">
-                  음성 안내는 500m → 300m → 잠시 후 3단계 거리 기준입니다. · 좌·우회전 실제 도로
-                  안내는 미지원(네이버 지도 병행 권장)
+                  음성 안내는 500m → 300m → 잠시 후 3단계입니다. · 우선순위: 단속카메라 → 회전 → 정류장
+                  {navDataError ? ` · ${navDataError}` : ''}
                 </p>
               </>
             )}
@@ -453,6 +574,33 @@ export function RoutePage() {
             {!speechSupported ? '🔇 음성 미지원' : voiceOn ? '🔊 음성 ON' : '🔇 음성 OFF'}
           </button>
         </div>
+
+        <div className="nav-toggle-row">
+          <button
+            type="button"
+            className={`btn btn-fill nav-toggle-btn${turnsOn ? ' on' : ''}`}
+            onClick={toggleTurns}
+            aria-pressed={turnsOn}
+            title="회전·분기 음성 안내를 켜거나 끕니다."
+          >
+            {turnsOn ? '🧭 회전안내 ON' : '🧭 회전안내 OFF'}
+          </button>
+          <button
+            type="button"
+            className={`btn btn-fill nav-toggle-btn${camerasOn ? ' on' : ''}`}
+            onClick={toggleCameras}
+            aria-pressed={camerasOn}
+            title="고정식 단속카메라 음성 안내를 켜거나 끕니다."
+          >
+            {camerasOn ? '📷 단속카메라 ON' : '📷 단속카메라 OFF'}
+          </button>
+        </div>
+
+        <p className="caption nav-source-note">
+          {sourceNote}
+          <br />
+          {NAV_SAFETY_NOTE}
+        </p>
 
         <div className="nav-divider" />
 

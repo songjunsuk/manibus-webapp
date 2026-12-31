@@ -18,7 +18,7 @@ const asset = (path) => `${BASE}${path}`;
 const ROOT_URL = BASE;
 const INDEX_URL = asset('index.html');
 
-const CACHE_NAME = 'manibus-shell-v2';
+const CACHE_NAME = 'manibus-shell-v3';
 const SHELL_ASSETS = [
   ROOT_URL,
   INDEX_URL,
@@ -70,10 +70,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 해시가 붙은 빌드 자산·아이콘·매니페스트: 캐시 우선 + 백그라운드 갱신
+  // 해시가 붙은 빌드 자산·아이콘·매니페스트·회전/카메라 JSON: 캐시 우선 + 백그라운드 갱신
   if (
     url.pathname.startsWith(asset('assets/')) ||
     url.pathname.startsWith(asset('icons/')) ||
+    url.pathname.startsWith(asset('routes-nav/')) ||
+    url.pathname.startsWith(asset('cameras/')) ||
     url.pathname === asset('manifest.webmanifest') ||
     url.pathname === asset('favicon.svg') ||
     url.pathname === asset('favicon-32.png')

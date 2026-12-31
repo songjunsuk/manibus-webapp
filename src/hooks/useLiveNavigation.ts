@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { findNearestStopIndex, haversineMeters } from '../lib/geo';
+import { snapToPolyline } from '../lib/turnGuidance';
 import type { GeoPoint } from '../types';
 
 export interface NavStop extends GeoPoint {
@@ -20,6 +21,10 @@ export interface NavProgress {
   nextIndex: number | null;
   distanceToNextM: number | null;
   isAtLastStop: boolean;
+  /** 사전 생성 경로 폴리라인에 투영한 진행 거리(m) — 회전·단속카메라 안내 기준 */
+  routeDistanceM: number | null;
+  /** 경로 폴리라인에서 벗어난 거리(m) */
+  routeOffsetM: number | null;
   gpsError: string | null;
   lastUpdated: number | null;
 }
@@ -32,7 +37,7 @@ export const ARRIVE_THRESHOLD_M = 150;
  * - 가장 가까운 정류장·다음 정류장까지 직선 거리와 150m 이내 도착 여부를 계산만 한다.
  * - 내비 실행 중에는 도착 알림·진동·소리·브라우저 Notification 을 보내지 않는다.
  */
-export function useLiveNavigation(stops: NavStop[]) {
+export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] | null) {
   const [mode, setMode] = useState<NavMode>('idle');
   const [position, setPosition] = useState<GeoPoint | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
@@ -124,6 +129,8 @@ export function useLiveNavigation(stops: NavStop[]) {
         nextIndex: null,
         distanceToNextM: null,
         isAtLastStop: false,
+        routeDistanceM: null,
+        routeOffsetM: null,
         gpsError,
         lastUpdated,
       };
@@ -146,6 +153,9 @@ export function useLiveNavigation(stops: NavStop[]) {
       distanceToNextM = distanceToNearestM;
     }
 
+    const snap =
+      routePolyline && routePolyline.length >= 2 ? snapToPolyline(routePolyline, position) : null;
+
     return {
       mode,
       position,
@@ -155,10 +165,12 @@ export function useLiveNavigation(stops: NavStop[]) {
       nextIndex,
       distanceToNextM,
       isAtLastStop,
+      routeDistanceM: snap ? snap.distanceM : null,
+      routeOffsetM: snap ? snap.offsetM : null,
       gpsError,
       lastUpdated,
     };
-  }, [mode, position, accuracy, gpsError, lastUpdated, stops]);
+  }, [mode, position, accuracy, gpsError, lastUpdated, stops, routePolyline]);
 
   return { progress, startGps, stop };
 }

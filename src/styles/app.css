@@ -1514,6 +1514,66 @@ html[data-theme='dark'] .stop-line {
 .nav-voice-btn:disabled {
   opacity: 0.55;
 }
+.nav-toggle-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.nav-toggle-row .btn {
+  padding: 0 8px;
+  font-size: 12.5px;
+  min-height: 40px;
+}
+.nav-toggle-btn.on {
+  background: var(--green-bg);
+  color: var(--green);
+}
+.nav-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+.nav-guide-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.nav-guide-icon {
+  font-size: 18px;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+.nav-guide-body {
+  min-width: 0;
+}
+.nav-guide-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--quiet);
+}
+.nav-guide-title {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+.nav-guide-sub {
+  font-size: 12px;
+  color: var(--quiet);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.nav-source-note {
+  margin: 10px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--quiet);
+}
 .nav-voice-note {
   margin: 4px 0 0;
   font-size: 11.5px;

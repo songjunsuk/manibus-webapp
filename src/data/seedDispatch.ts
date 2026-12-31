@@ -54,11 +54,11 @@ export const SEED_DISPATCH: DispatchData = {
      "route": "9500번",
      "reserve": "4613호",
      "offDuty": [
-      "나경재",
+      "나경채",
       "김석봉",
       "박국관",
       "김철",
-      "조근빛",
+      "조큰빛",
       "김승범",
       "최남규",
       "송준석",
@@ -2887,11 +2887,11 @@ export const SEED_DISPATCH: DispatchData = {
      "route": "9500번",
      "reserve": "4613호",
      "offDuty": [
-      "나경재",
+      "나경채",
       "오현준",
       "김성화",
       "유희도",
-      "조근빛",
+      "조큰빛",
       "고해창",
       "정기만",
       "신원호"
@@ -5720,7 +5720,7 @@ export const SEED_DISPATCH: DispatchData = {
       "김대행",
       "배정민",
       "이수용",
-      "조근빛",
+      "조큰빛",
       "석성근",
       "권현태"
      ],
@@ -5767,7 +5767,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "02",
          "car": "4721",
-         "driver": "나경재",
+         "driver": "나경채",
          "t1": "05:10~07:10",
          "t2": "09:30~11:50",
          "t3": "",
@@ -10371,7 +10371,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "9500번",
     "order": "02",
-    "driver": "나경재",
+    "driver": "나경채",
     "car": "4721호",
     "shift": "오전",
     "time": "05:10~11:50"

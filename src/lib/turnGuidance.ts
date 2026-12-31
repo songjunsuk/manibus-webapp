@@ -1,0 +1,385 @@
+import { stageForDistance, type VoiceStage } from './voice';
+
+/**
+ * 사전 생성 턴바이턴(Valhalla·OSM) · 고정식 단속카메라(경찰청 표준데이터) 음성 안내 계산.
+ * - 정적 JSON(public/routes-nav, public/cameras)을 읽어 500m → 300m → 잠시 후 3단계 문구를 만든다.
+ * - 화면/알림 없이 음성 문구와 다음 안내 카드용 데이터만 계산한다(순수 함수).
+ */
+
+export interface NavManeuver {
+  lat: number;
+  lon: number;
+  distanceM: number;
+  type: number;
+  instruction: string;
+  streetName: string;
+  exitNumber: string | null;
+  exitName: string | null;
+}
+
+export interface NavRouteData {
+  route: string;
+  direction: 'up' | 'down';
+  distanceM: number;
+  polyline: number[][];
+  maneuvers: NavManeuver[];
+  source?: string;
+}
+
+export type CameraKind = 'speed' | 'signal' | 'speed_signal' | 'lane' | 'section';
+
+export interface CameraItem {
+  id: string;
+  lat: number;
+  lon: number;
+  distanceM: number;
+  type: CameraKind;
+  label: string;
+  speedLimit: number | null;
+  sectionLengthM?: number | null;
+  sectionPos?: 'start' | 'end' | null;
+  location?: string;
+  roadName?: string;
+  refDate?: string;
+}
+
+export interface CameraData {
+  route: string;
+  direction: 'up' | 'down';
+  dataDate: string | null;
+  source?: string;
+  cameras: CameraItem[];
+}
+
+/** 음성으로 안내하지 않는 maneuver 종류: 출발·도착·방향유지·유턴·직진유지 */
+const SKIP_MANEUVER_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 22]);
+
+/** 유의미한 회전·분기·출구만 음성 대상으로 삼는다. */
+export function isVoiceManeuver(m: NavManeuver): boolean {
+  if (!m || SKIP_MANEUVER_TYPES.has(m.type)) return false;
+  const ins = String(m.instruction || '').trim();
+  if (!ins) return false;
+  if (m.type === 9 || m.type === 16) {
+    // 이름 없는 "왼편"/"오른편"은 사소한 차선 표시
+    if (!m.streetName && /^(왼편|오른편)$/.test(ins)) return false;
+  }
+  if (m.type === 23 || m.type === 24 || m.type === 25) {
+    if (!m.streetName && /^분기점에서 (왼쪽|오른쪽)으로 계속$/.test(ins)) return false;
+  }
+  return true;
+}
+
+export function maneuverAction(type: number): string {
+  switch (type) {
+    case 9:
+      return '오른쪽 방향';
+    case 10:
+    case 11:
+      return '우회전';
+    case 14:
+    case 15:
+      return '좌회전';
+    case 16:
+      return '왼쪽 방향';
+    case 17:
+      return '램프 진입';
+    case 18:
+      return '우측 램프 진입';
+    case 19:
+      return '좌측 램프 진입';
+    case 20:
+    case 21:
+      return '진출';
+    case 23:
+      return '오른쪽으로 계속';
+    case 24:
+      return '왼쪽으로 계속';
+    case 25:
+      return '합류';
+    case 26:
+    case 27:
+      return '회전교차로 진출';
+    default:
+      return '';
+  }
+}
+
+/** "강남대로 / 41", "120 / 경인고속도로" → 노선번호 숫자를 떼고 도로명만 */
+export function cleanRoadName(streetName: string): string {
+  return String(streetName || '')
+    .split('/')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .filter((t) => !/^\d+$/.test(t))
+    .join(' ');
+}
+
+/** 도로명/출구 이름 — 교차로·출구 이름(안내문) 우선, 없으면 진입 도로명 */
+export function maneuverPlace(m: NavManeuver): string {
+  const ins = String(m.instruction || '').trim();
+  const exit = ins.match(/^(.+?출구)/);
+  if (exit) return exit[1].trim();
+  const from = ins.match(/^(.+?)에서/);
+  if (from) {
+    const name = cleanRoadName(from[1]);
+    if (name && !/^(분기점|회전교차로|램프구간)$/.test(name)) return name;
+  }
+  const road = cleanRoadName(m.streetName);
+  if (road) return road;
+  return '';
+}
+
+export function maneuverBase(m: NavManeuver): string {
+  const place = maneuverPlace(m);
+  const action = maneuverAction(m.type);
+  if (place && action) return `${place} ${action}`;
+  return action || place;
+}
+
+export function maneuverVoiceText(m: NavManeuver, stage: VoiceStage): string {
+  const base = maneuverBase(m);
+  if (stage === '500') return `500미터 전방 ${base}입니다.`;
+  if (stage === '300') return `300미터 전방 ${base}입니다.`;
+  return `잠시 후 ${base}입니다.`;
+}
+
+export function cameraKindLabel(cam: CameraItem): string {
+  switch (cam.type) {
+    case 'speed':
+      return '과속';
+    case 'signal':
+      return '신호';
+    case 'speed_signal':
+      return '과속 신호';
+    case 'section':
+      return '구간';
+    case 'lane':
+      return '통행위반';
+    default:
+      return cam.label || '단속';
+  }
+}
+
+export function cameraVoiceText(cam: CameraItem, stage: VoiceStage): string {
+  const label = cameraKindLabel(cam);
+  const speed =
+    cam.speedLimit && cam.speedLimit > 0 ? ` 제한속도 ${cam.speedLimit}입니다.` : '';
+  if (stage === '500') return `500미터 전방 ${label} 단속카메라입니다.${speed}`;
+  if (stage === '300') return `300미터 전방 ${label} 단속카메라입니다.${speed}`;
+  return `잠시 후 ${label} 단속카메라입니다.${speed}`;
+}
+
+const RAD = Math.PI / 180;
+
+function toMetersVector(fromLat: number, fromLng: number, toLat: number, toLng: number): [number, number] {
+  return [
+    (toLng - fromLng) * RAD * 6371000 * Math.cos(((fromLat + toLat) / 2) * RAD),
+    (toLat - fromLat) * RAD * 6371000,
+  ];
+}
+
+export interface RouteSnap {
+  /** 경로 시작점에서 현재 위치까지의 진행 거리(m) */
+  distanceM: number;
+  /** 경로에서 벗어난 직선 거리(m) */
+  offsetM: number;
+}
+
+/** 현재 GPS 위치를 경로 폴리라인에 투영해 진행 거리(m)를 계산한다. */
+export function snapToPolyline(
+  polyline: number[][],
+  position: { lat: number; lng: number },
+): RouteSnap | null {
+  if (!polyline || polyline.length < 2) return null;
+  let best = Number.POSITIVE_INFINITY;
+  let bestI = -1;
+  let bestT = 0;
+  for (let i = 0; i < polyline.length - 1; i += 1) {
+    const a = polyline[i];
+    const b = polyline[i + 1];
+    const ab = toMetersVector(a[0], a[1], b[0], b[1]);
+    const ac = toMetersVector(a[0], a[1], position.lat, position.lng);
+    const len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, (ab[0] * ac[0] + ab[1] * ac[1]) / len2));
+    const d = Math.hypot(ac[0] - ab[0] * t, ac[1] - ab[1] * t);
+    if (d < best) {
+      best = d;
+      bestI = i;
+      bestT = t;
+    }
+  }
+  if (bestI < 0) return null;
+  let cum = 0;
+  for (let i = 0; i < bestI; i += 1) {
+    const a = polyline[i];
+    const b = polyline[i + 1];
+    const v = toMetersVector(a[0], a[1], b[0], b[1]);
+    cum += Math.hypot(v[0], v[1]);
+  }
+  const a = polyline[bestI];
+  const b = polyline[bestI + 1];
+  const v = toMetersVector(a[0], a[1], b[0], b[1]);
+  cum += Math.hypot(v[0], v[1]) * bestT;
+  return { distanceM: cum, offsetM: best };
+}
+
+export interface GuidanceTrigger {
+  key: string;
+  kind: 'camera' | 'turn';
+  stage: VoiceStage;
+  distanceM: number;
+  text: string;
+}
+
+/**
+ * 현재 진행 거리 기준으로 아직 안내하지 않은 3단계 음성 안내를 모은다.
+ * 우선순위: 단속카메라 → 회전(분기·출구). (정류장은 호출부에서 그 뒤에 붙인다)
+ */
+export function collectGuidanceTriggers(params: {
+  route: NavRouteData | null;
+  cameras: CameraData | null;
+  progressM: number | null;
+  turnsOn: boolean;
+  camerasOn: boolean;
+  announced: Set<string>;
+}): GuidanceTrigger[] {
+  const { route, cameras, progressM, turnsOn, camerasOn, announced } = params;
+  if (progressM === null || !Number.isFinite(progressM)) return [];
+  const triggers: GuidanceTrigger[] = [];
+
+  if (camerasOn && cameras) {
+    cameras.cameras.forEach((cam, index) => {
+      const delta = cam.distanceM - progressM;
+      if (delta < -25 || delta > 560) return;
+      const stage = stageForDistance(Math.max(0, delta));
+      if (!stage) return;
+      const key = `camera:${cam.id || index}:${cam.distanceM}:${stage}`;
+      if (announced.has(key)) return;
+      triggers.push({
+        key,
+        kind: 'camera',
+        stage,
+        distanceM: cam.distanceM,
+        text: cameraVoiceText(cam, stage),
+      });
+    });
+  }
+
+  if (turnsOn && route) {
+    route.maneuvers.forEach((m, index) => {
+      if (!isVoiceManeuver(m)) return;
+      const delta = m.distanceM - progressM;
+      if (delta < -25 || delta > 560) return;
+      const stage = stageForDistance(Math.max(0, delta));
+      if (!stage) return;
+      const key = `turn:${index}:${m.distanceM}:${stage}`;
+      if (announced.has(key)) return;
+      triggers.push({
+        key,
+        kind: 'turn',
+        stage,
+        distanceM: m.distanceM,
+        text: maneuverVoiceText(m, stage),
+      });
+    });
+  }
+
+  triggers.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'camera' ? -1 : 1;
+    return a.distanceM - b.distanceM;
+  });
+  return triggers;
+}
+
+export interface NextGuidance {
+  kind: 'camera' | 'turn';
+  distanceM: number;
+  title: string;
+  sub: string;
+}
+
+/** 화면의 "다음 회전" 카드용: 아직 지나지 않은 가장 가까운 유의미한 회전 */
+export function nextTurnInfo(route: NavRouteData | null, progressM: number | null): NextGuidance | null {
+  if (!route) return null;
+  const turned = route.maneuvers
+    .map((m, index) => ({ m, index }))
+    .filter(({ m }) => isVoiceManeuver(m));
+  if (turned.length === 0) return null;
+  if (progressM === null) {
+    const first = turned[0];
+    return {
+      kind: 'turn',
+      distanceM: first.m.distanceM,
+      title: maneuverBase(first.m),
+      sub: first.m.instruction,
+    };
+  }
+  const next = turned.find(({ m }) => m.distanceM - progressM >= -15);
+  if (!next) return null;
+  return {
+    kind: 'turn',
+    distanceM: Math.max(0, next.m.distanceM - progressM),
+    title: maneuverBase(next.m),
+    sub: next.m.instruction,
+  };
+}
+
+/** 화면의 "다음 단속카메라" 카드용 */
+export function nextCameraInfo(cameras: CameraData | null, progressM: number | null): NextGuidance | null {
+  if (!cameras || cameras.cameras.length === 0) return null;
+  const pick = (c: CameraItem, d: number) => {
+    void d;
+    const parts = [cameraKindLabel(c)];
+    if (c.speedLimit && c.speedLimit > 0) parts.push(`제한속도 ${c.speedLimit}`);
+    if (c.location) parts.push(c.location);
+    return parts.join(' · ');
+  };
+  if (progressM === null) {
+    return null;
+  }
+  const c = cameras.cameras.find((x) => x.distanceM - progressM >= -15);
+  if (!c) return null;
+  const remain = Math.max(0, c.distanceM - progressM);
+  return {
+    kind: 'camera',
+    distanceM: remain,
+    title: `${cameraKindLabel(c)} 단속카메라`,
+    sub: pick(c, remain),
+  };
+}
+
+export const NAV_SOURCE_NOTE = (dataDate: string | null) =>
+  `© OpenStreetMap contributors · 경찰청 무인단속카메라${dataDate ? `(기준일 ${dataDate})` : ''}`;
+export const NAV_SAFETY_NOTE = '고정식 참고용 · 이동식 카메라·실시간 교통 미지원 · 현장 표지 우선';
+
+const TURNS_KEY = 'manibus.navTurns';
+const CAMERAS_KEY = 'manibus.navCameras';
+
+export function loadTurnsEnabled(): boolean {
+  try {
+    return localStorage.getItem(TURNS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+export function saveTurnsEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(TURNS_KEY, on ? '1' : '0');
+  } catch {
+    // 무시
+  }
+}
+export function loadCamerasEnabled(): boolean {
+  try {
+    return localStorage.getItem(CAMERAS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+export function saveCamerasEnabled(on: boolean): void {
+  try {
+    localStorage.setItem(CAMERAS_KEY, on ? '1' : '0');
+  } catch {
+    // 무시
+  }
+}
