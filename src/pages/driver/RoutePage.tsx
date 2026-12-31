@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
 import {
@@ -12,7 +12,7 @@ import {
   collectRouteTrips,
   type ActiveBus,
 } from '../../lib/activeBuses';
-import { buildNaverCctvUrl, buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
+import { buildNaverRouteCctvUrl, buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
 import {
   BIS_LIVE_SOURCE_NOTICE,
   BIS_POLL_INTERVAL_MS,
@@ -519,6 +519,15 @@ export function RoutePage() {
     setDirection(next);
   };
 
+  // 모바일/PC 판별은 렌더·클릭 시점마다 다시 계산한다(리사이즈·PWA 웹뷰에서도 틀리지 않게).
+  // 클릭 시점에 다시 계산한 주소가 href 와 다르면 그 주소로 새 탭을 연다.
+  const openNaverLink = (e: ReactMouseEvent<HTMLAnchorElement>, freshUrl: string | null) => {
+    if (!freshUrl) return;
+    if (e.currentTarget.href !== freshUrl) {
+      e.preventDefault();
+      window.open(freshUrl, '_blank', 'noopener,noreferrer');
+    }
+  };
   const naverRouteUrl = buildNaverRouteUrl(route);
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;
@@ -527,10 +536,9 @@ export function RoutePage() {
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
   const turnInfo = turnsOn ? nextTurnInfo(navRoute, progress.routeDistanceM) : null;
   const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
-  // CCTV 바로가기: 내비 중이면 현재(없으면 다음) 정류장 좌표, 대기 중이면 이 방향 첫 정류장 좌표 기준
-  const cctvStop = currentStop ?? nextStop ?? navStops[0] ?? null;
-  const cctvUrl = cctvStop ? buildNaverCctvUrl(cctvStop.lat, cctvStop.lng) : null;
-  const cctvWhere = currentStop ? '현재' : nextStop ? '다음' : '출발';
+  // CCTV 바로가기: 한 정류장(확대)이 아니라 해당 노선 전체가 한 화면에 보이는 네이버 지도로 연다.
+  // (PC=CCTV 레이어 ON + 전체 노선 줌, 모바일=m.map 노선 지도 펼침 #mapExtend)
+  const cctvUrl = buildNaverRouteCctvUrl(route);
 
   // ===== 반대편 교행 차량 (실시간 GPS 내비 중 · 우리 회사 4개 노선 전체) =====
   // 내 노선뿐 아니라 9500·1000·1400·1500번 전 노선의 운행 중 차량을 배차표 기준 추정 위치로 계산해,
@@ -1107,7 +1115,10 @@ export function RoutePage() {
           href={naverRouteUrl}
           target="_blank"
           rel="noopener noreferrer"
-          onClick={() => notify(`네이버 지도에서 ${route} 버스 노선도를 엽니다.`)}
+          onClick={(e) => {
+            openNaverLink(e, buildNaverRouteUrl(route));
+            notify(`네이버 지도에서 ${route} 버스 노선도를 엽니다.`);
+          }}
         >
           <Icon name="map-pin" size={18} />
           네이버 노선표·지도 열기
@@ -1126,22 +1137,23 @@ export function RoutePage() {
           </span>
         </div>
 
-        {cctvUrl && cctvStop && (
+        {cctvUrl && (
           <div className="cctv-row">
             <a
               className="cctv-btn"
               href={cctvUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`${cctvStop.name} 위치 네이버 지도 CCTV 열기`}
-              onClick={() => notify(`${cctvStop.name} 위치 네이버 지도 CCTV를 엽니다.`)}
+              aria-label={`${route} 전체 노선 네이버 지도 CCTV 열기`}
+              onClick={(e) => {
+                openNaverLink(e, buildNaverRouteCctvUrl(route));
+                notify(`네이버 지도에서 ${route} 전체 노선을 엽니다. 지도에서 CCTV를 확인하세요.`);
+              }}
             >
-              <span aria-hidden="true">🎥</span> CCTV
+              <span aria-hidden="true">🎥</span> 전체 노선 · CCTV
               <Icon name="external" size={12} />
             </a>
-            <span className="cctv-where">
-              {cctvWhere} · {cctvStop.name}
-            </span>
+            <span className="cctv-where">{route} 전체 노선</span>
           </div>
         )}
 
@@ -1283,6 +1295,7 @@ export function RoutePage() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`${node.name} (정류소 ${node.id}) — 네이버 지도에서 검색`}
+                onClick={(e) => openNaverLink(e, buildNaverStopUrl(node))}
               >
                 <div className="stop-rail">
                   <div className="stop-line" />

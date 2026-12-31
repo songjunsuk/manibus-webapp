@@ -22,7 +22,7 @@ writeFileSync(
     `export * from '${join('src/lib/turnGuidance.ts')}';`,
     `export { collectRouteTrips, collectActiveBuses } from '${join('src/lib/activeBuses.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
-    `export { buildNaverRouteUrl, buildNaverCctvUrl, isValidMapCoord, isMobileMapUserAgent } from '${join('src/lib/busApi.ts')}';`,
+    `export { buildNaverRouteUrl, buildNaverCctvUrl, buildNaverRouteCctvUrl, buildNaverStopUrl, getNaverRouteBounds, naverRouteMapZoom, isValidMapCoord, isMobileMapUserAgent, isMobileMapHints } from '${join('src/lib/busApi.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { default as worker, parseBusLocationResponse, parseIncheonBusLocationXml, parseIncheonSeat, parseIncheonCongestion, parseIncheonDir, clearRelayCache, peekRelayCache, CACHE_TTL_MS, SERVICE_NAME, ROUTE_TABLE, UPSTREAM_TIMEOUT_MS, INCHEON_FAIL_COOLDOWN_MS } from '${join('workers/bis-relay/src/index.ts')}';`,
   ].join('\n'),
@@ -73,8 +73,13 @@ const {
   buildBusLocationsUrl,
   buildNaverRouteUrl,
   buildNaverCctvUrl,
+  buildNaverRouteCctvUrl,
+  buildNaverStopUrl,
+  getNaverRouteBounds,
+  naverRouteMapZoom,
   isValidMapCoord,
   isMobileMapUserAgent,
+  isMobileMapHints,
   getBisRelayUrl,
   setBisRelayUrl,
   normalizeBisCarNo,
@@ -1119,24 +1124,64 @@ try {
       buildNaverRouteUrl('1500', { mobile: false }) === 'https://map.naver.com/p/bus/bus-route/-/bus-route/21257',
   );
   check(
-    '8-10 모바일 기기 판별: Android·iPhone UA → true, PC UA → false',
+    '8-10 모바일 기기 판별: Android·iPhone UA → true, PC UA → false · UA 위장 웹뷰도 힌트로 보강',
     isMobileMapUserAgent('Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36') === true &&
       isMobileMapUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1') === true &&
-      isMobileMapUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36') === false,
+      isMobileMapUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36') === false &&
+      // UA 가 PC로 위장된 인앱 웹뷰: 좁은 화면 + 터치/coarse 포인터로 모바일 판정
+      isMobileMapHints({ width: 412, coarse: true, touch: true }) === true &&
+      isMobileMapHints({ width: 412, coarse: false, noHover: false, touch: true }) === true &&
+      isMobileMapHints({ uaDataMobile: true, width: 1920 }) === true &&
+      // 데스크톱(넓은 화면·마우스)은 false
+      isMobileMapHints({ width: 1920, coarse: false, noHover: false, touch: false }) === false &&
+      isMobileMapHints({ width: 1920, coarse: false, noHover: false, touch: true }) === false &&
+      isMobileMapHints({ width: 800, coarse: false, noHover: false, touch: false }) === false,
   );
-  // 네이버 지도 CCTV 레이어 바로가기: 검증한 URL 형식(c={lon},{lat},16,0,0,0,cdh) · 좌표 유효할 때만
+  // 네이버 지도 CCTV 레이어 바로가기: 검증한 URL 형식(c={lon},{lat},zoom,0,0,0,cdh) · 좌표 유효할 때만
   const cctvOk = buildNaverCctvUrl(37.491183, 126.725309);
   check(
-    '8-14 CCTV URL: https://map.naver.com/p?c={경도},{위도},16,0,0,0,cdh (좌표 순서 lon,lat·줌16·CCTV 레이어 c 플래그)',
+    '8-14 CCTV 좌표 URL: https://map.naver.com/p?c={경도},{위도},16,0,0,0,cdh (좌표 순서 lon,lat·CCTV 레이어 c 플래그)',
     cctvOk === 'https://map.naver.com/p?c=126.725309,37.491183,16,0,0,0,cdh' &&
       buildNaverCctvUrl(NaN, 126.7) === null &&
       buildNaverCctvUrl(0, 0) === null &&
       isValidMapCoord(37.5, 126.7) === true && isValidMapCoord(40, 126.7) === false,
     `url=${cctvOk}`,
   );
+  // 노선 전체 CCTV 링크: PC=전체 노선이 들어오는 줌 + CCTV 레이어 ON, 모바일=m.map 노선 지도 펼침(#mapExtend)
+  const b9500 = getNaverRouteBounds('9500번');
+  const b1000 = getNaverRouteBounds('1000번');
+  const b1400 = getNaverRouteBounds('1400번');
+  const b1500 = getNaverRouteBounds('1500번');
+  const cctv9500pc = buildNaverRouteCctvUrl('9500번', { mobile: false, viewportWidth: 1920, viewportHeight: 1080 });
+  const cctv9500wide = buildNaverRouteCctvUrl('9500번', { mobile: false, viewportWidth: 1280, viewportHeight: 800 });
+  const cctv1500pc = buildNaverRouteCctvUrl('1500번', { mobile: false, viewportWidth: 1920, viewportHeight: 1080 });
   check(
-    '8-15 정류장 안내 CCTV 버튼: 작은 칸(.cctv-btn) · 새 탭(target=_blank rel=noopener noreferrer) · 좌표 없으면 숨김',
-    /className="cctv-btn"/.test(page) && /href=\{cctvUrl\}/.test(page) && /target="_blank"/.test(page) && /rel="noopener noreferrer"/.test(page) && /cctvUrl && cctvStop &&/.test(page) && /buildNaverCctvUrl\(cctvStop\.lat, cctvStop\.lng\)/.test(page),
+    '8-16 노선 전체 CCTV PC: 중심좌표+전체 노선 줌(11~13)+CCTV 레이어 cdh · 4개 노선 모두 m.map #mapExtend 모바일 링크',
+    !!b9500 && !!b1000 && !!b1400 && !!b1500 &&
+      b9500.centerLat === 37.529874 && Math.abs(b9500.centerLng - 126.8797635) < 1e-6 &&
+      naverRouteMapZoom(b9500, { viewportWidth: 1920, viewportHeight: 1080 }) === 12 &&
+      naverRouteMapZoom(b9500, { viewportWidth: 1280, viewportHeight: 800 }) === 11 &&
+      cctv9500pc === 'https://map.naver.com/p?c=126.879763,37.529874,12,0,0,0,cdh' &&
+      cctv9500wide === 'https://map.naver.com/p?c=126.879763,37.529874,11,0,0,0,cdh' &&
+      cctv1500pc === 'https://map.naver.com/p?c=126.823421,37.540165,13,0,0,0,cdh' &&
+      buildNaverRouteCctvUrl('9500번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21152#mapExtend' &&
+      buildNaverRouteCctvUrl('1000번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21130#mapExtend' &&
+      buildNaverRouteCctvUrl('1400번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21170#mapExtend' &&
+      buildNaverRouteCctvUrl('1500번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21257#mapExtend' &&
+      buildNaverRouteCctvUrl('9999번', { mobile: false }) === null,
+    `pc9500=${cctv9500pc} wide=${cctv9500wide} pc1500=${cctv1500pc}`,
+  );
+  check(
+    '8-17 정류장 검색 링크도 모바일=m.map /search?query=… · PC=map.naver.com/p/search/…',
+    buildNaverStopUrl({ name: '부평역' }, { mobile: true }) === 'https://m.map.naver.com/search?query=%EB%B6%80%ED%8F%89%EC%97%AD' &&
+      buildNaverStopUrl({ name: '부평역' }, { mobile: false }) === 'https://map.naver.com/p/search/%EB%B6%80%ED%8F%89%EC%97%AD' &&
+      buildNaverRouteUrl('9999번', { mobile: true }) === 'https://m.map.naver.com/search?query=9999%EB%B2%88%EB%B2%84%EC%8A%A4' &&
+      buildNaverRouteUrl('9999번', { mobile: false }) === 'https://map.naver.com/p/search/9999%EB%B2%88%EB%B2%84%EC%8A%A4',
+  );
+  check(
+    '8-15 정류장 안내 CCTV 버튼: 전체 노선 · CCTV(.cctv-btn) · 새 탭(target=_blank rel=noopener noreferrer) · 클릭 시점 재판별',
+    /className="cctv-btn"/.test(page) && /href=\{cctvUrl\}/.test(page) && /target="_blank"/.test(page) && /rel="noopener noreferrer"/.test(page) && /cctvUrl && \(/.test(page) && /buildNaverRouteCctvUrl\(route\)/.test(page) && /전체 노선 · CCTV/.test(page) &&
+      /openNaverLink\(e, buildNaverRouteUrl\(route\)\)/.test(page) && /openNaverLink\(e, buildNaverRouteCctvUrl\(route\)\)/.test(page),
   );
   // 보안: 새 파일·테스트에 실제 키(환경변수)·64자 영숫자 문자열이 없어야 함
   const envKey = process.env.DATA_GO_KR_BIS_KEY || '';

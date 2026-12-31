@@ -301,21 +301,76 @@ export const busApi: BusApiAdapter = createStaticBusApi();
  * - 모바일: https://m.map.naver.com/bus/lane?busID={naverBusId}
  *   (모바일에서 위 PC 주소는 m.map.naver.com/appLink.naver 로 리다이렉트되어 앱 설치·지도 홈만
  *    열리고 노선표가 바로 뜨지 않는다 → 모바일 기기에서는 모바일 노선도 주소를 바로 연다)
+ * - 정류장 검색도 모바일에서는 m.map.naver.com/search?query=… 로 바로 연다
+ *   (PC 주소 map.naver.com/p/… 는 모바일에서 appLink.naver 로 튕긴다)
  * - naverBusId 가 없으면 검색 URL 로 대체
- * - 정류장 클릭: https://map.naver.com/p/search/{정류장명}
  ───────────────────────────────────────────────────────────── */
 
 export const NAVER_MAP_PC_ROUTE_BASE = 'https://map.naver.com/p/bus/bus-route/-/bus-route';
 export const NAVER_MAP_MOBILE_ROUTE_BASE = 'https://m.map.naver.com/bus/lane';
+export const NAVER_MAP_MOBILE_SEARCH_BASE = 'https://m.map.naver.com/search';
+/** 모바일 버스 노선 페이지에서 지도를 펼쳐 전체 노선을 한 화면에 보여주는 해시 */
+export const NAVER_MAP_MOBILE_ROUTE_MAP_HASH = '#mapExtend';
 
 export function normalizeRouteLabel(route: RouteName | string): string {
   return route.endsWith('번') ? route : `${route}번`;
 }
 
-/** 모바일 기기(안드로이드·아이폰·태블릿 등) 브라우저인가 */
+/** 모바일 판별에 쓰는 브라우저 힌트 */
+export interface MobileHints {
+  /** navigator.userAgentData.mobile (Chromium Client Hints) */
+  uaDataMobile?: boolean;
+  /** matchMedia('(pointer: coarse)') */
+  coarse?: boolean;
+  /** matchMedia('(hover: none)') */
+  noHover?: boolean;
+  /** navigator.maxTouchPoints > 0 */
+  touch?: boolean;
+  /** window.innerWidth */
+  width?: number;
+}
+
+/**
+ * UA 가 데스크톱으로 위장된 인앱 브라우저·PWA 웹뷰에서도 모바일을 알아낸다.
+ * - Client Hints 모바일이면 모바일
+ * - 좁은 화면(≤900px) + (거친 포인터 | 호버 없음 | 터치) 이면 모바일
+ * - 화면 크기와 무관하게 (거친 포인터 + 호버 없음 + 터치) 이면 모바일(태블릿)
+ * - 데스크톱(마우스 포인터, 넓은 화면)은 false
+ */
+export function isMobileMapHints(h: MobileHints): boolean {
+  if (h.uaDataMobile === true) return true;
+  const width = h.width ?? 0;
+  const narrow = width > 0 && width <= 900;
+  if (narrow && (h.coarse === true || h.noHover === true || h.touch === true)) return true;
+  if (h.coarse === true && h.noHover === true && h.touch === true) return true;
+  return false;
+}
+
+/**
+ * 모바일 기기(안드로이드·아이폰·태블릿 등) 브라우저인가.
+ * - `ua` 를 넘기면 그 UA 문자열만으로 판별한다(테스트·고정 UA 용).
+ * - UA 에 모바일 표시가 없어도(인앱 웹뷰·PWA) Client Hints·pointer coarse·hover none·
+ *   maxTouchPoints·좁은 화면(≤900px)으로 보강 판별한다.
+ */
 export function isMobileMapUserAgent(ua?: string | null): boolean {
   const value = String(ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent : ''));
-  return /Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(value);
+  if (/Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(value)) return true;
+  if (ua !== undefined && ua !== null) return false;
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') return false;
+  try {
+    const uaData = (navigator as Navigator & { userAgentData?: { mobile?: boolean } }).userAgentData;
+    const mm = typeof window.matchMedia === 'function' ? window.matchMedia.bind(window) : null;
+    return isMobileMapHints({
+      uaDataMobile: uaData?.mobile === true,
+      coarse: mm ? mm('(pointer: coarse)').matches : false,
+      noHover: mm ? mm('(hover: none)').matches : false,
+      touch: (navigator.maxTouchPoints ?? 0) > 0,
+      width: window.innerWidth || 0,
+    });
+  } catch {
+    // 판별 실패 시 UA 결과(PC) 유지
+    return false;
+  }
 }
 
 /**
@@ -327,26 +382,33 @@ export function isMobileMapUserAgent(ua?: string | null): boolean {
 export function buildNaverRouteUrl(route: RouteName | string, opts: { mobile?: boolean } = {}): string {
   const label = normalizeRouteLabel(route);
   const data = (ROUTES as Record<string, RouteData | undefined>)[label];
+  const mobile = opts.mobile ?? isMobileMapUserAgent();
   if (data?.naverBusId) {
     const id = encodeURIComponent(data.naverBusId);
-    const mobile = opts.mobile ?? isMobileMapUserAgent();
     return mobile ? `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${id}` : `${NAVER_MAP_PC_ROUTE_BASE}/${id}`;
   }
-  return `https://map.naver.com/p/search/${encodeURIComponent(`${label}버스`)}`;
+  const query = encodeURIComponent(`${label}버스`);
+  return mobile ? `${NAVER_MAP_MOBILE_SEARCH_BASE}?query=${query}` : `https://map.naver.com/p/search/${query}`;
 }
 
-/** 정류장 기준 네이버 지도 위치/길찾기 검색을 연다 */
-export function buildNaverStopUrl(stop: { name: string }): string {
-  return `https://map.naver.com/p/search/${encodeURIComponent(stop.name)}`;
+/** 정류장 기준 네이버 지도 위치/길찾기 검색을 연다(모바일은 모바일 지도 검색으로 바로) */
+export function buildNaverStopUrl(stop: { name: string }, opts: { mobile?: boolean } = {}): string {
+  const mobile = opts.mobile ?? isMobileMapUserAgent();
+  const query = encodeURIComponent(stop.name);
+  return mobile ? `${NAVER_MAP_MOBILE_SEARCH_BASE}?query=${query}` : `https://map.naver.com/p/search/${query}`;
 }
 
 /* ─────────────────────────────────────────────────────────────
  * 네이버 지도 CCTV 레이어 바로가기
- * - 2027-01-01 브라우저에서 실제 열어 확인한 형식:
+ * - 2027-01-01 브라우저에서 실제 열어 확인한 PC 형식:
  *   https://map.naver.com/p?c={경도},{위도},{줌},0,0,0,cdh
- *   · 좌표는 경도·위도(소수점 WGS84) 순서, 줌 16에서 카메라 아이콘이 보임
- *   · 마지막 레이어 플래그의 `c` 가 CCTV 레이어 ON (cdh 에서 교통정보·CCTV 표시,
- *     하단에 서울시설공단·국토교통부·경기도교통정보센터 출처가 뜸). `dh` 만 넣으면 CCTV OFF.
+ *   · 좌표는 경도·위도(소수점 WGS84) 순서
+ *   · 마지막 레이어 플래그의 `c` 가 CCTV 레이어 ON (cdh 에서 교통정보·CCTV 표시).
+ *     `dh` 만 넣으면 CCTV OFF. CCTV 레이어는 줌 5~22 에서 표시된다(WMTS 메타데이터 확인).
+ * - 모바일 웹(m.map.naver.com)은 이 `c=…,cdh` CCTV 레이어 플래그를 지원하지 않고,
+ *   map.naver.com/p 주소는 모바일에서 appLink.naver(앱 열기 안내)로 튕긴다.
+ *   → 모바일에서는 `m.map.naver.com/bus/lane?busID={id}#mapExtend` 로 전체 노선 지도를
+ *     펼쳐 보여주고, 페이지의 '앱 열기'로 네이버 지도 앱에서 CCTV 레이어를 켜 볼 수 있게 한다.
  * - 좌표가 유효한(대한민국 범위) 경우에만 URL 을 만들고, 아니면 null → 버튼 숨김
  ───────────────────────────────────────────────────────────── */
 
@@ -367,7 +429,93 @@ export function isValidMapCoord(lat: number, lon: number): boolean {
 }
 
 /** 네이버 지도 CCTV 레이어를 해당 좌표 중심으로 연다(좌표가 유효하지 않으면 null) */
-export function buildNaverCctvUrl(lat: number, lon: number): string | null {
+export function buildNaverCctvUrl(lat: number, lon: number, opts: { zoom?: number } = {}): string | null {
   if (!isValidMapCoord(lat, lon)) return null;
-  return `${NAVER_MAP_CCTV_BASE}?c=${lon.toFixed(6)},${lat.toFixed(6)},${NAVER_MAP_CCTV_ZOOM},0,0,0,${NAVER_MAP_CCTV_LAYERS}`;
+  const zoom = opts.zoom ?? NAVER_MAP_CCTV_ZOOM;
+  return `${NAVER_MAP_CCTV_BASE}?c=${lon.toFixed(6)},${lat.toFixed(6)},${zoom},0,0,0,${NAVER_MAP_CCTV_LAYERS}`;
+}
+
+/** 노선의 모든 정류장(상·하행)을 감싸는 좌표 범위 */
+export interface NaverRouteBounds {
+  minLat: number;
+  maxLat: number;
+  minLng: number;
+  maxLng: number;
+  centerLat: number;
+  centerLng: number;
+}
+
+export function getNaverRouteBounds(route: RouteName | string): NaverRouteBounds | null {
+  const label = normalizeRouteLabel(route);
+  const data = (ROUTES as Record<string, RouteData | undefined>)[label];
+  if (!data) return null;
+  const stops = [...data.upStops, ...data.downStops].filter(
+    (s) => Number.isFinite(s.lat) && Number.isFinite(s.lng),
+  );
+  if (stops.length === 0) return null;
+  const lats = stops.map((s) => s.lat);
+  const lngs = stops.map((s) => s.lng);
+  const minLat = Math.min(...lats);
+  const maxLat = Math.max(...lats);
+  const minLng = Math.min(...lngs);
+  const maxLng = Math.max(...lngs);
+  return {
+    minLat,
+    maxLat,
+    minLng,
+    maxLng,
+    centerLat: (minLat + maxLat) / 2,
+    centerLng: (minLng + maxLng) / 2,
+  };
+}
+
+/**
+ * PC 네이버 지도(map.naver.com/p?c=…)에서 노선 전체가 한 화면에 들어오는 정수 줌 레벨(7~16).
+ * - 줌 z 에서 1px = 156543.03·cos(위도)/2^z m (256px 타일 기준)
+ * - 왼쪽 검색 패널(넓은 화면에서 약 360px)을 뺀 지도 영역과 가장자리 여백(0.82·0.78 배율)을 고려한다.
+ */
+export function naverRouteMapZoom(
+  bounds: NaverRouteBounds,
+  opts: { viewportWidth?: number; viewportHeight?: number } = {},
+): number {
+  const vw = opts.viewportWidth ?? (typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1440);
+  const vh = opts.viewportHeight ?? (typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 900);
+  const panel = vw >= 900 ? 360 : 0;
+  const usableW = Math.max(240, (vw - panel) * 0.82);
+  const usableH = Math.max(240, vh * 0.78);
+  const cosLat = Math.cos((bounds.centerLat * Math.PI) / 180);
+  const widthM = (bounds.maxLng - bounds.minLng) * 111320 * cosLat * 1.08;
+  const heightM = (bounds.maxLat - bounds.minLat) * 110574 * 1.08;
+  const minMppNeeded = Math.max(widthM / usableW, heightM / usableH);
+  for (let z = 16; z >= 7; z--) {
+    const mpp = (156543.03 * cosLat) / Math.pow(2, z);
+    if (mpp >= minMppNeeded) return z;
+  }
+  return 7;
+}
+
+/**
+ * 노선 전체가 한 화면에 보이는 네이버 지도 CCTV 링크.
+ * - PC: `https://map.naver.com/p?c={centerLng},{centerLat},{zoom},0,0,0,cdh`
+ *   → 노선 전체가 들어오는 줌 + CCTV 레이어(c) ON
+ * - 모바일: `https://m.map.naver.com/bus/lane?busID={id}#mapExtend`
+ *   → 모바일 네이버 지도에서 지도를 펼쳐 전체 노선을 한 번에 표시
+ * - 노선 데이터가 없으면 null
+ */
+export function buildNaverRouteCctvUrl(
+  route: RouteName | string,
+  opts: { mobile?: boolean; viewportWidth?: number; viewportHeight?: number } = {},
+): string | null {
+  const label = normalizeRouteLabel(route);
+  const data = (ROUTES as Record<string, RouteData | undefined>)[label];
+  if (!data) return null;
+  const mobile = opts.mobile ?? isMobileMapUserAgent();
+  if (mobile) {
+    if (!data.naverBusId) return null;
+    return `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${encodeURIComponent(data.naverBusId)}${NAVER_MAP_MOBILE_ROUTE_MAP_HASH}`;
+  }
+  const bounds = getNaverRouteBounds(label);
+  if (!bounds) return null;
+  const zoom = naverRouteMapZoom(bounds, opts);
+  return `${NAVER_MAP_CCTV_BASE}?c=${bounds.centerLng.toFixed(6)},${bounds.centerLat.toFixed(6)},${zoom},0,0,0,${NAVER_MAP_CCTV_LAYERS}`;
 }
