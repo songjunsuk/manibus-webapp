@@ -443,7 +443,9 @@ function DirectSwapCard() {
                     drivers={directory}
                     value={row.driverId}
                     placeholder={
-                      row.driverName ? `${row.driverName} — 일치하는 기사 없음` : '기사를 선택하세요'
+                      row.driverName && !row.driverMatched
+                        ? `${row.driverName} — 일치하는 기사 없음`
+                        : '기사를 선택하세요'
                     }
                     onChange={(driverId) => changeRowDriver(row.key, driverId)}
                   />
