@@ -86,7 +86,10 @@ export function stageAnnouncement(
 ): string {
   if (kind === 'stop') {
     const laneWord = stopLaneWord(lane);
-    return `${stagePrefix(stage)}, ${name}${laneWord ? ` ${laneWord}` : ''}.`;
+    const label = `${name}${laneWord ? ` ${laneWord}` : ''}`;
+    // 300m 안내는 정류장 이름 먼저: "계산역, 300미터 후." (잠시 후 안내는 기존 어순 유지)
+    if (stage === '300') return `${label}, 300미터 후.`;
+    return `${stagePrefix(stage)}, ${label}.`;
   }
   if (stage === 'soon') return `잠시 후 ${name} 구간을 통과합니다.`;
   return `${stagePrefix(stage)} ${name}입니다.`;
@@ -117,6 +120,29 @@ export interface StopVoiceLog {
   lastDist: Map<number, number>;
   /** '잠시 후'를 안내한 실정차 정류장 인덱스 */
   arrived: Set<number>;
+}
+
+/**
+ * 쿨다운·틱 제한으로 실제로 읽지 못한 정류장 안내의 단계 기록을 되돌린다.
+ * (다음 틱에 같은 거리 구간이면 다시 안내하도록 stages/arrived 에서 제거)
+ */
+export function rollbackStopVoice(log: StopVoiceLog, stops: NavVoiceStop[], texts: string[]): void {
+  if (texts.length === 0) return;
+  const want = new Set(texts);
+  const actualIndexes: number[] = [];
+  stops.forEach((stop, nodeIndex) => {
+    if (isVoiceStop(stop)) actualIndexes.push(nodeIndex);
+  });
+  actualIndexes.forEach((nodeIndex, actualIndex) => {
+    const stop = stops[nodeIndex];
+    const name = cleanStopName(stop.name);
+    (['300', 'soon'] as VoiceStage[]).forEach((stage) => {
+      const text = stageAnnouncement(name, 'stop', stage, stop.lane ?? null);
+      if (!want.has(text)) return;
+      log.stages.get(nodeIndex)?.delete(stage);
+      if (stage === 'soon') log.arrived.delete(actualIndex);
+    });
+  });
 }
 
 export function createStopVoiceLog(): StopVoiceLog {

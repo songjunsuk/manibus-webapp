@@ -22,7 +22,7 @@ writeFileSync(
     `export * from '${join('src/lib/turnGuidance.ts')}';`,
     `export { collectRouteTrips, collectActiveBuses } from '${join('src/lib/activeBuses.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
-    `export { buildNaverRouteUrl, isMobileMapUserAgent } from '${join('src/lib/busApi.ts')}';`,
+    `export { buildNaverRouteUrl, buildNaverCctvUrl, isValidMapCoord, isMobileMapUserAgent } from '${join('src/lib/busApi.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { default as worker, parseBusLocationResponse, parseIncheonBusLocationXml, parseIncheonSeat, parseIncheonCongestion, parseIncheonDir, clearRelayCache, peekRelayCache, CACHE_TTL_MS, SERVICE_NAME, ROUTE_TABLE, UPSTREAM_TIMEOUT_MS, INCHEON_FAIL_COOLDOWN_MS } from '${join('workers/bis-relay/src/index.ts')}';`,
   ].join('\n'),
@@ -72,6 +72,8 @@ const {
   isSupabaseFunctionRelay,
   buildBusLocationsUrl,
   buildNaverRouteUrl,
+  buildNaverCctvUrl,
+  isValidMapCoord,
   isMobileMapUserAgent,
   getBisRelayUrl,
   setBisRelayUrl,
@@ -1121,6 +1123,20 @@ try {
     isMobileMapUserAgent('Mozilla/5.0 (Linux; Android 14; SM-S911N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36') === true &&
       isMobileMapUserAgent('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1') === true &&
       isMobileMapUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36') === false,
+  );
+  // 네이버 지도 CCTV 레이어 바로가기: 검증한 URL 형식(c={lon},{lat},16,0,0,0,cdh) · 좌표 유효할 때만
+  const cctvOk = buildNaverCctvUrl(37.491183, 126.725309);
+  check(
+    '8-14 CCTV URL: https://map.naver.com/p?c={경도},{위도},16,0,0,0,cdh (좌표 순서 lon,lat·줌16·CCTV 레이어 c 플래그)',
+    cctvOk === 'https://map.naver.com/p?c=126.725309,37.491183,16,0,0,0,cdh' &&
+      buildNaverCctvUrl(NaN, 126.7) === null &&
+      buildNaverCctvUrl(0, 0) === null &&
+      isValidMapCoord(37.5, 126.7) === true && isValidMapCoord(40, 126.7) === false,
+    `url=${cctvOk}`,
+  );
+  check(
+    '8-15 정류장 안내 CCTV 버튼: 작은 칸(.cctv-btn) · 새 탭(target=_blank rel=noopener noreferrer) · 좌표 없으면 숨김',
+    /className="cctv-btn"/.test(page) && /href=\{cctvUrl\}/.test(page) && /target="_blank"/.test(page) && /rel="noopener noreferrer"/.test(page) && /cctvUrl && cctvStop &&/.test(page) && /buildNaverCctvUrl\(cctvStop\.lat, cctvStop\.lng\)/.test(page),
   );
   // 보안: 새 파일·테스트에 실제 키(환경변수)·64자 영숫자 문자열이 없어야 함
   const envKey = process.env.DATA_GO_KR_BIS_KEY || '';

@@ -101,7 +101,7 @@ const syn = [
   );
   check(
     '2-4 실정차 정류장 B 2단계 안내 모두 발화 (300m → 잠시 후)',
-    messages.includes('300미터 전, 정류장B 가변차선.') &&
+    messages.includes('정류장B 가변차선, 300미터 후.') &&
       messages.includes('잠시 후, 정류장B 가변차선.'),
     messages.filter((m) => m.includes('정류장B')).join(' | '),
   );
@@ -166,7 +166,7 @@ const syn = [
   const stage300Names = new Set();
   const soonNames = new Set();
   messages.forEach((m) => {
-    const st300 = m.match(/^300미터 전, (.+?)(?: (?:중앙차선|가변차선))?\.$/);
+    const st300 = m.match(/^(.+?)(?: (?:중앙차선|가변차선))?, 300미터 후\.$/);
     if (st300) { stage300Names.add(st300[1]); return; }
     const stSoon = m.match(/^잠시 후, (.+?)(?: (?:중앙차선|가변차선))?\.$/);
     if (stSoon) soonNames.add(stSoon[1]);
@@ -179,7 +179,7 @@ const syn = [
   );
   check(
     '3-3 실정차 21곳 모두 "잠시 후" 안내 완료 · 출발지 제외 20곳 "300미터 전" 안내',
-    soonNames.size === 21 && stage300Names.size === 20 && messages.every((m) => /^(300미터 전|잠시 후), .+\.$/.test(m)) && messages.every((m) => !/500/.test(m)),
+    soonNames.size === 21 && stage300Names.size === 20 && messages.every((m) => /^(잠시 후, .+|.+, 300미터 후)\.$/.test(m)) && messages.every((m) => !/500/.test(m)),
     `300=${stage300Names.size} soon=${soonNames.size} total=${messages.length}`,
   );
   check(
@@ -188,7 +188,7 @@ const syn = [
     `${messages.length}건`,
   );
   const laneKept =
-    messages.some((m) => /^300미터 전, .+,? ?(?:중앙차선|가변차선)\.$/.test(m) || /^300미터 전, .+ (?:중앙차선|가변차선)\.$/.test(m)) &&
+    messages.some((m) => /^.+ (?:중앙차선|가변차선), 300미터 후\.$/.test(m)) &&
     messages.some((m) => /^잠시 후, .+ (?:중앙차선|가변차선)\.$/.test(m));
   check('3-5 실정차 정류장 중앙차선/가변차선 음성 유지', laneKept, messages.filter((m) => /(중앙차선|가변차선)/.test(m)).slice(0, 3).join(' | '));
   check(

@@ -339,3 +339,35 @@ export function buildNaverRouteUrl(route: RouteName | string, opts: { mobile?: b
 export function buildNaverStopUrl(stop: { name: string }): string {
   return `https://map.naver.com/p/search/${encodeURIComponent(stop.name)}`;
 }
+
+/* ─────────────────────────────────────────────────────────────
+ * 네이버 지도 CCTV 레이어 바로가기
+ * - 2027-01-01 브라우저에서 실제 열어 확인한 형식:
+ *   https://map.naver.com/p?c={경도},{위도},{줌},0,0,0,cdh
+ *   · 좌표는 경도·위도(소수점 WGS84) 순서, 줌 16에서 카메라 아이콘이 보임
+ *   · 마지막 레이어 플래그의 `c` 가 CCTV 레이어 ON (cdh 에서 교통정보·CCTV 표시,
+ *     하단에 서울시설공단·국토교통부·경기도교통정보센터 출처가 뜸). `dh` 만 넣으면 CCTV OFF.
+ * - 좌표가 유효한(대한민국 범위) 경우에만 URL 을 만들고, 아니면 null → 버튼 숨김
+ ───────────────────────────────────────────────────────────── */
+
+export const NAVER_MAP_CCTV_BASE = 'https://map.naver.com/p';
+export const NAVER_MAP_CCTV_ZOOM = 16;
+export const NAVER_MAP_CCTV_LAYERS = 'cdh';
+
+/** 위도·경도가 대한민국 범위의 유효한 좌표인가 */
+export function isValidMapCoord(lat: number, lon: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= 33 &&
+    lat <= 39 &&
+    lon >= 124 &&
+    lon <= 132
+  );
+}
+
+/** 네이버 지도 CCTV 레이어를 해당 좌표 중심으로 연다(좌표가 유효하지 않으면 null) */
+export function buildNaverCctvUrl(lat: number, lon: number): string | null {
+  if (!isValidMapCoord(lat, lon)) return null;
+  return `${NAVER_MAP_CCTV_BASE}?c=${lon.toFixed(6)},${lat.toFixed(6)},${NAVER_MAP_CCTV_ZOOM},0,0,0,${NAVER_MAP_CCTV_LAYERS}`;
+}

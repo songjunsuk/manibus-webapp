@@ -11,7 +11,7 @@ import {
   collectRouteTrips,
   type ActiveBus,
 } from '../../lib/activeBuses';
-import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
+import { buildNaverCctvUrl, buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
 import {
   BIS_LIVE_SOURCE_NOTICE,
   BIS_POLL_INTERVAL_MS,
@@ -42,6 +42,7 @@ import {
   isSpeechSupported,
   loadVoiceEnabled,
   planStopVoice,
+  rollbackStopVoice,
   saveVoiceEnabled,
   speakKorean,
   stopLaneWord,
@@ -451,6 +452,10 @@ export function RoutePage() {
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
   const turnInfo = turnsOn ? nextTurnInfo(navRoute, progress.routeDistanceM) : null;
   const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
+  // CCTV 바로가기: 내비 중이면 현재(없으면 다음) 정류장 좌표, 대기 중이면 이 방향 첫 정류장 좌표 기준
+  const cctvStop = currentStop ?? nextStop ?? navStops[0] ?? null;
+  const cctvUrl = cctvStop ? buildNaverCctvUrl(cctvStop.lat, cctvStop.lng) : null;
+  const cctvWhere = currentStop ? '현재' : nextStop ? '다음' : '출발';
 
   // ===== 반대편 교행 차량 (실시간 GPS 내비 중 · 우리 회사 4개 노선 전체) =====
   // 내 노선뿐 아니라 9500·1000·1400·1500번 전 노선의 운행 중 차량을 배차표 기준 추정 위치로 계산해,
@@ -770,6 +775,13 @@ export function RoutePage() {
       log.lastPriority = spoken.reduce((max, item) => Math.max(max, item.priority), -1);
       spoken.forEach((item, i) => speakKorean(item.text, i === 0));
     }
+    // 6초 쿨다운·3건 제한으로 이번 틱에 읽지 못한 정류장 안내는 기록을 되돌려 다음 틱에 다시 안내한다
+    // (같은 자리의 단속카메라 안내가 정류장 안내를 삼키지 않도록)
+    if (stopPlan.stageMessages.length > 0) {
+      const spokenTexts = new Set(spoken.map((item) => item.text));
+      const missed = stopPlan.stageMessages.filter((text) => !spokenTexts.has(text));
+      if (missed.length > 0) rollbackStopVoice(log, voiceStops, missed);
+    }
   }, [
     progress,
     voiceOn,
@@ -1036,6 +1048,25 @@ export function RoutePage() {
             {virtualCount > 0 ? ` · 가상 ${virtualCount}` : ''})
           </span>
         </div>
+
+        {cctvUrl && cctvStop && (
+          <div className="cctv-row">
+            <a
+              className="cctv-btn"
+              href={cctvUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`${cctvStop.name} 위치 네이버 지도 CCTV 열기`}
+              onClick={() => notify(`${cctvStop.name} 위치 네이버 지도 CCTV를 엽니다.`)}
+            >
+              <span aria-hidden="true">🎥</span> CCTV
+              <Icon name="external" size={12} />
+            </a>
+            <span className="cctv-where">
+              {cctvWhere} · {cctvStop.name}
+            </span>
+          </div>
+        )}
 
         <div className="direction-seg" role="tablist" aria-label="운행 방향">
           <button
