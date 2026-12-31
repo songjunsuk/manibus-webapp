@@ -1,4 +1,5 @@
 import { dateKeyToDow, parseTrip, shortLabel } from './date';
+import { isChoseongQuery, toChoseong } from './driverSearch';
 import type { DispatchData, DispatchRow } from '../types';
 
 /**
@@ -75,29 +76,51 @@ function digitsOf(value: string): string {
   return (value ?? '').replace(/\D/g, '');
 }
 
-/** 한 검색어가 배차 행(기사·차량·순번·노선·교대·시간)과 맞는지 */
-export function rowMatchesTerm(row: DispatchHistoryRow, term: string): boolean {
-  const t = term.toLowerCase();
+export interface DispatchMatchFields {
+  driver: string;
+  route: string;
+  shift: string;
+  time: string;
+  order: string;
+  car: string;
+}
+
+/** 한 검색어가 배차 한 줄(기사·차량·순번·노선·교대·시간·초성)과 맞는지 */
+export function dispatchFieldMatches(term: string, fields: DispatchMatchFields): boolean {
+  const t = term.toLowerCase().trim();
   if (!t) return true;
-  if (row.driver.toLowerCase().includes(t)) return true;
-  if (row.route.toLowerCase().includes(t)) return true;
-  if (row.shift.toLowerCase().includes(t)) return true;
-  if (row.time.toLowerCase().includes(t)) return true;
-  if (row.order.toLowerCase() === t) return true;
+  const driver = (fields.driver ?? '').toLowerCase();
+  const route = (fields.route ?? '').toLowerCase();
+  const shift = (fields.shift ?? '').toLowerCase();
+  const time = (fields.time ?? '').toLowerCase();
+  const order = fields.order ?? '';
+  const car = fields.car ?? '';
+  if (driver.includes(t)) return true;
+  // 기사 이름 초성 ('ㅅㅈㅅ' → 송준석)
+  if (isChoseongQuery(t) && toChoseong(driver).includes(t)) return true;
+  if (route.includes(t)) return true;
+  if (shift.includes(t)) return true;
+  if (time.includes(t)) return true;
+  if (order.toLowerCase() === t) return true;
   // 순번 숫자 비교 ('6' → '06')
-  if (/^\d{1,2}$/.test(t) && /^\d{1,2}$/.test(row.order) && Number(row.order) === Number(t)) {
+  if (/^\d{1,2}$/.test(t) && /^\d{1,2}$/.test(order) && Number(order) === Number(t)) {
     return true;
   }
   // 차량번호: '4559' · '4559호' · '59'(끝 2자리)
   const termDigits = digitsOf(t);
   const remainder = t.replace(/[\d]/g, '').replace(/호/g, '').trim();
   if (termDigits.length >= 2 && remainder === '') {
-    const carDigits = digitsOf(row.car);
+    const carDigits = digitsOf(car);
     if (termDigits.length >= 4) return carDigits === termDigits;
     return carDigits.endsWith(termDigits);
   }
-  if (t.includes('호') && row.car.toLowerCase().includes(t)) return true;
+  if (t.includes('호') && `${car} ${car}호`.toLowerCase().includes(t)) return true;
   return false;
+}
+
+/** 검색어 한 덩어리가 배차 이력 행과 맞는지 */
+export function rowMatchesTerm(row: DispatchHistoryRow, term: string): boolean {
+  return dispatchFieldMatches(term, row);
 }
 
 export function rowMatchesParsed(row: DispatchHistoryRow, parsed: ParsedDispatchQuery): boolean {
@@ -192,6 +215,8 @@ export function collectHistoryRows(dispatch: DispatchData | null | undefined): D
 export interface DispatchSearchOptions {
   /** 이 날짜에만 한정 (날짜 칩/달력으로 고른 날 + 검색어 조합) */
   dateKey?: string;
+  /** 이 노선에만 한정 (노선 칩 + 검색어 조합 · 'SP' 같은 값 제외) */
+  route?: string;
 }
 
 /** 검색어(이름·차량·순번·날짜)에 맞는 배차 이력을 최신순으로 */
@@ -205,6 +230,7 @@ export function searchDispatchHistory(
   const rows = collectHistoryRows(dispatch);
   return rows
     .filter((row) => (options?.dateKey ? row.dateKey === options.dateKey : true))
+    .filter((row) => (options?.route ? row.route === options.route : true))
     .filter((row) => rowMatchesParsed(row, parsed))
     .sort((a, b) => {
       const byDate = b.dateKey.localeCompare(a.dateKey);

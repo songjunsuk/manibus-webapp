@@ -3658,3 +3658,17 @@ html[data-theme='dark'] .parse-changes {
   padding: 8px 10px;
   line-height: 1.5;
 }
+
+/* 노선별 오전·오후를 한 번에: 넓은 화면은 좌우 2단, 좁은 화면은 오전 표 아래 오후 표 */
+.rb-shifts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+@media (max-width: 520px) {
+  .rb-shifts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}

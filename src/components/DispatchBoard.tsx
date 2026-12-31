@@ -5,6 +5,7 @@ import {
   OFFICIAL_9500_SHORT_TITLE,
 } from '../data/official9500';
 import { OfficialTimetableModal } from './OfficialTimetableModal';
+import { dispatchFieldMatches } from '../lib/dispatchSearch';
 
 /** 차량번호 표시: 원본은 "4591", 화면에는 "4591호" */
 export function formatCar(car: string): string {
@@ -26,11 +27,21 @@ export function visibleNoteText(note: string | undefined): string {
 }
 
 function rowMatches(row: DispatchDetailRow, shift: string, route: string, q: string): boolean {
-  if (!q) return true;
-  const haystack = [route, shift, row.seq, row.car, row.driver, row.t1, row.t2, row.t3 ?? '']
-    .join(' ')
-    .toLowerCase();
-  return haystack.includes(q);
+  const query = q.trim();
+  if (!query) return true;
+  const time = [row.t1, row.t2, row.t3 ?? '']
+    .flatMap((text) => (text || '').split('~'))
+    .join(' ');
+  const fields = {
+    driver: row.driver,
+    route,
+    shift,
+    time: `${time} ${row.trips.map((trip) => `${trip.start} ${trip.end}`).join(' ')}`,
+    order: row.seq,
+    car: row.car,
+  };
+  // 공백으로 나눈 검색어를 모두 만족해야 한다 (날짜 칸·노선 칩과 AND 조합)
+  return query.split(/\s+/).every((term) => dispatchFieldMatches(term, fields));
 }
 
 export function countDayRows(day: DispatchDay | undefined, routeOrder: string[]): number {
@@ -229,8 +240,10 @@ function RouteBoard({
         </div>
       )}
 
-      {am && <ShiftBlock route={rd.route} shift="오전" detail={am} q={q} highlightName={highlightName} />}
-      {pm && <ShiftBlock route={rd.route} shift="오후" detail={pm} q={q} highlightName={highlightName} />}
+      <div className="rb-shifts">
+        {am && <ShiftBlock route={rd.route} shift="오전" detail={am} q={q} highlightName={highlightName} />}
+        {pm && <ShiftBlock route={rd.route} shift="오후" detail={pm} q={q} highlightName={highlightName} />}
+      </div>
 
       <div className="rb-block">
         <div className="rb-block-head">

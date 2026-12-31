@@ -305,7 +305,9 @@ export function DispatchAdminPage() {
   const trimmedQuery = query.trim();
   const searchAllActive = trimmedQuery !== '' && (searchAllDates || !dateTouched);
   const historyHits = searchAllActive
-    ? searchDispatchHistory(snapshot.dispatch, trimmedQuery)
+    ? searchDispatchHistory(snapshot.dispatch, trimmedQuery, {
+        route: routeFilter !== '전체' ? routeFilter : undefined,
+      })
     : [];
 
   return (
@@ -393,7 +395,10 @@ export function DispatchAdminPage() {
 
         {searchAllActive ? (
           <>
-            <div className="search-count">전체 날짜 검색 {historyHits.length}건 · 최신순</div>
+            <div className="search-count">
+              전체 날짜 검색 {historyHits.length}건
+              {routeFilter !== '전체' ? ` · ${routeFilter}` : ''} · 최신순
+            </div>
             <DispatchHistoryList rows={historyHits} />
           </>
         ) : (

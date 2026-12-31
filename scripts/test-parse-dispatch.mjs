@@ -16,6 +16,7 @@ writeFileSync(
   entryFile,
   [
     `export * from '${join('src/lib/dispatchDay.ts')}';`,
+    `export * from '${join('src/lib/dispatchSearch.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { DEMO_PROFILES } from '${join('src/data/seedStore.ts')}';`,
     `export { createLocalStore } from '${join('src/lib/store/localStore.ts')}';`,
@@ -44,6 +45,8 @@ const {
   buildDispatchDay,
   applyDayRowOverrides,
   diffDispatcherDay,
+  searchDispatchHistory,
+  dispatchFieldMatches,
   SEED_DISPATCH,
   DEMO_PROFILES,
   createLocalStore,
@@ -185,6 +188,16 @@ try {
 check('8-3 로컬 모드 사진 분석 안내', localParseMsg.includes('Supabase'));
 
 // ── 9. 소스 점검 (UI·Edge Function·캐시) ────────────────────
+const routeHits = searchDispatchHistory(SEED_DISPATCH, '송준석', { route: '9500번' });
+check('9-11 전체 날짜 검색 + 노선 칩: 9500번만', routeHits.length > 0 && routeHits.every((row) => row.route === '9500번'), String(routeHits.length));
+check('9-12 전체 날짜 검색 + 노선 칩: 다른 노선이면 0건', searchDispatchHistory(SEED_DISPATCH, '송준석', { route: '1000번' }).length === 0);
+const chosungHits = searchDispatchHistory(SEED_DISPATCH, 'ㅅㅈㅅ', { route: '9500번' });
+check('9-13 기사 이름 초성 검색 (ㅅㅈㅅ → 송준석)', chosungHits.length > 0 && chosungHits.every((row) => row.driver === '송준석'), String(chosungHits.length));
+const comboHits = searchDispatchHistory(SEED_DISPATCH, '송준석 4559', { dateKey: '2027-01-01', route: '9500번' });
+check('9-14 날짜 + 노선 + 차량 + 기사 조합(AND)', comboHits.length === 1 && comboHits[0].dateKey === '2027-01-01' && comboHits[0].route === '9500번', JSON.stringify(comboHits[0] ?? null));
+check('9-15 차량번호 호 포함 검색 (4559호)', dispatchFieldMatches('4559호', { driver: '송준석', route: '9500번', shift: '오전', time: '07:05', order: '06', car: '4559' }));
+const boardSrc = readFileSync(path.join(root, 'src/components/DispatchBoard.tsx'), 'utf8');
+check('9-16 노선별 오전·오후 동시 표시(.rb-shifts)', boardSrc.includes('rb-shifts') && boardSrc.includes("shift=\"오전\"") && boardSrc.includes("shift=\"오후\""));
 const adminSrc = readFileSync(path.join(root, 'src/pages/admin/DispatchAdminPage.tsx'), 'utf8');
 const fnSrc = readFileSync(path.join(root, 'supabase/functions/parse-dispatch-image/index.ts'), 'utf8');
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
@@ -199,7 +212,7 @@ check('9-7 Edge Function: JSON 스키마·빈 결과 가드', fnSrc.includes('re
 check('9-8 supabaseStore: invoke·replaceDispatchDay 구현', storeSrc.includes("invoke('parse-dispatch-image'") && storeSrc.includes('replaceDispatchDay') && storeSrc.includes("from('dispatches').delete().eq('service_date'"));
 const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('9-9 기사 홈 다가오는 마감 일정 칸 삭제', !dispatchPageSrc.includes('다가오는 마감 일정'));
-check('9-10 서비스워커 캐시 v15', swSrc.includes("manibus-shell-v15"));
+check('9-10 서비스워커 캐시 v16', swSrc.includes("manibus-shell-v16"));
 
 rmSync(tempDir, { recursive: true, force: true });
 

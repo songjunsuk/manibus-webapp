@@ -43,7 +43,7 @@ function digitsOnly(value: string): string {
   return value.replace(/[^\d]/g, '');
 }
 
-function isChoseongQuery(query: string): boolean {
+export function isChoseongQuery(query: string): boolean {
   return query.length > 0 && [...query].every((ch) => CHOSEONG_SET.has(ch));
 }
 
