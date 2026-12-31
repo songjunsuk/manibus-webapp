@@ -721,6 +721,12 @@ textarea.field {
   padding: 11px 14px;
   color: var(--text);
 }
+/* iOS Safari 영문 키보드 강제 락 해제용 비밀번호 마스킹:
+   type="password" 대신 type="text" + 글자 가리기(•) */
+.pw-masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
 .search-input {
   padding-left: 42px;
 }

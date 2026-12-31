@@ -53,35 +53,41 @@ export function LoginPage() {
         <p className="login-sub">아이디는 각자 이름, 초기 비밀번호는 0000 입니다.</p>
         <form onSubmit={handleSubmit}>
           <div className="form-row">
-            <label className="field-label" htmlFor="login-name">
+            <label className="field-label" htmlFor="driver-name">
               이름 (예: 송준석, 관리자)
             </label>
-            {/* 이름은 한글 입력이 기본 — iOS Safari/아이폰 크롬이 영문 전용 키보드를 띄우지 않도록
-                autoComplete="username"(영문 계정 자동완성)을 빼고 한글 자판(inputMode="text" · lang="ko")을 지정한다 */}
+            {/* iOS Safari/WebKit은 같은 form 안에 type="password" 입력칸이 있으면 바로 위 이름 칸을
+                Keychain 아이디 칸으로 판정해 영문(ASCII) 전용 키보드로 고정한다.
+                그래서 ① 이름 칸은 autoCapitalize/autoCorrect/spellCheck 없이 일반 이름 입력칸(autoComplete="name" · lang="ko")으로 두고
+                ② 비밀번호 칸은 type="password" 대신 type="text" + CSS -webkit-text-security: disc(.pw-masked)로 가린다.
+                id/name 에는 user·login·email·id 단어를 쓰지 않는다. */}
             <input
-              id="login-name"
+              id="driver-name"
               className="field"
               type="text"
+              name="driver_full_name"
               inputMode="text"
               lang="ko"
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
+              autoComplete="name"
+              enterKeyHint="next"
               placeholder="예: 송준석, 관리자"
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
             />
           </div>
           <div className="form-row">
-            <label className="field-label" htmlFor="login-pw">
+            <label className="field-label" htmlFor="driver-pin">
               비밀번호 (초기 0000)
             </label>
             <input
-              id="login-pw"
-              className="field"
-              type="password"
-              autoComplete="current-password"
+              id="driver-pin"
+              className="field pw-masked"
+              type="text"
+              name="pin_code"
+              autoComplete="off"
+              enterKeyHint="go"
+              data-1p-ignore="true"
+              data-lpignore="true"
               placeholder="초기 비밀번호 0000"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
