@@ -253,6 +253,11 @@ svg.glyph {
   color: #b91c1c;
   font-weight: 800;
 }
+.card-hero .pill-turnaround {
+  background: #fde68a;
+  color: #7c2d12;
+  font-weight: 800;
+}
 .card-hero .hero-subbox {
   background: rgb(255 255 255 / 0.14);
   border-radius: 14px;
@@ -321,6 +326,27 @@ html[data-theme='dark'] .link-btn {
   font-weight: 800;
   letter-spacing: -0.03em;
   line-height: 1.08;
+}
+.hero-time-label {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1.2;
+  color: rgb(255 255 255 / 0.86);
+}
+.hero-time-num {
+  display: block;
+}
+.hero-time-yangjae .hero-time-label {
+  color: #fde68a;
+}
+.hero-time-sub {
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: rgb(255 255 255 / 0.86);
 }
 .hero-meta {
   font-size: 13px;
@@ -955,6 +981,33 @@ html[data-theme='dark'] .nav-next-name {
 }
 
 /* ── Direction & Naver-style stop table ─────────────────── */
+.turnaround-box {
+  margin: 10px 0 0;
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.turnaround-box-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: var(--bus-red-strong);
+}
+html[data-theme='dark'] .turnaround-box-title {
+  color: var(--accent);
+}
+.turnaround-box .caption {
+  margin: 0;
+}
+.turnaround-switch-btn {
+  width: 100%;
+  min-height: 48px;
+  background: var(--bus-red);
+  color: #ffffff;
+  font-weight: 800;
+}
 .direction-seg {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

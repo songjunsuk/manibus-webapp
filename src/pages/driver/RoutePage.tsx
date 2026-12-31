@@ -27,6 +27,16 @@ import {
 } from '../../lib/voice';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
 import {
+  activeTurnaroundTrip,
+  getDriverTurnaroundTrips,
+  isAtYangjaeTurnaround,
+  isTurnaroundPassed,
+  loadTurnaroundFlags,
+  markTurnaroundPassed,
+  resolveDriverTurnaround,
+  TURNAROUND_ROUTE,
+} from '../../lib/turnaround';
+import {
   NAV_SAFETY_NOTE,
   NAV_SOURCE_NOTE,
   collectGuidanceTriggers,
@@ -101,6 +111,12 @@ export function RoutePage() {
   const [navRoute, setNavRoute] = useState<NavRouteData | null>(null);
   const [cameraData, setCameraData] = useState<CameraData | null>(null);
   const [navDataError, setNavDataError] = useState<string | null>(null);
+  // 9500번 양재꽃시장 회차 완료 플래그 (GPS 회차지 통과 시 날짜·회차별로 localStorage 에 저장)
+  const [turnaroundFlags, setTurnaroundFlags] = useState<Record<string, number>>(() =>
+    loadTurnaroundFlags(),
+  );
+  // 회차지 통과 후 하행 전환을 누르면 GPS 내비를 하행으로 이어서 다시 시작하기 위한 신호
+  const [restartGpsPending, setRestartGpsPending] = useState(false);
   // 같은 안내를 두 번 읽지 않기 위한 기록 (내비 시작·노선/방향 변경 때 초기화)
   const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
   const resetVoiceLog = () => {
@@ -264,6 +280,69 @@ export function RoutePage() {
   const turnInfo = turnsOn ? nextTurnInfo(navRoute, progress.routeDistanceM) : null;
   const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
   const sourceNote = NAV_SOURCE_NOTE(cameraData?.dataDate ?? null);
+
+  // ===== 9500번 양재꽃시장 회차 감지 (GPS 회차지 350m 이내 · 시간 기준 복귀 구간) =====
+  const driverToday = (snapshot?.dispatch.myDates ?? []).find((d) => d.key === todayKeyStr);
+  const turnaroundTrips =
+    route === TURNAROUND_ROUTE
+      ? getDriverTurnaroundTrips(todayDay, route, driverToday?.type, profile?.name ?? '')
+      : [];
+  const turnaroundTripForNow = activeTurnaroundTrip(
+    turnaroundTrips,
+    now.getHours() * 60 + now.getMinutes(),
+  );
+  const turnaroundNow = resolveDriverTurnaround(
+    driverToday,
+    todayDay,
+    profile?.name ?? '',
+    now,
+    turnaroundFlags,
+  );
+  const gpsAtTurnaround =
+    route === TURNAROUND_ROUTE && isNavigating && isAtYangjaeTurnaround(progress.position);
+  const turnaroundPassedNow = Boolean(
+    driverToday &&
+      turnaroundTripForNow &&
+      isTurnaroundPassed(turnaroundFlags, driverToday.key, turnaroundTripForNow.key),
+  );
+  // 상행(부평→양재) 안내 중 회차지에 닿았거나 복귀 시간대이면 양재 출발·하행 원탭 전환 버튼을 보여 준다.
+  const showTurnaroundSwitch =
+    route === TURNAROUND_ROUTE &&
+    direction === 'up' &&
+    (gpsAtTurnaround || turnaroundNow.active || turnaroundPassedNow);
+
+  // GPS 내비 중 회차지 반경 350m 안에 들어오면 그 날짜·회차의 회차 완료 플래그를 저장한다.
+  useEffect(() => {
+    if (!gpsAtTurnaround || !driverToday || !turnaroundTripForNow) return;
+    if (isTurnaroundPassed(turnaroundFlags, driverToday.key, turnaroundTripForNow.key)) return;
+    setTurnaroundFlags(markTurnaroundPassed(driverToday.key, turnaroundTripForNow.key));
+  }, [gpsAtTurnaround, driverToday, turnaroundTripForNow, turnaroundFlags]);
+
+  // 회차지 통과 후 하행으로 전환했을 때: GPS 내비를 쓰고 있었다면 하행 안내를 이어서 시작한다.
+  useEffect(() => {
+    if (!restartGpsPending || direction !== 'down') return;
+    setRestartGpsPending(false);
+    resetVoiceLog();
+    startGps();
+    if (voiceOn) {
+      speakKorean(`${route} 하행 실시간 안내를 시작합니다.`, true);
+    }
+  }, [restartGpsPending, direction, route, voiceOn, startGps]);
+
+  // 회차지에서 양재 출발(하행)로 원탭 전환: 방향을 하행으로 바꾸고 회차 완료를 기록한다.
+  const switchToDownFromTurnaround = () => {
+    if (direction !== 'down') {
+      changeDirection('down');
+    }
+    if (driverToday && turnaroundTripForNow) {
+      setTurnaroundFlags(markTurnaroundPassed(driverToday.key, turnaroundTripForNow.key));
+    }
+    if (progress.mode === 'gps') {
+      setRestartGpsPending(true);
+    } else {
+      notify('양재 출발 · 하행 안내로 전환했어요.');
+    }
+  };
 
   // 내비 시작: 사용자 탭 이벤트 안에서 바로 첫 음성을 읽어 모바일 브라우저의 음성 잠금을 푼다.
   const handleStartGps = () => {
@@ -549,6 +628,32 @@ export function RoutePage() {
           </div>
         )}
 
+        {showTurnaroundSwitch && (
+          <div className="turnaround-box" role="status">
+            <div className="turnaround-box-title">
+              🔄 양재꽃시장 회차지 · 양재 출발(하행) 구간
+            </div>
+            <p className="caption">
+              {gpsAtTurnaround
+                ? '양재꽃시장 회차지 반경 350m 안에 있습니다. 양재에서 출발할 때 누르면 하행(양재→부평) 안내로 이어집니다.'
+                : turnaroundNow.active
+                  ? `지금은 양재 출발 시간대입니다${
+                      turnaroundNow.trip
+                        ? ` (${turnaroundNow.trip.label} 양재 출발 ${turnaroundNow.trip.yangjaeDep})`
+                        : ''
+                    }. 하행(양재→부평)으로 전환하면 회차지부터 안내합니다.`
+                  : '회차지 통과가 기록되었습니다. 하행(양재→부평)으로 전환하면 회차지부터 안내합니다.'}
+            </p>
+            <button
+              type="button"
+              className="btn turnaround-switch-btn"
+              onClick={switchToDownFromTurnaround}
+            >
+              🔄 양재 출발 · 하행으로 전환
+            </button>
+          </div>
+        )}
+
         <div className="action-pair">
           {progress.mode === 'gps' ? (
             <button type="button" className="btn btn-red" onClick={handleStopGps}>
@@ -654,6 +759,17 @@ export function RoutePage() {
             <span className="dir-text">{data.downDirection}</span>
           </button>
         </div>
+
+        {showTurnaroundSwitch && (
+          <button
+            type="button"
+            className="btn turnaround-switch-btn"
+            style={{ marginBottom: 12 }}
+            onClick={switchToDownFromTurnaround}
+          >
+            🔄 양재 출발 · 하행으로 전환
+          </button>
+        )}
 
         {/* 운행 차량 위치 추정 출처 */}
         <div className="bus-source-row">

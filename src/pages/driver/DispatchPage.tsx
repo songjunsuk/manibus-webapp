@@ -14,6 +14,7 @@ import {
   toDateKey,
 } from '../../lib/date';
 import { noticeContent, noticeMeta } from '../../lib/notice';
+import { loadTurnaroundFlags, resolveDriverTurnaround } from '../../lib/turnaround';
 import { ROUTE_NAMES, type AmendedDispatch, type MyDay } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
@@ -128,6 +129,9 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   ];
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
   const heroNote = visibleNoteText(cur?.note);
+  // 9500번 양재꽃시장 회차 후: 시간 기준(양재 도착 이후) 또는 GPS 회차지 통과 플래그로 양재 출발 시각 전환
+  const turnaroundFlags = loadTurnaroundFlags();
+  const turnaround = resolveDriverTurnaround(cur, dayBoard, profile.name, now, turnaroundFlags);
 
   const handleMarkRead = async (id: string) => {
     try {
@@ -220,11 +224,24 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               {cur.label}({cur.dow}) · {cur.route}
             </div>
             <div className="hero-badges">
+              {turnaround.active && (
+                <span className="tag pill-turnaround">{turnaround.badgeText}</span>
+              )}
               {showNextBadge && <span className="tag pill-next">다음 일정</span>}
               <span className="tag pill-soft">{heroBadge}</span>
             </div>
           </div>
-          <div className="hero-time">{cur.firstStart ?? cur.type}</div>
+          {turnaround.trip ? (
+            <>
+              <div className={`hero-time${turnaround.active ? ' hero-time-yangjae' : ''}`}>
+                <span className="hero-time-label">{turnaround.mainLabel}</span>
+                <span className="hero-time-num">{turnaround.mainTime}</span>
+              </div>
+              <div className="hero-time-sub">{turnaround.subText}</div>
+            </>
+          ) : (
+            <div className="hero-time">{cur.firstStart ?? cur.type}</div>
+          )}
           <div className="hero-meta">
             {cur.order !== '-' && cur.car !== '-'
               ? `순번 ${cur.order} · 차량 ${carDisplay}`
