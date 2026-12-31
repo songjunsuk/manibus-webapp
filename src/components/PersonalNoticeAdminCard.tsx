@@ -12,7 +12,7 @@ import {
 import type { Profile } from '../types';
 
 /**
- * 관리자 · 개별 공지 발송 카드 (배차·공지 탭 상단)
+ * 관리자 · 개별 공지 발송 카드 (공지 탭 상단)
  * - 기사 검색 선택(이름·초성·노선·차량번호) · 제목 · 내용 → 개별 공지 발송 (구분 칩 제거)
  * - 아래에 보낸 개별 공지 목록: 미확인(빨강) / 확인 완료 · 12/31 21:50(초록) 배지 + 삭제
  * - Supabase 모드에서는 profiles 의 실제 UUID 로 발송한다 (listDriverProfiles).
@@ -132,7 +132,6 @@ export function PersonalNoticeAdminCard() {
             id="personal-notice-title"
             className="field"
             type="text"
-            placeholder="예: 블랙박스 영상 제출해 주세요"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
           />
@@ -145,7 +144,6 @@ export function PersonalNoticeAdminCard() {
           <textarea
             id="personal-notice-body"
             className="field"
-            placeholder="예: 12/31 18시까지 사무실로 영상 파일 제출 부탁드립니다."
             value={body}
             onChange={(event) => setBody(event.target.value)}
           />

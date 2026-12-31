@@ -1,14 +1,16 @@
 import { useState } from 'react';
 import { AppShell, type TabDef } from '../../components/AppShell';
 import { useApp } from '../../context/AppContext';
+import { AdminNoticesPage } from './AdminNoticesPage';
 import { ApprovalsPage } from './ApprovalsPage';
 import { DispatchAdminPage } from './DispatchAdminPage';
 import { MaintenancePage } from './MaintenancePage';
 
 const TABS: TabDef[] = [
+  { id: 'dispatch', label: '배차', icon: 'calendar' },
   { id: 'approvals', label: '승인·마감', icon: 'check-circle' },
-  { id: 'maintenance', label: '정비 관리', icon: 'wrench' },
-  { id: 'dispatch', label: '배차·공지', icon: 'megaphone' },
+  { id: 'maintenance', label: '정비', icon: 'wrench' },
+  { id: 'notices', label: '공지', icon: 'megaphone' },
 ];
 
 const TAB_KEY = 'manibus.tab.admin';
@@ -17,9 +19,10 @@ export function AdminApp() {
   const { profile } = useApp();
   const [tab, setTab] = useState<string>(() => {
     try {
-      return sessionStorage.getItem(TAB_KEY) || 'approvals';
+      const saved = sessionStorage.getItem(TAB_KEY);
+      return saved && TABS.some((item) => item.id === saved) ? saved : 'dispatch';
     } catch {
-      return 'approvals';
+      return 'dispatch';
     }
   });
 
@@ -41,9 +44,10 @@ export function AdminApp() {
       activeTab={tab}
       onTabChange={changeTab}
     >
+      {tab === 'dispatch' && <DispatchAdminPage />}
       {tab === 'approvals' && <ApprovalsPage />}
       {tab === 'maintenance' && <MaintenancePage />}
-      {tab === 'dispatch' && <DispatchAdminPage />}
+      {tab === 'notices' && <AdminNoticesPage />}
     </AppShell>
   );
 }

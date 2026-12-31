@@ -19,7 +19,7 @@ export function LoginPage() {
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     if (!identifier.trim()) {
-      setError('이름을 입력해 주세요. 예: 송준석, 관리자');
+      setError('이름을 입력해 주세요.');
       return;
     }
     if (!password) {
@@ -54,7 +54,7 @@ export function LoginPage() {
         <form onSubmit={handleSubmit}>
           <div className="form-row">
             <label className="field-label" htmlFor="driver-name">
-              이름 (예: 송준석, 관리자)
+              이름
             </label>
             {/* iOS Safari/WebKit은 같은 form 안에 type="password" 입력칸이 있으면 바로 위 이름 칸을
                 Keychain 아이디 칸으로 판정해 영문(ASCII) 전용 키보드로 고정한다.
@@ -70,7 +70,6 @@ export function LoginPage() {
               lang="ko"
               autoComplete="name"
               enterKeyHint="next"
-              placeholder="예: 송준석, 관리자"
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
             />

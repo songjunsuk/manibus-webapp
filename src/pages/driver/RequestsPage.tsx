@@ -290,7 +290,6 @@ export function RequestsPage() {
                   id="leave-reason"
                   className="field"
                   type="text"
-                  placeholder="예: 개인 사정, 병원 진료"
                   value={reason}
                   onChange={(event) => setReason(event.target.value)}
                 />

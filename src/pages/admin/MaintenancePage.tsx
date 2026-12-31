@@ -368,9 +368,6 @@ function DirectSwapCard() {
             id="direct-swap-text"
             className="field"
             rows={3}
-            placeholder={
-              '예)\n@(마니버스) 9500/권현태기사 @(마니버스) 9500/석성근기사 85호 정비 16호 대차\n@(마니버스) 9500/김대행기사 @(마니버스) 9500/최영현기사 02호 정비 90호 대차'
-            }
             value={pasteText}
             onChange={(event) => setPasteText(event.target.value)}
           />
@@ -450,7 +447,7 @@ function DirectSwapCard() {
                       className="field"
                       type="text"
                       inputMode="numeric"
-                      placeholder={row.origRaw ? `파싱: ${row.origRaw}` : '예: 4585호'}
+                      placeholder={row.origRaw ? `파싱: ${row.origRaw}` : undefined}
                       value={row.origCar}
                       onChange={(event) =>
                         changeRowCar(row.key, 'origCar', event.target.value)
@@ -466,7 +463,7 @@ function DirectSwapCard() {
                       className="field"
                       type="text"
                       inputMode="numeric"
-                      placeholder={row.replaceRaw ? `파싱: ${row.replaceRaw}` : '예: 4516호'}
+                      placeholder={row.replaceRaw ? `파싱: ${row.replaceRaw}` : undefined}
                       value={row.replaceCar}
                       onChange={(event) =>
                         changeRowCar(row.key, 'replaceCar', event.target.value)
@@ -522,7 +519,6 @@ function DirectSwapCard() {
               className="field"
               type="text"
               inputMode="numeric"
-              placeholder="예: 4516호"
               value={directReplace}
               onChange={(event) => setDirectReplace(event.target.value)}
             />
@@ -636,7 +632,6 @@ function MaintAdminCard({ item }: { item: MaintenanceRequest }) {
           id={`rep-${item.id}`}
           className="field"
           type="text"
-          placeholder="예: 4588호(예비차)"
           value={repCar}
           onChange={(event) => setRepCar(event.target.value)}
         />
@@ -650,7 +645,6 @@ function MaintAdminCard({ item }: { item: MaintenanceRequest }) {
           id={`memo-${item.id}`}
           className="field"
           type="text"
-          placeholder="예: 히터 모터 교체 완료, 고정차 복귀 가능"
           value={memo}
           onChange={(event) => setMemo(event.target.value)}
         />

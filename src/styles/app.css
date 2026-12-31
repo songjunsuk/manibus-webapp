@@ -1503,6 +1503,10 @@ html[data-theme='dark'] .stop-line {
   color: var(--text);
   background: var(--fill);
 }
+.tab-btn span {
+  white-space: nowrap;
+  line-height: 1.15;
+}
 
 /* ── Modal / sheet ──────────────────────────────────────── */
 .overlay {

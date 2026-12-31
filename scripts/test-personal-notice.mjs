@@ -140,7 +140,7 @@ check('5-6 schema: 실시간 publication 에 personal_notices 포함', /'persona
 check('5-7 schema: 재실행 안전 (drop policy if exists / if not exists)', (schema.match(/drop policy if exists "personal_notices_/g) ?? []).length === 4);
 
 const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('5-8 sw: 캐시 manibus-shell-v13', sw.includes("const CACHE_NAME = 'manibus-shell-v13'"));
+check('5-8 sw: 캐시 manibus-shell-v14', sw.includes("const CACHE_NAME = 'manibus-shell-v14'"));
 check('5-9 sw: push · notificationclick 핸들러', sw.includes("addEventListener('push'") && sw.includes("addEventListener('notificationclick'") && sw.includes('showNotification(payload.title'));
 check("5-10 sw: '/' → 앱 첫 화면(하위 경로) 정규화", sw.includes('function resolveNotifyUrl') && sw.includes("raw === '/'") && sw.includes('ROOT_URL'));
 
@@ -158,7 +158,7 @@ check('5-16 내 정보: 휴대폰 알림 켜기 버튼 + 아이폰 홈 화면 �
 
 const dispatchPage = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('5-17 기사 홈: 최상단 개별 공지 배너 + 확인했어요', dispatchPage.indexOf('personal-notice-banner') < dispatchPage.indexOf('date-strip') && dispatchPage.includes('확인했어요') && dispatchPage.includes('visiblePersonalNotices'));
-check('5-18 관리자 배차·공지: 개별 공지 발송 카드 포함', readFileSync(path.join(root, 'src/pages/admin/DispatchAdminPage.tsx'), 'utf8').includes('<PersonalNoticeAdminCard />'));
+check('5-18 관리자 공지: 개별 공지 발송 카드 포함', readFileSync(path.join(root, 'src/pages/admin/AdminNoticesPage.tsx'), 'utf8').includes('<PersonalNoticeAdminCard />'));
 
 rmSync(tempDir, { recursive: true, force: true });
 
