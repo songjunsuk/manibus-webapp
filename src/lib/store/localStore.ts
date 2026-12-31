@@ -14,7 +14,6 @@ import {
 } from '../../data/seedStore';
 import { daysUntilKey, LEAVE_CANCEL_MIN_DAYS, shortLabel, todayKey } from '../date';
 import { newId } from '../id';
-import { MAX_LEAVE_PER_DAY } from '../../types';
 import type {
   AmendedDispatch,
   DayRowInput,
@@ -33,6 +32,7 @@ import { applyDayRowOverrides, sanitizeDayRows } from '../dispatchDay';
 
 const K = {
   closedDates: 'manibus.v1.closed_dates',
+  leaveLimits: 'manibus.v1.leave_limits',
   leaves: 'manibus.v1.leaves',
   maintenance: 'manibus.v1.maintenance',
   notices: 'manibus.v1.notices',
@@ -251,6 +251,7 @@ export function createLocalStore(): ManibusStore {
       return {
         dispatch: merged,
         closedDates: readJSON<Record<string, boolean>>(K.closedDates, SEED_CLOSED_DATES),
+        leaveLimits: readJSON<Record<string, number>>(K.leaveLimits, {}),
         leaves: readJSON<LeaveRequest[]>(K.leaves, SEED_LEAVES),
         maintenance: readJSON<MaintenanceRequest[]>(K.maintenance, SEED_MAINTENANCE),
         notices: readJSON<Notice[]>(K.notices, SEED_NOTICES),
@@ -275,11 +276,33 @@ export function createLocalStore(): ManibusStore {
       emit();
     },
 
+    async setLeaveLimit(date: string, maxLeave: number | null, closedBy: string): Promise<void> {
+      void closedBy;
+      const limits = readJSON<Record<string, number>>(K.leaveLimits, {});
+      if (maxLeave === null || Number.isNaN(maxLeave)) {
+        delete limits[date];
+      } else {
+        limits[date] = Math.max(0, Math.floor(Number(maxLeave)));
+      }
+      writeJSON(K.leaveLimits, limits);
+      emit();
+    },
+
     async createLeaveRequest(input: CreateLeaveInput): Promise<void> {
       const leaves = readJSON<LeaveRequest[]>(K.leaves, SEED_LEAVES);
-      // 제출 직전 한 번 더 10명 정원과 중복 신청을 확인한다 (동시/중복 신청 방지)
-      if (countLeavesForDate(leaves, input.date) >= MAX_LEAVE_PER_DAY) {
-        throw new Error(`${input.date}는 ${MAX_LEAVE_PER_DAY}명 정원이 마감되었어요. (반려로 자리가 나면 다시 열립니다)`);
+      const closedDates = readJSON<Record<string, boolean>>(K.closedDates, SEED_CLOSED_DATES);
+      if (closedDates[input.date]) {
+        throw new Error(`${input.date}는 관리자가 마감한 날짜예요.`);
+      }
+      // 날짜별 관리자 설정 인원이 있을 때만 제한한다 (없으면 제한 없음)
+      const limits = readJSON<Record<string, number>>(K.leaveLimits, {});
+      const limit = typeof limits[input.date] === 'number' ? limits[input.date] : null;
+      if (limit !== null && countLeavesForDate(leaves, input.date) >= limit) {
+        throw new Error(
+          limit === 0
+            ? `${input.date}는 신청을 받지 않는 날짜예요.`
+            : `${input.date}는 ${limit}명 정원이 마감되었어요. (반려로 자리가 나면 다시 열립니다)`,
+        );
       }
       const duplicate = leaves.some(
         (item) =>

@@ -19,7 +19,7 @@
 // 배포:
 //   supabase functions deploy parse-dispatch-image --project-ref hvpnpldmqngbjuhytutq
 //   supabase secrets set GEMINI_API_KEY=... --project-ref hvpnpldmqngbjuhytutq
-//   (모델은 GEMINI_MODEL 로 덮어쓸 수 있고, 기본은 gemini-3.8-flash)
+//   (모델은 GEMINI_MODEL 로 덮어쓸 수 있고, 기본은 gemini-3.1-flash-lite)
 // ============================================================
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -50,9 +50,10 @@ const anonKey = pickKey(
   Deno.env.get('SUPABASE_ANON_KEY'),
 );
 const geminiApiKey = (Deno.env.get('GEMINI_API_KEY') ?? '').trim();
-const primaryModel = (Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.8-flash').trim();
-// 2026-12 기준 새 API 키에서 2.5-flash 계열은 404(신규 사용자 제공 종료) → 최신 Flash 계열로 자동 폴백
-const fallbackModels = ['gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
+// 2026-12 기준 새 API 키에서 2.5-flash 계열은 404(신규 사용자 제공 종료).
+// 판독 속도(약 20초)와 정확도 균형을 위해 Flash-Lite(생각 2048)를 우선 사용하고, 실패 시 최신 Flash 로 폴백
+const primaryModel = (Deno.env.get('GEMINI_MODEL') ?? 'gemini-3.1-flash-lite').trim();
+const fallbackModels = ['gemini-3.8-flash', 'gemini-flash-latest'];
 
 const admin = createClient(supabaseUrl, serviceRoleKey);
 
@@ -195,6 +196,7 @@ async function callGeminiOnce(
         temperature: 0,
         responseMimeType: 'application/json',
         responseSchema: RESPONSE_SCHEMA,
+        thinkingConfig: { thinkingBudget: model.includes('lite') ? 2048 : 0 },
       },
     }),
   });

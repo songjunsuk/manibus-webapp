@@ -1,7 +1,6 @@
 import type { ReactNode } from 'react';
 import { addMonths, pad2, parseDateKey } from '../lib/date';
 import { getHoliday } from '../lib/holidays';
-import { MAX_LEAVE_PER_DAY } from '../types';
 import { Icon } from './Icons';
 
 interface MonthCalendarProps {
@@ -11,8 +10,10 @@ interface MonthCalendarProps {
   closedDates: Record<string, boolean>;
   /** 날짜별 유효 신청 인원 (승인 + 대기, 반려 제외) */
   leaveCounts?: Record<string, number>;
-  /** 날짜별 최대 신청 인원 (기본 MAX_LEAVE_PER_DAY = 10) */
-  maxPerDay?: number;
+  /** 날짜별 관리자 설정 허용 인원 (없는 날짜는 제한 없음 · 0이면 마감과 동일) */
+  leaveLimits?: Record<string, number>;
+  /** 달력 하단 범례 숨김 */
+  hideLegend?: boolean;
   year: number;
   month: number;
   selectedDate?: string;
@@ -28,7 +29,8 @@ export function MonthCalendar({
   today,
   closedDates,
   leaveCounts,
-  maxPerDay = MAX_LEAVE_PER_DAY,
+  leaveLimits,
+  hideLegend = false,
   year,
   month,
   selectedDate,
@@ -56,7 +58,10 @@ export function MonthCalendar({
     const isPast = ds < today;
     const isClosed = Boolean(closedDates[ds]);
     const count = leaveCounts?.[ds] ?? 0;
-    const isFull = count >= maxPerDay; // 10명 도달 → 자동 마감
+    const limit = typeof leaveLimits?.[ds] === 'number' ? leaveLimits[ds] : null;
+    const hasLimit = limit !== null;
+    const isFull = hasLimit && count >= (limit as number); // 허용 인원 도달 → 자동 마감
+    const countText = hasLimit ? `${count}/${limit}` : `${count}명`;
     const holiday = getHoliday(ds);
 
     let cls = 'cal-cell';
@@ -79,33 +84,33 @@ export function MonthCalendar({
         cls += ' closed-driver';
         statusText = '마감';
         disabled = true;
-        ariaState = `수동 마감 ${count}/${maxPerDay}`;
+        ariaState = `수동 마감 ${countText}`;
       } else if (isFull) {
         cls += ' closed-driver auto-closed';
-        statusText = `${count}/${maxPerDay} 마감`;
+        statusText = `${countText} 마감`;
         disabled = true;
-        ariaState = `자동 마감 ${count}/${maxPerDay}`;
+        ariaState = `자동 마감 ${countText}`;
       } else if (selectedDate === ds) {
         cls += ' selected';
         statusText = '선택됨';
-        ariaState = `${count}/${maxPerDay} 선택됨`;
+        ariaState = `${countText} 선택됨`;
       } else {
         cls += ' open';
         statusText = '가능';
-        ariaState = `${count}/${maxPerDay} 신청 가능`;
+        ariaState = `${countText} 신청 가능`;
       }
     } else if (isFull) {
       cls += ' admin-closed auto-closed';
-      statusText = '자동 마감 (10명)';
-      ariaState = `자동 마감 ${count}/${maxPerDay} · 반려로 자리가 나야 열림`;
+      statusText = '정원 마감';
+      ariaState = `정원 마감 ${countText} · 허용 인원을 늘려야 열림`;
     } else if (isClosed) {
       cls += ' admin-closed';
       statusText = '수동 마감';
-      ariaState = `수동 마감 ${count}/${maxPerDay} · 누르면 열림`;
+      ariaState = `수동 마감 ${countText} · 누르면 열림`;
     } else {
       cls += ' admin-open';
       statusText = '열림';
-      ariaState = `열림 ${count}/${maxPerDay} · 누르면 마감`;
+      ariaState = `열림 ${countText} · 누르면 마감`;
     }
 
     cells.push(
@@ -118,8 +123,8 @@ export function MonthCalendar({
         aria-label={`${month}월 ${day}일 ${holiday ? `${holiday.name} 공휴일 ` : ''}${ariaState}`}
         onClick={() => {
           if (disabled) return;
-          if (mode === 'driver') onSelectDate?.(ds);
-          else onToggleClosed?.(ds); // 10명 도달 시 ApprovalsPage에서 안내 후 변경 유지
+          if (mode === 'driver' || onSelectDate) onSelectDate?.(ds);
+          else onToggleClosed?.(ds);
         }}
       >
         <span className="c-num">{day}</span>
@@ -128,11 +133,7 @@ export function MonthCalendar({
             {holiday.short}
           </span>
         )}
-        {!isPast && (
-          <span className="c-count">
-            {count}/{maxPerDay}
-          </span>
-        )}
+        {!isPast && <span className="c-count">{countText}</span>}
         <span className="c-status">{statusText}</span>
       </button>,
     );
@@ -182,43 +183,45 @@ export function MonthCalendar({
 
       <div className="cal-grid">{cells}</div>
 
-      <div className="cal-legend">
-        {mode === 'driver' ? (
-          <>
-            <span>
-              <i className="legend-dot" style={{ background: 'var(--green)' }} />
-              신청 가능 (인원/10)
-            </span>
-            <span>
-              <i className="legend-dot" style={{ background: 'var(--red)' }} />
-              마감 · 10/10 자동 마감(클릭 불가)
-            </span>
-            <span>
-              <i className="legend-dot" style={{ background: 'var(--bus-red)' }} />
-              선택한 날짜
-            </span>
-          </>
-        ) : (
-          <>
-            <span>
-              <i className="legend-dot" style={{ background: 'var(--green)' }} />
-              열림(누르면 마감)
-            </span>
-            <span>
-              <i className="legend-dot" style={{ background: 'var(--red)' }} />
-              마감(누르면 열림)
-            </span>
-            <span>
-              <i className="legend-dot" style={{ background: 'var(--amber)' }} />
-              자동 마감(10명) — 반려 전엔 유지
-            </span>
-          </>
-        )}
-        <span>
-          <i className="legend-dot holiday-dot" />
-          공휴일(빨간 날 · 절수당 참고)
-        </span>
-      </div>
+      {!hideLegend && (
+        <div className="cal-legend">
+          {mode === 'driver' ? (
+            <>
+              <span>
+                <i className="legend-dot" style={{ background: 'var(--green)' }} />
+                신청 가능
+              </span>
+              <span>
+                <i className="legend-dot" style={{ background: 'var(--red)' }} />
+                마감(클릭 불가)
+              </span>
+              <span>
+                <i className="legend-dot" style={{ background: 'var(--bus-red)' }} />
+                선택한 날짜
+              </span>
+            </>
+          ) : (
+            <>
+              <span>
+                <i className="legend-dot" style={{ background: 'var(--green)' }} />
+                열림(누르면 마감)
+              </span>
+              <span>
+                <i className="legend-dot" style={{ background: 'var(--red)' }} />
+                마감(누르면 열림)
+              </span>
+              <span>
+                <i className="legend-dot" style={{ background: 'var(--amber)' }} />
+                정원 마감
+              </span>
+            </>
+          )}
+          <span>
+            <i className="legend-dot holiday-dot" />
+            공휴일(빨간 날 · 절수당 참고)
+          </span>
+        </div>
+      )}
     </div>
   );
 }

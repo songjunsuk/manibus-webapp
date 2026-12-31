@@ -199,6 +199,33 @@ try {
   localParseMsg = error instanceof Error ? error.message : String(error);
 }
 check('8-3 로컬 모드 사진 분석 안내', localParseMsg.includes('Supabase'));
+// 날짜별 허용 인원: 미설정 = 제한 없음, 1로 설정하면 두 번째 신청부터 막힘
+const leaveBase = {
+  driver_id: 'u-01', driver_name: '테스트1', route: '9500번', date: '2027-03-01', kind: '연차', reason: '테스트',
+};
+await local.createLeaveRequest(leaveBase);
+let defaultSecondOk = false;
+try {
+  await local.createLeaveRequest({ ...leaveBase, driver_id: 'u-02', driver_name: '테스트2' });
+  defaultSecondOk = true;
+} catch { /* ignore */ }
+check('8-4 제한 없는 날짜는 기본 무제한 (2명 신청 가능)', defaultSecondOk);
+await local.setLeaveLimit('2027-03-02', 1, 'admin');
+await local.createLeaveRequest({ ...leaveBase, date: '2027-03-02' });
+let limitError = '';
+try {
+  await local.createLeaveRequest({ ...leaveBase, date: '2027-03-02', driver_id: 'u-02', driver_name: '테스트2' });
+} catch (error) { limitError = error instanceof Error ? error.message : String(error); }
+check('8-5 날짜별 허용 인원(1명) 설정 시 초과 신청 막힘', limitError.includes('1명 정원'), limitError);
+const snapLimit = await local.fetchSnapshot(profile);
+check('8-6 스냅샷에 날짜별 허용 인원 포함', snapLimit.leaveLimits['2027-03-02'] === 1 && snapLimit.leaveLimits['2027-03-01'] === undefined);
+await local.setLeaveLimit('2027-03-02', null, 'admin');
+let afterClearOk = false;
+try {
+  await local.createLeaveRequest({ ...leaveBase, date: '2027-03-02', driver_id: 'u-02', driver_name: '테스트2' });
+  afterClearOk = true;
+} catch { /* ignore */ }
+check('8-7 허용 인원 해제(비움) 후 다시 무제한', afterClearOk);
 
 // ── 9. 소스 점검 (UI·Edge Function·캐시) ────────────────────
 const routeHits = searchDispatchHistory(SEED_DISPATCH, '송준석', { route: '9500번' });
@@ -225,13 +252,23 @@ check('9-7 Edge Function: JSON 스키마·빈 결과 가드', fnSrc.includes('re
 check('9-8 supabaseStore: invoke·replaceDispatchDay 구현', storeSrc.includes("invoke('parse-dispatch-image'") && storeSrc.includes('replaceDispatchDay') && storeSrc.includes("from('dispatches').delete().eq('service_date'"));
 const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('9-9 기사 홈 다가오는 마감 일정 칸 삭제', !dispatchPageSrc.includes('다가오는 마감 일정'));
-check('9-10 서비스워커 캐시 v20', swSrc.includes("manibus-shell-v20"));
+check('9-10 서비스워커 캐시 v21', swSrc.includes("manibus-shell-v21"));
 
 const maintSrc = readFileSync(path.join(root, 'src/pages/admin/MaintenancePage.tsx'), 'utf8');
 check('9-17 관리자 정비 탭: 상단 소개 카드 제거·직접 대차 등록 유지', !maintSrc.includes('차량 정비 · 대차 관리') && maintSrc.includes('<DirectSwapCard />'));
 check('9-18 관리자 배차 탭: 전 노선 배차 현황이 수정 배차표보다 위', adminSrc.indexOf('전 노선 배차 현황') > 0 && adminSrc.indexOf('전 노선 배차 현황') < adminSrc.indexOf('<h2>수정 배차표</h2>'));
 check('9-19 직접 대차 등록 카드: 안내 문구·부제 제거, 입력칸·버튼 유지', !maintSrc.includes('카톡 공지 문구를 붙여넣고') && !maintSrc.includes('기사 요청 없이 관리자가 바로 등록') && maintSrc.includes('자동 분석') && maintSrc.includes('일괄 대차 등록'));
 check('9-20 방식 B 여러 행: + 대차 추가·행 삭제·일괄 등록', maintSrc.includes('+ 대차 추가') && maintSrc.includes('removeDirectRow') && maintSrc.includes('일괄 대차 등록 (${directRows.length}건)') && maintSrc.includes('directRows.map'));
+// 극강 심플화 · 날짜별 정원 · 하단 안내 제거
+check('9-21 전 노선 배차 현황: 4개 날짜 칩·노선 칩·전체 날짜 검색·건수 줄 제거', !adminSrc.includes('dayChips') && !adminSrc.includes('searchAllDates') && !adminSrc.includes('전체 날짜에서 검색') && !adminSrc.includes('search-count') && !adminSrc.includes('노선 선택') && adminSrc.includes('useState<string>(() => todayKey())'));
+const approvalsSrc = readFileSync(path.join(root, 'src/pages/admin/ApprovalsPage.tsx'), 'utf8');
+const requestsSrc = readFileSync(path.join(root, 'src/pages/driver/RequestsPage.tsx'), 'utf8');
+const routeSrc = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
+check('9-22 날짜 마감 관리: 날짜별 허용 인원 입력·저장, 달력 하단 글 제거', approvalsSrc.includes('허용 인원') && approvalsSrc.includes('setLeaveLimit') && approvalsSrc.includes('leaveLimits={snapshot.leaveLimits}') && approvalsSrc.includes('hideLegend') && !approvalsSrc.includes('MAX_LEAVE_PER_DAY') && !approvalsSrc.includes('N/10명'));
+check('9-23 기사 신청 화면: 날짜별 허용 인원 사용(고정 10명 제거)', !requestsSrc.includes('MAX_LEAVE_PER_DAY') && requestsSrc.includes('snapshot.leaveLimits') && requestsSrc.includes('leaveLimits={snapshot.leaveLimits}'));
+check('9-24 정류장 안내 하단 안내 글 제거', !routeSrc.includes('nav-source-bottom') && !routeSrc.includes('정류장을 누르면 네이버 지도') && !routeSrc.includes('ROUTE_SOURCE_LABEL'));
+const schemaSql = readFileSync(path.join(root, 'supabase/schema.sql'), 'utf8');
+check('9-25 closed_dates: closed·max_leave 컬럼 스키마', schemaSql.includes('max_leave integer') && schemaSql.includes('closed boolean not null default true'));
 
 rmSync(tempDir, { recursive: true, force: true });
 

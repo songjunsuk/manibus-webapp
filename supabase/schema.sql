@@ -74,8 +74,16 @@ create table if not exists public.closed_dates (
   date date primary key,
   reason text,
   closed_by uuid references public.profiles (id) on delete set null,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  closed boolean not null default true,   -- true = 마감 / false = 열림(허용 인원만 설정)
+  max_leave integer                        -- 날짜별 허용 인원 (null = 제한 없음 · 0 = 신청 불가)
 );
+
+-- 이미 만든 DB용: 날짜별 허용 인원 컬럼 추가 (여러 번 실행해도 안전)
+alter table public.closed_dates
+  add column if not exists closed boolean not null default true;
+alter table public.closed_dates
+  add column if not exists max_leave integer;
 
 -- 4) 연차·휴무 신청 ------------------------------------------
 create table if not exists public.leave_requests (

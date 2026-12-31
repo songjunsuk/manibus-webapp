@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AmendedDispatchModal } from '../../components/AmendedDispatchModal';
-import { DispatchBoard, countDayRows, countMatchedRows } from '../../components/DispatchBoard';
+import { DispatchBoard, countMatchedRows } from '../../components/DispatchBoard';
 import { DispatchHistoryList } from '../../components/DispatchHistoryList';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
@@ -28,18 +28,15 @@ interface ParsePreview {
 
 /**
  * 관리자 · 배차 탭
- * - 전 노선 배차 현황(어제·오늘·내일·모레 + 달력 + 통합 검색)
+ * - 전 노선 배차 현황(날짜 선택 1개 + 통합 검색)
  * - 수정 배차표 이미지 업로드·목록
  */
 export function DispatchAdminPage() {
   const { profile, snapshot, store, refresh, notify } = useApp();
-  // 배차 현황 날짜: 어제·오늘·내일·모레 4칸 + '다른 날짜' 달력 선택 (기본 = 오늘)
+  // 배차 현황 날짜: 날짜 선택 칸 1개 (기본 = 당일)
   const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
   const [dateTouched, setDateTouched] = useState(false);
-  const [routeFilter, setRouteFilter] = useState('전체');
   const [query, setQuery] = useState('');
-  // 검색어가 있을 때 전체 날짜 이력 검색을 강제로 켜는 토글 (기본: 날짜를 고르지 않았으면 전체 날짜 자동 검색)
-  const [searchAllDates, setSearchAllDates] = useState(false);
 
   // 수정 배차표 이미지 업로드
   const nowDate = new Date();
@@ -59,45 +56,9 @@ export function DispatchAdminPage() {
   const [preview, setPreview] = useState<ParsePreview | null>(null);
   const [parseConfirm, setParseConfirm] = useState(false);
 
-  const dates = snapshot ? Object.keys(snapshot.dispatch.byDate).sort() : [];
   // 목록이 끝없이 쌓이지 않게 앞 5건만 보여 주고 '더보기/접기'
   const amendedShow = useShowMore(snapshot?.amendedDispatches.length ?? 0);
 
-  // 처음 한 번만: 오늘 배차가 없으면 오늘과 가장 가까운 배차 날짜를 기본으로
-  useEffect(() => {
-    if (dateTouched || dates.length === 0) return;
-    if (dates.includes(selectedDate)) return;
-    const todayMs = Date.parse(`${todayKey()}T00:00:00`);
-    let best = dates[0];
-    let bestDiff = Number.POSITIVE_INFINITY;
-    for (const key of dates) {
-      const diff = Math.abs(Date.parse(`${key}T00:00:00`) - todayMs);
-      if (diff < bestDiff) {
-        bestDiff = diff;
-        best = key;
-      }
-    }
-    setSelectedDate(best);
-  }, [dates, dateTouched, selectedDate]);
-
-  // 어제·오늘·내일·모레 4칸 (byDate 에 없는 날짜도 선택 가능 — 선택 시 빈 안내)
-  const nowDateObj = new Date();
-  const dayChips = [
-    { delta: -1, rel: '어제' },
-    { delta: 0, rel: '오늘' },
-    { delta: 1, rel: '내일' },
-    { delta: 2, rel: '모레' },
-  ].map(({ delta, rel }) => {
-    const key = toDateKey(
-      new Date(nowDateObj.getFullYear(), nowDateObj.getMonth(), nowDateObj.getDate() + delta),
-    );
-    return {
-      key,
-      rel,
-      label: `${rel} ${shortLabel(key)}`,
-      hasBoard: dates.includes(key),
-    };
-  });
   const pickDate = (key: string) => {
     if (!key) return;
     setDateTouched(true);
@@ -298,69 +259,29 @@ export function DispatchAdminPage() {
   const dayBoard = selectedDate
     ? snapshot.dispatch.dates?.find((d) => d.key === selectedDate)
     : undefined;
-  const totalRows = countDayRows(dayBoard, routeOrder);
-  const matchedRows = countMatchedRows(dayBoard, routeOrder, routeFilter, query);
+  const matchedRows = countMatchedRows(dayBoard, routeOrder, '전체', query);
   const previewGroups = preview && preview.date === sheetDate ? groupPreviewItems(preview.items) : [];
-  // 검색 모드: 검색어가 있으면 (전체 날짜 토글 ON 또는 날짜를 지정하지 않은 경우) 저장된 전 날짜 이력에서 찾는다.
+  // 검색어를 입력하면 즉시 필터링 — 날짜를 직접 고르기 전에는 전체 날짜 이력에서 찾는다.
   const trimmedQuery = query.trim();
-  const searchAllActive = trimmedQuery !== '' && (searchAllDates || !dateTouched);
-  const historyHits = searchAllActive
-    ? searchDispatchHistory(snapshot.dispatch, trimmedQuery, {
-        route: routeFilter !== '전체' ? routeFilter : undefined,
-      })
-    : [];
+  const searchAllActive = trimmedQuery !== '' && !dateTouched;
+  const historyHits = searchAllActive ? searchDispatchHistory(snapshot.dispatch, trimmedQuery) : [];
 
   return (
     <>
       <section className="card card-dispatch">
         <div className="section-head">
           <h2>전 노선 배차 현황</h2>
-          <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
         </div>
 
         <div className="form-row">
-          <span className="field-label">날짜</span>
-          <div className="chip-row" role="group" aria-label="배차 날짜">
-            {dayChips.map((chip) => (
-              <button
-                key={chip.key}
-                type="button"
-                className={`chip${selectedDate === chip.key ? ' active' : ''}${chip.hasBoard ? '' : ' chip-empty'}`}
-                onClick={() => pickDate(chip.key)}
-              >
-                {chip.label}
-              </button>
-            ))}
-          </div>
-          <div className="date-pick-row">
-            <label className="field-label date-pick-label" htmlFor="admin-dispatch-other-date">
-              다른 날짜
-            </label>
-            <input
-              id="admin-dispatch-other-date"
-              className="field date-pick-input"
-              type="date"
-              aria-label="다른 날짜 배차표 보기"
-              value={selectedDate}
-              onChange={(event) => pickDate(event.target.value)}
-            />
-            <span className="date-pick-hint">
-              {selectedDate ? `${shortLabel(selectedDate)} (${dateKeyToDow(selectedDate)}) 배차표` : ''}
-            </span>
-          </div>
-        </div>
-
-        <div className="chip-row">
-          {['전체', ...ROUTE_NAMES].map((name) => (
-            <button
-              key={name}
-              type="button"
-              className={`chip${routeFilter === name ? ' active' : ''}`}
-              onClick={() => setRouteFilter(name)}
-            >
-              {name}
-            </button>
-          ))}
+          <input
+            id="admin-dispatch-date"
+            className="field date-pick-input"
+            type="date"
+            aria-label="배차 날짜 선택"
+            value={selectedDate}
+            onChange={(event) => pickDate(event.target.value)}
+          />
         </div>
 
         <div className="search-wrap">
@@ -375,50 +296,20 @@ export function DispatchAdminPage() {
           />
         </div>
 
-        <div className="search-scope-row">
-          <button
-            type="button"
-            className={`chip${searchAllActive ? ' active' : ''}`}
-            aria-pressed={searchAllActive}
-            onClick={() => {
-              if (searchAllActive) {
-                setSearchAllDates(false);
-                setDateTouched(true);
-              } else {
-                setSearchAllDates(true);
-              }
-            }}
-          >
-            전체 날짜에서 검색
-          </button>
-        </div>
-
         {searchAllActive ? (
-          <>
-            <div className="search-count">
-              전체 날짜 검색 {historyHits.length}건
-              {routeFilter !== '전체' ? ` · ${routeFilter}` : ''} · 최신순
-            </div>
-            <DispatchHistoryList rows={historyHits} />
-          </>
+          <DispatchHistoryList rows={historyHits} />
+        ) : !dayBoard ? (
+          <p className="empty-msg">해당 날짜 배차표가 없어요.</p>
+        ) : matchedRows === 0 && trimmedQuery !== '' ? (
+          <p className="empty-msg">검색 결과가 없어요.</p>
         ) : (
-          <>
-            <div className="search-count">
-              {matchedRows}건 / 전체 {totalRows}건 · 출처: {snapshot.dispatch.source}
-            </div>
-            {!dayBoard ? (
-              <p className="empty-msg">해당 날짜 배차표가 없어요.</p>
-            ) : matchedRows === 0 && trimmedQuery !== '' ? (
-              <p className="empty-msg">검색 결과가 없어요.</p>
-            ) : (
-              <DispatchBoard
-                day={dayBoard}
-                routeOrder={routeOrder}
-                routeFilter={routeFilter}
-                query={query}
-              />
-            )}
-          </>
+          <DispatchBoard
+            day={dayBoard}
+            routeOrder={routeOrder}
+            routeFilter="전체"
+            query={query}
+            highlightName={profile?.name}
+          />
         )}
       </section>
 

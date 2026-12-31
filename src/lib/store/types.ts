@@ -22,6 +22,8 @@ export type StoreMode = 'local' | 'supabase';
 export interface AppSnapshot {
   dispatch: DispatchData;
   closedDates: Record<string, boolean>;
+  /** 날짜별 관리자 설정 허용 인원 (없는 날짜는 제한 없음 · 0이면 마감과 동일) */
+  leaveLimits: Record<string, number>;
   leaves: LeaveRequest[];
   maintenance: MaintenanceRequest[];
   notices: Notice[];
@@ -99,8 +101,10 @@ export interface ManibusStore {
   // 데이터
   fetchSnapshot(profile: Profile): Promise<AppSnapshot>;
 
-  // 날짜 마감 (관리자)
+  // 날짜 마감 · 날짜별 허용 인원 (관리자)
   setClosedDate(date: string, closed: boolean, closedBy: string): Promise<void>;
+  /** null 이면 제한 없음(무제한)으로 해제 */
+  setLeaveLimit(date: string, maxLeave: number | null, closedBy: string): Promise<void>;
 
   // 연차·휴무
   createLeaveRequest(input: CreateLeaveInput): Promise<void>;

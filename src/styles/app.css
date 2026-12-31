@@ -3704,3 +3704,36 @@ html[data-theme='dark'] .parse-changes {
 .swap-block .btn-block + .btn-block {
   margin-top: 8px;
 }
+
+/* 날짜 마감 관리 — 선택한 날짜 허용 인원 */
+.date-limit-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--fill);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.date-limit-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+.date-limit-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.date-limit-controls .field-label {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.date-limit-input {
+  flex: 1;
+  min-width: 90px;
+  max-width: 150px;
+  text-align: center;
+}

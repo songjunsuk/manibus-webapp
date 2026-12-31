@@ -120,9 +120,9 @@ check('2-16 검색어 없으면 빈 결과', searchDispatchHistory(SEED_DISPATCH
 // ── 3. 화면 정리 정적 확인 (날짜 쌓임 제거 · 심플 UI) ───────
 const adminPage = readFileSync(path.join(root, 'src/pages/admin/DispatchAdminPage.tsx'), 'utf8');
 check('3-1 관리자: 날짜 칩 dates.map 제거', !/\{dates\.map\(/.test(adminPage));
-check('3-2 관리자: 어제·오늘·내일·모레 4칸 + 달력 선택', ['어제', '오늘', '내일', '모레', 'type="date"'].every((t) => adminPage.includes(t)));
+check('3-2 관리자: 날짜 선택 date 칸 1개 (4칸 칩 제거 · 기본 당일)', adminPage.includes('type="date"') && !adminPage.includes('dayChips') && !adminPage.includes('어제') && !adminPage.includes('모레') && adminPage.includes('todayKey()'));
 check('3-3 관리자: 빈 날짜 안내 "해당 날짜 배차표가 없어요."', adminPage.includes('해당 날짜 배차표가 없어요.'));
-check('3-4 관리자: 전체 날짜에서 검색 토글 + 이력 목록', adminPage.includes('전체 날짜에서 검색') && adminPage.includes('<DispatchHistoryList'));
+check('3-4 관리자: 검색어 입력 시 전체 날짜 이력 목록 (토글 제거)', !adminPage.includes('전체 날짜에서 검색') && adminPage.includes('<DispatchHistoryList') && adminPage.includes('searchAllActive'));
 check('3-5 관리자: 목록 더보기/접기 (공지·개인공지·수정배차표)', adminPage.includes('useShowMore') && readFileSync(path.join(root, 'src/components/PersonalNoticeAdminCard.tsx'), 'utf8').includes('ShowMoreButton'));
 
 const driverPage = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');

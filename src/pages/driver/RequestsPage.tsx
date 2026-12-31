@@ -7,7 +7,7 @@ import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { daysUntilKey, LEAVE_CANCEL_MIN_DAYS, parseDateKey, todayKey } from '../../lib/date';
 import { compressImageFile } from '../../lib/image';
-import { MAX_LEAVE_PER_DAY, type LeaveKind } from '../../types';
+import type { LeaveKind } from '../../types';
 
 const SUB_KEY = 'manibus.driver.reqsub';
 const MAINT_CATEGORIES = ['브레이크·하체', '타이어', '에어컨·히터', '전기·등화', '기타'];
@@ -50,13 +50,18 @@ export function RequestsPage() {
   }
 
   const closedDates = snapshot.closedDates;
-  // 날짜별 유효 신청 인원 (승인 + 대기, 반려 제외) — 10명 도달 시 자동 마감
+  // 날짜별 유효 신청 인원 (승인 + 대기, 반려 제외) — 관리자가 정한 허용 인원에 도달하면 마감
   const leaveCounts: Record<string, number> = {};
   snapshot.leaves.forEach((item) => {
     if (item.status === '반려') return;
     leaveCounts[item.date] = (leaveCounts[item.date] ?? 0) + 1;
   });
-  const isDayFull = (ds: string) => (leaveCounts[ds] ?? 0) >= MAX_LEAVE_PER_DAY;
+  const limitFor = (ds: string): number | null =>
+    typeof snapshot.leaveLimits[ds] === 'number' ? snapshot.leaveLimits[ds] : null;
+  const isDayFull = (ds: string) => {
+    const limit = limitFor(ds);
+    return limit !== null && (leaveCounts[ds] ?? 0) >= limit;
+  };
   // 관리자 마감·10명 도달(자동 마감)·지난 날짜는 선택 해제된 것으로 취급합니다.
   const effectivePick =
     pick && pick >= today && !closedDates[pick] && !isDayFull(pick) ? pick : '';
@@ -83,9 +88,14 @@ export function RequestsPage() {
       notify('열려 있는 날짜만 신청할 수 있어요.');
       return;
     }
-    // 제출 직전 한 번 더 10명 정원을 확인한다 (동시/중복 신청 방지)
+    // 제출 직전 한 번 더 날짜별 허용 인원을 확인한다 (동시/중복 신청 방지)
     if (isDayFull(effectivePick)) {
-      notify(`${effectivePick}는 ${MAX_LEAVE_PER_DAY}명 정원이 마감되었어요.`);
+      const limit = limitFor(effectivePick);
+      notify(
+        limit === 0
+          ? `${effectivePick}는 신청을 받지 않는 날짜예요.`
+          : `${effectivePick}는 ${limit}명 정원이 마감되었어요.`,
+      );
       setPick('');
       return;
     }
@@ -216,14 +226,13 @@ export function RequestsPage() {
           <section className="card">
             <div className="section-head">
               <h2>날짜 선택 (열린 날만 신청 가능)</h2>
-              <span className="count">하루 {MAX_LEAVE_PER_DAY}명 정원 · 자동 마감</span>
             </div>
             <MonthCalendar
               mode="driver"
               today={today}
               closedDates={closedDates}
               leaveCounts={leaveCounts}
-              maxPerDay={MAX_LEAVE_PER_DAY}
+              leaveLimits={snapshot.leaveLimits}
               year={calYear}
               month={calMonth}
               selectedDate={effectivePick}
@@ -234,7 +243,12 @@ export function RequestsPage() {
                   return;
                 }
                 if (isDayFull(ds)) {
-                  notify(`${ds}는 ${MAX_LEAVE_PER_DAY}명 정원이 마감됐어요. (반려로 자리가 나면 열립니다)`);
+                  const limit = limitFor(ds);
+                  notify(
+                    limit === 0
+                      ? `${ds}는 신청을 받지 않는 날짜예요.`
+                      : `${ds}는 ${limit}명 정원이 마감됐어요. (반려로 자리가 나면 열립니다)`,
+                  );
                   return;
                 }
                 setPick(ds);
@@ -244,10 +258,6 @@ export function RequestsPage() {
                 setCalMonth(month);
               }}
             />
-            <p className="caption">
-              하루 {MAX_LEAVE_PER_DAY}명(승인 + 대기, 반려 제외)이 신청하면 자동으로 마감됩니다.
-              반려로 자리가 나면 다시 신청할 수 있어요.
-            </p>
           </section>
 
           <section className="card">

@@ -12,7 +12,7 @@ export type ShiftType = '오전' | '오후';
 export type LeaveKind = '연차' | '휴무' | '대체휴무';
 export type LeaveStatus = '대기' | '승인' | '반려';
 
-/** 휴무·연차 날짜별 최대 신청 인원 (승인+대기 합계, 반려 제외). 도달하면 자동 마감 */
+/** (참고) 예전 고정 정원 값. 지금은 날짜별 관리자 설정(max_leave)이 없으면 제한 없음 */
 export const MAX_LEAVE_PER_DAY = 10;
 export type MaintStatus = '접수' | '점검 중' | '완료';
 export type TrafficLevel = 'good' | 'slow' | 'heavy';

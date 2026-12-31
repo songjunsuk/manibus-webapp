@@ -1,7 +1,6 @@
 import { SEED_DISPATCH } from '../../data/seedDispatch';
 import { applyOfficial9500ToDispatch } from '../../data/official9500';
 import { buildMyDatesForDriver, INITIAL_PASSWORD } from '../../data/seedStore';
-import { MAX_LEAVE_PER_DAY } from '../../types';
 import {
   daysUntilKey,
   formatShortDateTime,
@@ -78,6 +77,8 @@ interface ReserveRecord {
 
 interface ClosedDateRecord {
   date: string;
+  closed?: boolean | null;
+  max_leave?: number | null;
 }
 
 interface LeaveRecord {
@@ -395,7 +396,7 @@ export function createSupabaseStore(): ManibusStore {
         await Promise.all([
           sb.from('dispatches').select('*').order('service_date', { ascending: true }),
           sb.from('route_reserves').select('route, car'),
-          sb.from('closed_dates').select('date'),
+          sb.from('closed_dates').select('date, closed, max_leave'),
           sb.from('leave_requests').select('*').order('created_at', { ascending: false }),
           sb.from('maintenance_requests').select('*').order('created_at', { ascending: false }),
           sb.from('notices').select('*').order('created_at', { ascending: false }),
@@ -427,8 +428,13 @@ export function createSupabaseStore(): ManibusStore {
       }
 
       const closedDates: Record<string, boolean> = {};
+      const leaveLimits: Record<string, number> = {};
       ((closedRes.data ?? []) as ClosedDateRecord[]).forEach((row) => {
-        closedDates[row.date.slice(0, 10)] = true;
+        const key = row.date.slice(0, 10);
+        if (row.closed !== false) closedDates[key] = true;
+        if (typeof row.max_leave === 'number' && !Number.isNaN(row.max_leave)) {
+          leaveLimits[key] = row.max_leave;
+        }
       });
 
       const leaves = ((leaveRes.data ?? []) as LeaveRecord[]).map(mapLeave);
@@ -452,6 +458,7 @@ export function createSupabaseStore(): ManibusStore {
           (reserveRes.data ?? []) as ReserveRecord[],
         ),
         closedDates,
+        leaveLimits,
         leaves,
         maintenance,
         notices,
@@ -463,28 +470,77 @@ export function createSupabaseStore(): ManibusStore {
 
     async setClosedDate(date: string, closed: boolean, closedBy: string): Promise<void> {
       const sb = getSupabase();
-      if (closed) {
-        const { error } = await sb
-          .from('closed_dates')
-          .upsert({ date, closed_by: closedBy }, { onConflict: 'date' });
-        assertOk(error, '휴무 날짜 마감');
-      } else {
+      const { data: existing, error: readError } = await sb
+        .from('closed_dates')
+        .select('max_leave')
+        .eq('date', date)
+        .maybeSingle();
+      assertOk(readError, '휴무 날짜 확인');
+      const maxLeave = (existing as { max_leave?: number | null } | null)?.max_leave ?? null;
+      if (!closed && maxLeave === null) {
         const { error } = await sb.from('closed_dates').delete().eq('date', date);
         assertOk(error, '휴무 날짜 열기');
+        return;
       }
+      const { error } = await sb
+        .from('closed_dates')
+        .upsert({ date, closed, closed_by: closedBy }, { onConflict: 'date' });
+      assertOk(error, closed ? '휴무 날짜 마감' : '휴무 날짜 열기');
+    },
+
+    async setLeaveLimit(date: string, maxLeave: number | null, closedBy: string): Promise<void> {
+      const sb = getSupabase();
+      const value =
+        maxLeave === null || Number.isNaN(maxLeave)
+          ? null
+          : Math.max(0, Math.floor(Number(maxLeave)));
+      const { data: existing, error: readError } = await sb
+        .from('closed_dates')
+        .select('closed')
+        .eq('date', date)
+        .maybeSingle();
+      assertOk(readError, '날짜 설정 확인');
+      const isClosed = existing ? (existing as { closed?: boolean | null }).closed !== false : false;
+      if (value === null && !isClosed) {
+        const { error } = await sb.from('closed_dates').delete().eq('date', date);
+        assertOk(error, '인원 제한 해제');
+        return;
+      }
+      const { error } = await sb
+        .from('closed_dates')
+        .upsert(
+          { date, closed: isClosed, max_leave: value, closed_by: closedBy },
+          { onConflict: 'date' },
+        );
+      assertOk(error, '허용 인원 저장');
     },
 
     async createLeaveRequest(input: CreateLeaveInput): Promise<void> {
       const sb = getSupabase();
-      // 제출 직전 10명 정원·중복 신청 확인
+      // 제출 직전 날짜 마감·날짜별 허용 인원(없으면 제한 없음)·중복 신청 확인
+      const { data: dayRule, error: ruleError } = await sb
+        .from('closed_dates')
+        .select('closed, max_leave')
+        .eq('date', input.date)
+        .maybeSingle();
+      assertOk(ruleError, '날짜 설정 확인');
+      const rule = dayRule as { closed?: boolean | null; max_leave?: number | null } | null;
+      if (rule && rule.closed !== false) {
+        throw new Error(`${input.date}는 관리자가 마감한 날짜예요.`);
+      }
+      const limit = typeof rule?.max_leave === 'number' ? rule.max_leave : null;
       const { count, error: countError } = await sb
         .from('leave_requests')
         .select('id', { count: 'exact', head: true })
         .eq('date', input.date)
         .neq('status', '반려');
       assertOk(countError, '연차·휴무 인원 확인');
-      if ((count ?? 0) >= MAX_LEAVE_PER_DAY) {
-        throw new Error(`${input.date}는 ${MAX_LEAVE_PER_DAY}명 정원이 마감되었어요. (반려로 자리가 나면 다시 열립니다)`);
+      if (limit !== null && (count ?? 0) >= limit) {
+        throw new Error(
+          limit === 0
+            ? `${input.date}는 신청을 받지 않는 날짜예요.`
+            : `${input.date}는 ${limit}명 정원이 마감되었어요. (반려로 자리가 나면 다시 열립니다)`,
+        );
       }
       const { data: mine } = await sb
         .from('leave_requests')

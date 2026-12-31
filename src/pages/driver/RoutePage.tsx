@@ -62,7 +62,7 @@ import {
   type OncomingRouteGroup,
 } from '../../lib/oncoming';
 import { formatStopWithLane, getStopLane } from '../../data/stopLanes';
-import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
+import { ROUTES } from '../../data/routes';
 import {
   activeTurnaroundTrip,
   getDriverTurnaroundTrips,
@@ -80,7 +80,6 @@ import {
   type DirectionAutoState,
 } from '../../lib/routeDirectionAuto';
 import {
-  NAV_SOURCE_NOTE,
   collectGuidanceTriggers,
   loadCamerasEnabled,
   loadTurnsEnabled,
@@ -449,7 +448,6 @@ export function RoutePage() {
   const nextStop = progress.nextIndex !== null ? navStops[progress.nextIndex] : null;
   const turnInfo = turnsOn ? nextTurnInfo(navRoute, progress.routeDistanceM) : null;
   const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
-  const sourceNote = NAV_SOURCE_NOTE(cameraData?.dataDate ?? null);
 
   // ===== 반대편 교행 차량 (실시간 GPS 내비 중 · 우리 회사 4개 노선 전체) =====
   // 내 노선뿐 아니라 9500·1000·1400·1500번 전 노선의 운행 중 차량을 배차표 기준 추정 위치로 계산해,
@@ -1209,16 +1207,7 @@ export function RoutePage() {
           })}
         </div>
 
-        <p className="caption">
-          정류장을 누르면 네이버 지도에서 해당 정류장 검색이 열립니다. · 정류장 목록·좌표는{' '}
-          <strong>{ROUTE_SOURCE_LABEL}</strong> 기준입니다. ·{' '}
-          {isLiveBis
-            ? '운행 중 차량 배지는 실시간 BIS(GPS) 위치를 20초마다 갱신해 표시합니다.'
-            : '운행 중 차량 배지는 오늘 배차표의 회차 출발~종료 시각으로 위치를 추정한 것이며 실시간 BIS 연동 전입니다.'}
-        </p>
       </section>
-
-      <p className="nav-source-bottom">{sourceNote}</p>
     </>
   );
 }

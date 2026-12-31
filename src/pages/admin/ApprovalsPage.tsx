@@ -3,8 +3,7 @@ import { MonthCalendar } from '../../components/MonthCalendar';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
-import { parseDateKey, todayKey } from '../../lib/date';
-import { MAX_LEAVE_PER_DAY } from '../../types';
+import { dateKeyToDow, parseDateKey, shortLabel, todayKey } from '../../lib/date';
 
 const SUB_KEY = 'manibus.admin.approvalsub';
 
@@ -24,6 +23,12 @@ export function ApprovalsPage() {
   const [calMonth, setCalMonth] = useState(todayMonth);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [togglingDate, setTogglingDate] = useState<string | null>(null);
+  // 날짜 마감 관리: 선택한 날짜의 허용 인원(빈 값 = 제한 없음)
+  const [selectedDate, setSelectedDate] = useState(today);
+  const [limitInput, setLimitInput] = useState<string>(() => {
+    const value = snapshot?.leaveLimits[today];
+    return typeof value === 'number' ? String(value) : '';
+  });
   // 승인 목록이 끝없이 쌓이지 않게 앞 5건 + 더보기/접기
   const leaveShow = useShowMore(snapshot?.leaves.length ?? 0);
 
@@ -61,12 +66,19 @@ export function ApprovalsPage() {
     }
   };
 
+  const pickAdminDate = (dateKey: string) => {
+    setSelectedDate(dateKey);
+    const value = snapshot.leaveLimits[dateKey];
+    setLimitInput(typeof value === 'number' ? String(value) : '');
+  };
+
   const toggleClosed = async (dateKey: string) => {
     const isClosed = Boolean(snapshot.closedDates[dateKey]);
     const count = leaveCounts[dateKey] ?? 0;
-    if (!isClosed && count >= MAX_LEAVE_PER_DAY) {
+    const limit = snapshot.leaveLimits[dateKey];
+    if (!isClosed && typeof limit === 'number' && count >= limit) {
       notify(
-        `${dateKey}는 ${count}/${MAX_LEAVE_PER_DAY}명으로 자동 마감 상태예요. 반려로 자리가 나기 전엔 열 수 없어요.`,
+        `${shortLabel(dateKey)}는 허용 인원(${limit}명)에 도달해 열어도 자동 마감돼요. 허용 인원을 늘려 주세요.`,
       );
       return;
     }
@@ -74,9 +86,38 @@ export function ApprovalsPage() {
     try {
       await store.setClosedDate(dateKey, !isClosed, profile.id);
       await refresh();
-      notify(`${dateKey} 휴무 신청을 ${isClosed ? '열었어요' : '마감했어요'}.`);
+      notify(`${shortLabel(dateKey)} 휴무 신청을 ${isClosed ? '열었어요' : '마감했어요'}.`);
     } catch (error) {
       notify(error instanceof Error ? error.message : '변경에 실패했어요.');
+    } finally {
+      setTogglingDate(null);
+    }
+  };
+
+  const saveLimit = async (dateKey: string) => {
+    const raw = limitInput.trim();
+    let value: number | null = null;
+    if (raw !== '') {
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed < 0 || parsed > 999) {
+        notify('허용 인원은 0 이상의 숫자로 입력해 주세요.');
+        return;
+      }
+      value = parsed;
+    }
+    setTogglingDate(dateKey);
+    try {
+      await store.setLeaveLimit(dateKey, value, profile.id);
+      await refresh();
+      notify(
+        value === null
+          ? `${shortLabel(dateKey)} 인원 제한을 없앴어요.`
+          : value === 0
+            ? `${shortLabel(dateKey)}는 0명 — 신청을 받지 않아요.`
+            : `${shortLabel(dateKey)} 허용 인원을 ${value}명으로 저장했어요.`,
+      );
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '허용 인원 저장에 실패했어요.');
     } finally {
       setTogglingDate(null);
     }
@@ -169,30 +210,66 @@ export function ApprovalsPage() {
         <section className="card">
           <div className="section-head">
             <h2>휴무·연차 날짜 열기 / 마감</h2>
-            <span className="count">누르면 즉시 변경</span>
           </div>
           <MonthCalendar
             mode="admin"
             today={today}
             closedDates={snapshot.closedDates}
             leaveCounts={leaveCounts}
-            maxPerDay={MAX_LEAVE_PER_DAY}
+            leaveLimits={snapshot.leaveLimits}
+            hideLegend
             year={calYear}
             month={calMonth}
-            onToggleClosed={(ds) => {
-              if (togglingDate === ds) return;
-              void toggleClosed(ds);
-            }}
+            selectedDate={selectedDate}
+            onSelectDate={pickAdminDate}
             onChangeMonth={(year, month) => {
               setCalYear(year);
               setCalMonth(month);
             }}
           />
-          <p className="caption">
-            날짜별 <strong>N/10명</strong>(승인 + 대기, 반려 제외)이 표시됩니다. 10명에 도달한 날짜는
-            <strong> 자동 마감 (10명)</strong>으로 표시되며, 반려로 자리가 나기 전엔 수동으로 열 수
-            없습니다. 10명 미만일 때만 누르면 수동 마감↔열림이 전환됩니다.
-          </p>
+          <div className="date-limit-row">
+            <div className="date-limit-head">
+              <strong>
+                {shortLabel(selectedDate)} ({dateKeyToDow(selectedDate)})
+              </strong>
+              <span className="count">신청 {leaveCounts[selectedDate] ?? 0}명</span>
+            </div>
+            <div className="date-limit-controls">
+              <button
+                type="button"
+                className={`btn btn-sm ${snapshot.closedDates[selectedDate] ? 'btn-fill' : 'btn-red'}`}
+                disabled={togglingDate === selectedDate}
+                onClick={() => {
+                  if (togglingDate === selectedDate) return;
+                  void toggleClosed(selectedDate);
+                }}
+              >
+                {snapshot.closedDates[selectedDate] ? '마감 해제' : '마감'}
+              </button>
+              <label className="field-label" htmlFor="leave-limit-input">
+                허용 인원 (비우면 제한 없음)
+              </label>
+              <input
+                id="leave-limit-input"
+                className="field date-limit-input"
+                type="number"
+                min={0}
+                max={999}
+                inputMode="numeric"
+                aria-label="날짜별 허용 인원"
+                value={limitInput}
+                onChange={(event) => setLimitInput(event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-brand btn-sm"
+                disabled={togglingDate === selectedDate}
+                onClick={() => void saveLimit(selectedDate)}
+              >
+                저장
+              </button>
+            </div>
+          </div>
         </section>
       )}
     </>
