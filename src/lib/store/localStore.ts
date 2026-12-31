@@ -17,7 +17,10 @@ import { newId } from '../id';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import type {
   AmendedDispatch,
+  DayRowInput,
   LeaveRequest,
+  ParseDispatchImageInput,
+  ParseDispatchImageResult,
   MaintenanceRequest,
   Notice,
   PersonalNotice,
@@ -26,6 +29,7 @@ import type {
 } from '../../types';
 import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, CreatePersonalNoticeInput, MaintenancePatch, ManibusStore } from './types';
 import { normalizePersonalCategory, visiblePersonalNotices } from '../personalNotice';
+import { applyDayRowOverrides, sanitizeDayRows } from '../dispatchDay';
 
 const K = {
   closedDates: 'manibus.v1.closed_dates',
@@ -34,6 +38,7 @@ const K = {
   notices: 'manibus.v1.notices',
   personalNotices: 'manibus.v1.personal_notices',
   amendedDispatches: 'manibus.v1.amended_dispatches',
+  dispatchOverrides: 'manibus.v1.dispatch_overrides',
   legacyDeadlines: 'manibus.v1.deadlines',
   cleanSeed: 'manibus.v2.clean_seed',
   seedNoticesRev: 'manibus.v1.seed_notices_rev',
@@ -233,17 +238,18 @@ export function createLocalStore(): ManibusStore {
     async fetchSnapshot(profile: Profile): Promise<AppSnapshot> {
       // 9500번 평일 배차는 공식 시간표(양재 도착·부평 도착)까지 채워서 보여 준다.
       const dispatch = applyOfficial9500ToDispatch(clone(SEED_DISPATCH), profile.role === 'driver' ? profile.name : undefined);
-      const myDates =
-        profile.role === 'driver'
-          ? profile.name === '송준석'
-            ? dispatch.myDates
-            : buildMyDatesForDriver(profile.name, dispatch.dates)
-          : [];
+      if (profile.role === 'driver' && profile.name !== '송준석') {
+        dispatch.myDates = buildMyDatesForDriver(profile.name, dispatch.dates);
+      }
+      // 관리자 사진 판독으로 반영한 날짜별 배차 행(localStorage)을 시드 위에 덮어쓴다.
+      const overrides = readJSON<Record<string, DayRowInput[]>>(K.dispatchOverrides, {});
+      const merged = applyDayRowOverrides(
+        dispatch,
+        overrides,
+        profile.role === 'driver' ? profile.name : undefined,
+      );
       return {
-        dispatch: {
-          ...dispatch,
-          myDates,
-        },
+        dispatch: merged,
         closedDates: readJSON<Record<string, boolean>>(K.closedDates, SEED_CLOSED_DATES),
         leaves: readJSON<LeaveRequest[]>(K.leaves, SEED_LEAVES),
         maintenance: readJSON<MaintenanceRequest[]>(K.maintenance, SEED_MAINTENANCE),
@@ -495,6 +501,22 @@ export function createLocalStore(): ManibusStore {
         K.amendedDispatches,
         list.filter((item) => item.id !== id),
       );
+      emit();
+    },
+
+    async parseDispatchImage(input: ParseDispatchImageInput): Promise<ParseDispatchImageResult> {
+      void input;
+      throw new Error('사진 자동 분석은 Supabase 연결 모드에서만 사용할 수 있어요.');
+    },
+
+    async replaceDispatchDay(date: string, rows: DayRowInput[]): Promise<void> {
+      const { rows: clean } = sanitizeDayRows(rows);
+      if (clean.length === 0) {
+        throw new Error('반영할 배차 행이 없어요. 기존 배차표는 그대로 유지됩니다.');
+      }
+      const overrides = readJSON<Record<string, DayRowInput[]>>(K.dispatchOverrides, {});
+      overrides[date] = clean;
+      writeJSON(K.dispatchOverrides, overrides);
       emit();
     },
 

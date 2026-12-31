@@ -1,5 +1,6 @@
 import type {
   AmendedDispatch,
+  DayRowInput,
   Deadline,
   DispatchData,
   LeaveKind,
@@ -8,6 +9,8 @@ import type {
   MaintenanceRequest,
   MaintStatus,
   Notice,
+  ParseDispatchImageInput,
+  ParseDispatchImageResult,
   PersonalNotice,
   Profile,
   PushSubscriptionPayload,
@@ -126,6 +129,12 @@ export interface ManibusStore {
   // 수정 배차표 이미지 (관리자 업로드 · localStorage 보관)
   addAmendedDispatch(input: { date: string; memo: string; images: string[]; created_by?: string }): Promise<void>;
   deleteAmendedDispatch(id: string): Promise<void>;
+
+  // 수정 배차표 사진 자동 판독 → 전 기사 배차표(DB dispatches) 반영
+  /** 관리자가 올린 배차표 사진 1~2장을 AI로 판독해 배차 행으로 돌려준다. (빈 결과면 오류) */
+  parseDispatchImage(input: ParseDispatchImageInput): Promise<ParseDispatchImageResult>;
+  /** 그 날짜의 dispatches 행을 새 행으로 교체한다. (기사 화면 실시간 반영) */
+  replaceDispatchDay(date: string, rows: DayRowInput[]): Promise<void>;
 
   // 웹 푸시 구독
   savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void>;

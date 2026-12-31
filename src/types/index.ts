@@ -194,6 +194,39 @@ export interface PersonalNotice {
   read_at: string | null;
 }
 
+/** 회차 한 칸 (사진 판독 · DB dispatches 저장용) */
+export interface DayRowTrip {
+  label: string;
+  start: string;
+  end: string;
+}
+
+/**
+ * 사진 판독으로 읽거나 DB dispatches 에서 되돌린 배차 한 줄.
+ * (Supabase public.dispatches 의 한 행에 대응)
+ */
+export interface DayRowInput {
+  route: string;
+  shift: '오전' | '오후' | '휴무' | '대기';
+  order: string;
+  driverName: string;
+  car: string;
+  trips: DayRowTrip[];
+  note?: string;
+}
+
+export interface ParseDispatchImageInput {
+  date: string;
+  images: Array<{ imageBase64: string; mimeType: string }>;
+  routeHint?: string;
+}
+
+export interface ParseDispatchImageResult {
+  rows: DayRowInput[];
+  model?: string;
+  warnings: string[];
+}
+
 /** 관리자가 직접 올린 수정 배차표 이미지 (Canvas 리사이즈·JPEG 압축 Data URL) */
 export interface AmendedDispatch {
   id: string;

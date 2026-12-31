@@ -3,7 +3,6 @@ import { applyOfficial9500ToDispatch } from '../../data/official9500';
 import { buildMyDatesForDriver, INITIAL_PASSWORD } from '../../data/seedStore';
 import { MAX_LEAVE_PER_DAY } from '../../types';
 import {
-  dateKeyToDow,
   daysUntilKey,
   formatShortDateTime,
   LEAVE_CANCEL_MIN_DAYS,
@@ -12,20 +11,29 @@ import {
 import { getSupabase } from '../supabase';
 import type {
   AmendedDispatch,
+  DayRowInput,
   DispatchData,
-  DispatchRow,
   LeaveKind,
   LeaveRequest,
   LeaveStatus,
   MaintenanceRequest,
   MaintStatus,
-  MyDay,
   Notice,
+  ParseDispatchImageInput,
+  ParseDispatchImageResult,
   PersonalNotice,
   Profile,
   PushSubscriptionPayload,
   RouteName,
 } from '../../types';
+import {
+  applyDayRowOverrides,
+  normalizeOrder,
+  parseTripStrings,
+  sanitizeDayRows,
+  tripRangeLabel,
+  tripStrings,
+} from '../dispatchDay';
 import type {
   AppSnapshot,
   CreateLeaveInput,
@@ -226,17 +234,41 @@ function isMissingTableError(error: { code?: string; message?: string } | null):
   );
 }
 
+function recordToDayRow(rec: DispatchRecord): DayRowInput {
+  const shift: DayRowInput['shift'] =
+    rec.shift === '오전' || rec.shift === '오후' || rec.shift === '휴무' || rec.shift === '대기'
+      ? (rec.shift as DayRowInput['shift'])
+      : '오전';
+  const trips = parseTripStrings(rec.trips, rec.first_start);
+  if (trips.length === 0 && rec.time_range) {
+    const [start = '', end = ''] = String(rec.time_range).split('~');
+    const parsed = parseTripStrings([`1회차 ${start}${end ? `~${end}` : ''}`]);
+    trips.push(...parsed);
+  }
+  return {
+    route: rec.route,
+    shift,
+    order: normalizeOrder(rec.order_no ?? '-'),
+    driverName: rec.driver_name,
+    car: rec.car ?? '-',
+    trips,
+    note: rec.note ?? '',
+  };
+}
+
 function buildDispatchData(
   records: DispatchRecord[],
   profile: Profile,
   reserveRows: ReserveRecord[],
 ): DispatchData {
-  // DB가 비어 있는 새 Supabase 프로젝트에서는 데모 시드 배차표를 보여 준다.
+  const driverName = profile.role === 'driver' ? profile.name : undefined;
+  // 시드 배차표(9500 공식 시간표 보강)를 기본으로 깔고, DB에 행이 있는 날짜만 DB 값으로 덮어쓴다.
+  const seed = applyOfficial9500ToDispatch(
+    JSON.parse(JSON.stringify(SEED_DISPATCH)) as DispatchData,
+    driverName,
+  );
+
   if (records.length === 0) {
-    const seed = applyOfficial9500ToDispatch(
-      JSON.parse(JSON.stringify(SEED_DISPATCH)) as DispatchData,
-      profile.role === 'driver' ? profile.name : undefined,
-    );
     return {
       ...seed,
       myDates:
@@ -249,58 +281,26 @@ function buildDispatchData(
     };
   }
 
-  const reserves: Record<string, string> = { ...SEED_DISPATCH.reserves };
+  const reserves: Record<string, string> = { ...seed.reserves };
   reserveRows.forEach((row) => {
     reserves[row.route] = row.car;
   });
 
-  const byDate: Record<string, DispatchRow[]> = {};
-  const myDatesMap = new Map<string, MyDay>();
+  const overrides: Record<string, DayRowInput[]> = {};
   let latestUpdate = '';
-
   records.forEach((rec) => {
     const dateKey = rec.service_date.slice(0, 10);
     if (rec.updated_at && rec.updated_at > latestUpdate) latestUpdate = rec.updated_at;
-
-    if (rec.shift === '오전' || rec.shift === '오후') {
-      const row: DispatchRow = {
-        route: rec.route,
-        order: rec.order_no ?? '-',
-        driver: rec.driver_name,
-        car: rec.car ?? '-',
-        shift: rec.shift,
-        time: rec.time_range ?? '',
-      };
-      if (!byDate[dateKey]) byDate[dateKey] = [];
-      byDate[dateKey].push(row);
-    }
-
-    const isMine =
-      (rec.driver_id !== null && rec.driver_id === profile.id) ||
-      rec.driver_name === profile.name;
-    if (profile.role === 'driver' && isMine) {
-      myDatesMap.set(dateKey, {
-        key: dateKey,
-        label: shortLabel(dateKey),
-        dow: dateKeyToDow(dateKey),
-        type: rec.shift,
-        route: rec.route,
-        order: rec.order_no ?? '-',
-        car: rec.car ?? '-',
-        firstStart: rec.first_start ? rec.first_start.slice(0, 5) : undefined,
-        trips: Array.isArray(rec.trips) ? rec.trips : [],
-        note: rec.note ?? '',
-      });
-    }
+    if (!overrides[dateKey]) overrides[dateKey] = [];
+    overrides[dateKey].push(recordToDayRow(rec));
   });
 
-  const myDates = Array.from(myDatesMap.values()).sort((a, b) => a.key.localeCompare(b.key));
+  const merged = applyDayRowOverrides(seed, overrides, driverName);
   return {
-    updatedAt: latestUpdate ? formatShortDateTime(latestUpdate) : SEED_DISPATCH.updatedAt,
+    ...merged,
+    updatedAt: latestUpdate ? formatShortDateTime(latestUpdate) : seed.updatedAt,
     source: 'Supabase dispatches',
     reserves,
-    myDates,
-    byDate,
   };
 }
 
@@ -729,6 +729,80 @@ export function createSupabaseStore(): ManibusStore {
         );
       } catch {
         // 저장이 막힌 환경에서는 조용히 무시
+      }
+    },
+
+    async parseDispatchImage(input: ParseDispatchImageInput): Promise<ParseDispatchImageResult> {
+      const sb = getSupabase();
+      const { data, error } = await sb.functions.invoke('parse-dispatch-image', {
+        body: {
+          date: input.date,
+          images: input.images,
+          routeHint: input.routeHint,
+        },
+      });
+      if (error) {
+        let message = error.message || '사진 분석에 실패했어요.';
+        try {
+          const context = (error as { context?: Response }).context;
+          if (context && typeof context.json === 'function') {
+            const body = (await context.json()) as { error?: string };
+            if (body?.error) message = body.error;
+          }
+        } catch {
+          // 응답 본문을 읽지 못하면 기본 메시지를 그대로 보여 준다.
+        }
+        throw new Error(message);
+      }
+      const result = (data ?? {}) as { ok?: boolean; error?: string; rows?: unknown; model?: string; warnings?: unknown };
+      if (result.error) throw new Error(result.error);
+      const { rows } = sanitizeDayRows(result.rows);
+      // 안전 가드: 판독 결과가 비면 기존 배차표를 건드리지 않고 오류로 끝낸다.
+      if (rows.length === 0) {
+        throw new Error('사진에서 배차 정보를 찾지 못했어요. 기존 배차표는 그대로 유지됩니다.');
+      }
+      const warnings = Array.isArray(result.warnings)
+        ? result.warnings.filter((item): item is string => typeof item === 'string')
+        : [];
+      return { rows, model: result.model, warnings };
+    },
+
+    async replaceDispatchDay(date: string, rows: DayRowInput[]): Promise<void> {
+      const sb = getSupabase();
+      const { rows: clean } = sanitizeDayRows(rows);
+      if (clean.length === 0) {
+        throw new Error('반영할 배차 행이 없어요. 기존 배차표는 그대로 유지됩니다.');
+      }
+      const { data: profiles, error: profileError } = await sb
+        .from('profiles')
+        .select('id, name')
+        .eq('role', 'driver');
+      assertOk(profileError, '기사 명단 확인');
+      const idByName = new Map<string, string>();
+      ((profiles ?? []) as Array<{ id: string; name: string }>).forEach((row) => {
+        if (!idByName.has(row.name)) idByName.set(row.name, row.id);
+      });
+      const records = clean.map((row) => ({
+        service_date: date,
+        route: row.route,
+        order_no: row.order,
+        driver_id: idByName.get(row.driverName) ?? null,
+        driver_name: row.driverName,
+        car: row.car === '-' ? '-' : row.car,
+        shift: row.shift,
+        time_range: tripRangeLabel(row.trips),
+        first_start: row.trips.find((trip) => Boolean(trip.start))?.start || null,
+        trips: tripStrings(row.trips),
+        note: row.note ?? '',
+      }));
+      const { error: deleteError } = await sb.from('dispatches').delete().eq('service_date', date);
+      assertOk(deleteError, '기존 배차표 정리');
+      for (let index = 0; index < records.length; index += 100) {
+        const chunk = records.slice(index, index + 100);
+        const { error: insertError } = await sb.from('dispatches').insert(chunk);
+        if (insertError) {
+          throw new Error(`배차표 반영에 실패했어요: ${insertError.message}`);
+        }
       }
     },
 

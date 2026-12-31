@@ -5,7 +5,6 @@ import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
 import {
   dateKeyToDow,
-  ddayLabel,
   formatShortDateTime,
   parseTrip,
   resolveAutoDisplayDate,
@@ -444,36 +443,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           </span>
         </button>
       )}
-
-      <section className="card">
-        <div className="section-head">
-          <h2>다가오는 마감 일정</h2>
-          <button type="button" className="link-btn" onClick={onOpenNotices}>
-            전체 보기
-          </button>
-        </div>
-        {snapshot.deadlines.length === 0 ? (
-          <p className="empty-msg">등록된 마감 일정이 없어요.</p>
-        ) : (
-          snapshot.deadlines.slice(0, 2).map((dl) => {
-            const label = ddayLabel(dl.due, today);
-            const urgent = label === 'D-DAY' || label === 'D-1';
-            return (
-              <div className="list-row" key={dl.id}>
-                <div className="row-main">
-                  <div className="row-title">{dl.title}</div>
-                  <div className="row-sub">
-                    {dl.due} 마감 · {dl.desc}
-                  </div>
-                </div>
-                <div className="row-right">
-                  <span className={`tag ${urgent ? 'tag-red' : 'tag-blue'}`}>{label}</span>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </section>
 
       <section className="card card-dispatch">
         <div className="section-head">

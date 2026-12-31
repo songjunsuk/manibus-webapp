@@ -26,7 +26,8 @@
     "test:direct-swap": "node scripts/test-direct-swap.mjs",
     "test:personal-notice": "node scripts/test-personal-notice.mjs",
     "test:day-lookup": "node scripts/test-day-lookup.mjs",
-    "test:driver-search": "node scripts/test-driver-search.mjs"
+    "test:driver-search": "node scripts/test-driver-search.mjs",
+    "test:parse-dispatch": "node scripts/test-parse-dispatch.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

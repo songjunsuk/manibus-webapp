@@ -6,8 +6,25 @@ import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
 import { searchDispatchHistory } from '../../lib/dispatchSearch';
-import { compressImageFile } from '../../lib/image';
-import { ROUTE_NAMES, type AmendedDispatch } from '../../types';
+import { compressImageFile, compressImageForParse } from '../../lib/image';
+import {
+  carWithUnit,
+  diffDispatcherDay,
+  sanitizeDayRows,
+  tripNumber,
+  type DiffItem,
+  type RemovedRowItem,
+} from '../../lib/dispatchDay';
+import { ROUTE_NAMES, type AmendedDispatch, type DayRowInput } from '../../types';
+
+interface ParsePreview {
+  date: string;
+  items: DiffItem[];
+  removed: RemovedRowItem[];
+  counts: { same: number; changed: number; added: number; removed: number };
+  model?: string;
+  warnings: string[];
+}
 
 /**
  * 관리자 · 배차 탭
@@ -37,6 +54,10 @@ export function DispatchAdminPage() {
   const [deletingSheetId, setDeletingSheetId] = useState<string | null>(null);
   const [zoomSheet, setZoomSheet] = useState<AmendedDispatch | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // 사진 자동 판독 미리보기 (검토·수정 후 확정 반영)
+  const [parseBusy, setParseBusy] = useState(false);
+  const [preview, setPreview] = useState<ParsePreview | null>(null);
+  const [parseConfirm, setParseConfirm] = useState(false);
 
   const dates = snapshot ? Object.keys(snapshot.dispatch.byDate).sort() : [];
   // 목록이 끝없이 쌓이지 않게 앞 5건만 보여 주고 '더보기/접기'
@@ -121,6 +142,141 @@ export function DispatchAdminPage() {
     }
   };
 
+  // 날짜를 바꾸면 이전 날짜의 판독 미리보기는 닫는다.
+  useEffect(() => {
+    setPreview(null);
+    setParseConfirm(false);
+  }, [sheetDate]);
+
+  const handleAnalyzeSheet = async () => {
+    if (sheetFiles.length === 0) {
+      notify('분석할 배차표 사진을 선택해 주세요.');
+      return;
+    }
+    if (sheetFiles.length > 2) {
+      notify('사진은 최대 2장까지 분석할 수 있어요.');
+      return;
+    }
+    setParseBusy(true);
+    setParseConfirm(false);
+    try {
+      const images = [];
+      for (const file of sheetFiles) {
+        images.push(await compressImageForParse(file));
+      }
+      const result = await store.parseDispatchImage({ date: sheetDate, images });
+      const baseDay = snapshot?.dispatch.dates?.find((day) => day.key === sheetDate);
+      const diff = diffDispatcherDay(baseDay, result.rows);
+      setPreview({
+        date: sheetDate,
+        items: diff.items,
+        removed: diff.removed,
+        counts: diff.counts,
+        model: result.model,
+        warnings: result.warnings,
+      });
+      notify(
+        `사진 판독 완료 · 변경 ${diff.counts.changed}건 · 신규 ${diff.counts.added}건`,
+      );
+    } catch (error) {
+      setPreview(null);
+      notify(
+        error instanceof Error
+          ? error.message
+          : '사진 분석에 실패했어요. 기존 배차표는 그대로 유지됩니다.',
+      );
+    } finally {
+      setParseBusy(false);
+    }
+  };
+
+  const updatePreviewRow = (index: number, patch: Partial<DayRowInput>) => {
+    setPreview((prev) =>
+      prev
+        ? {
+            ...prev,
+            items: prev.items.map((item, i) =>
+              i === index ? { ...item, row: { ...item.row, ...patch } } : item,
+            ),
+          }
+        : prev,
+    );
+  };
+
+  const updatePreviewTrip = (
+    index: number,
+    tripIndex: number,
+    field: 'start' | 'end',
+    value: string,
+  ) => {
+    setPreview((prev) =>
+      prev
+        ? {
+            ...prev,
+            items: prev.items.map((item, i) =>
+              i === index
+                ? {
+                    ...item,
+                    row: {
+                      ...item.row,
+                      trips: item.row.trips.map((trip, ti) =>
+                        ti === tripIndex ? { ...trip, [field]: value } : trip,
+                      ),
+                    },
+                  }
+                : item,
+            ),
+          }
+        : prev,
+    );
+  };
+
+  const togglePreviewExclude = (index: number) => {
+    setPreview((prev) =>
+      prev
+        ? {
+            ...prev,
+            items: prev.items.map((item, i) =>
+              i === index ? { ...item, excluded: !item.excluded } : item,
+            ),
+          }
+        : prev,
+    );
+    setParseConfirm(false);
+  };
+
+  const handleApplyPreview = async () => {
+    if (!preview) return;
+    if (!parseConfirm) {
+      setParseConfirm(true);
+      return;
+    }
+    const rows = preview.items.filter((item) => !item.excluded).map((item) => item.row);
+    const { rows: clean } = sanitizeDayRows(rows);
+    if (clean.length === 0) {
+      notify('반영할 배차 행이 없어요. 기존 배차표는 그대로 유지됩니다.');
+      return;
+    }
+    setParseBusy(true);
+    try {
+      await store.replaceDispatchDay(preview.date, clean);
+      await refresh();
+      notify(`${shortLabel(preview.date)} 배차표를 전 기사님 화면에 반영했어요.`);
+      setPreview(null);
+      setParseConfirm(false);
+      setSheetFiles([]);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    } catch (error) {
+      notify(
+        error instanceof Error
+          ? error.message
+          : '배차표 반영에 실패했어요. 기존 배차표는 그대로 유지됩니다.',
+      );
+    } finally {
+      setParseBusy(false);
+    }
+  };
+
   const confirmDeleteSheet = async (id: string) => {
     setSheetBusy(true);
     try {
@@ -144,6 +300,7 @@ export function DispatchAdminPage() {
     : undefined;
   const totalRows = countDayRows(dayBoard, routeOrder);
   const matchedRows = countMatchedRows(dayBoard, routeOrder, routeFilter, query);
+  const previewGroups = preview && preview.date === sheetDate ? groupPreviewItems(preview.items) : [];
   // 검색 모드: 검색어가 있으면 (전체 날짜 토글 ON 또는 날짜를 지정하지 않은 경우) 저장된 전 날짜 이력에서 찾는다.
   const trimmedQuery = query.trim();
   const searchAllActive = trimmedQuery !== '' && (searchAllDates || !dateTouched);
@@ -280,6 +437,24 @@ export function DispatchAdminPage() {
             </button>
           ))}
         </div>
+        <div className="date-pick-row">
+          <label className="field-label date-pick-label" htmlFor="amended-sheet-date">
+            다른 날짜
+          </label>
+          <input
+            id="amended-sheet-date"
+            className="field date-pick-input"
+            type="date"
+            aria-label="수정 배차표 적용 날짜"
+            value={sheetDate}
+            onChange={(event) => {
+              if (event.target.value) setSheetDate(event.target.value);
+            }}
+          />
+          <span className="date-pick-hint">
+            {sheetDate ? `${shortLabel(sheetDate)} (${dateKeyToDow(sheetDate)})` : ''}
+          </span>
+        </div>
         <div className="form-row">
           <label className="field-label" htmlFor="amended-memo">
             한 줄 메모 (선택)
@@ -314,11 +489,159 @@ export function DispatchAdminPage() {
         <button
           type="button"
           className="btn btn-brand btn-block"
-          disabled={sheetBusy}
+          disabled={parseBusy || sheetBusy}
+          onClick={() => void handleAnalyzeSheet()}
+        >
+          {parseBusy ? '사진 분석 중…' : '사진 자동 분석'}
+        </button>
+        <button
+          type="button"
+          className="btn btn-fill btn-block"
+          disabled={sheetBusy || parseBusy}
           onClick={() => void handleSheetUpload()}
         >
           {sheetBusy ? '업로드 중…' : '수정 배차표 업로드'}
         </button>
+
+        {preview && preview.date === sheetDate && (
+          <div className="parse-preview" aria-live="polite">
+            <div className="parse-preview-head">
+              <strong>{shortLabel(preview.date)} 사진 판독 미리보기</strong>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => {
+                  setPreview(null);
+                  setParseConfirm(false);
+                }}
+              >
+                닫기
+              </button>
+            </div>
+            <div className="parse-preview-counts">
+              변경 {preview.counts.changed} · 신규 {preview.counts.added} · 그대로{' '}
+              {preview.counts.same}
+              {preview.counts.removed > 0 ? ` · 빠질 행 ${preview.counts.removed}` : ''}
+            </div>
+            {preview.warnings.length > 0 && (
+              <div className="parse-warning">{preview.warnings.join(' ')}</div>
+            )}
+            {preview.counts.changed + preview.counts.added + preview.counts.removed === 0 && (
+              <div className="parse-same-note">기존 배차표와 같은 내용이에요.</div>
+            )}
+
+            {previewGroups.map((group) => (
+              <div className="parse-group" key={group.key}>
+                <div className="parse-group-head">
+                  <b>{group.route}</b>
+                  <span className={`tag ${group.shift === '오전' ? 'tag-blue' : 'tag-amber'}`}>
+                    {group.shift} 근무
+                  </span>
+                </div>
+                {group.entries.map(({ item, index }) => (
+                  <div
+                    className={`parse-row${item.status !== 'same' ? ' is-changed' : ''}${
+                      item.excluded ? ' is-excluded' : ''
+                    }`}
+                    key={index}
+                  >
+                    <div className="parse-row-main">
+                      <span className="parse-seq">{item.row.order}</span>
+                      <input
+                        className="field parse-input parse-input-car"
+                        aria-label={`${item.row.route} ${item.row.shift} ${item.row.order} 차량번호`}
+                        value={item.row.car}
+                        onChange={(event) =>
+                          updatePreviewRow(index, { car: event.target.value })
+                        }
+                      />
+                      <input
+                        className="field parse-input parse-input-name"
+                        aria-label={`${item.row.route} ${item.row.shift} ${item.row.order} 기사명`}
+                        value={item.row.driverName}
+                        onChange={(event) =>
+                          updatePreviewRow(index, { driverName: event.target.value })
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-fill btn-sm"
+                        onClick={() => togglePreviewExclude(index)}
+                      >
+                        {item.excluded ? '되돌리기' : '제외'}
+                      </button>
+                    </div>
+                    {item.row.trips.length > 0 && (
+                      <div className="parse-trips">
+                        {item.row.trips.map((trip, tripIndex) => (
+                          <span className="parse-trip" key={`${trip.label}-${tripIndex}`}>
+                            <span className="parse-trip-label">{trip.label}</span>
+                            <input
+                              className="field parse-time"
+                              aria-label={`${item.row.driverName} ${trip.label} 출발`}
+                              value={trip.start}
+                              onChange={(event) =>
+                                updatePreviewTrip(index, tripIndex, 'start', event.target.value)
+                              }
+                            />
+                            <span>~</span>
+                            <input
+                              className="field parse-time"
+                              aria-label={`${item.row.driverName} ${trip.label} 도착`}
+                              value={trip.end}
+                              onChange={(event) =>
+                                updatePreviewTrip(index, tripIndex, 'end', event.target.value)
+                              }
+                            />
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {(item.status === 'new' || item.changes.length > 0) && !item.excluded && (
+                      <div className="parse-changes">
+                        {item.status === 'new' ? '신규 행' : ''}
+                        {item.status === 'new' && item.changes.length > 0 ? ' · ' : ''}
+                        {item.changes.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+
+            {preview.removed.length > 0 && (
+              <div className="parse-removed">
+                빠지는 기존 행: {preview.removed
+                  .map(
+                    (row) =>
+                      `${row.route} ${row.shift} ${row.order} ${row.driver}(${carWithUnit(row.car)})`,
+                  )
+                  .join(', ')}
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-brand btn-block"
+              disabled={parseBusy}
+              onClick={() => void handleApplyPreview()}
+            >
+              {parseConfirm
+                ? '한 번 더 누르면 전 기사님 배차표에 반영됩니다'
+                : '전 기사님 배차표에 확정 반영'}
+            </button>
+            {parseConfirm && (
+              <button
+                type="button"
+                className="btn btn-fill btn-block"
+                disabled={parseBusy}
+                onClick={() => setParseConfirm(false)}
+              >
+                취소
+              </button>
+            )}
+          </div>
+        )}
 
         <div className="amended-admin-list">
           <div className="amended-list-head">
@@ -402,4 +725,26 @@ export function DispatchAdminPage() {
       <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
     </>
   );
+}
+
+function groupPreviewItems(items: DiffItem[]) {
+  const groups: Array<{
+    key: string;
+    route: string;
+    shift: string;
+    entries: Array<{ item: DiffItem; index: number }>;
+  }> = [];
+  items.forEach((item, index) => {
+    const key = `${item.row.route}|${item.row.shift}`;
+    let group = groups.find((entry) => entry.key === key);
+    if (!group) {
+      group = { key, route: item.row.route, shift: item.row.shift, entries: [] };
+      groups.push(group);
+    }
+    group.entries.push({ item, index });
+  });
+  groups.forEach((group) =>
+    group.entries.sort((a, b) => tripNumber(a.item.row.order) - tripNumber(b.item.row.order)),
+  );
+  return groups;
 }
