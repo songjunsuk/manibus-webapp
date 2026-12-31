@@ -395,13 +395,19 @@ export function RoutePage() {
   // 사용자가 상행/하행 버튼을 직접 누른 경우: 그 선택을 기록해 자동 전환이 덮지 않게 한다.
   // (다음 새 회차 이벤트가 생기면 그때는 다시 자동 전환된다.)
   const selectDirectionManually = (next: 'up' | 'down') => {
+    const wasNavigating = progress.mode === 'gps';
     autoDirStateRef.current = manualDirectionState(
       { ...autoDirStateRef.current, direction },
       next,
       turnaroundEventKey,
     );
-    if (next !== direction) changeDirection(next);
-    else setNow(new Date()); // 칩 문구(자동/수동) 갱신용 렌더
+    if (next !== direction) {
+      changeDirection(next);
+      // GPS 내비 중이었다면 새 방향으로 안내·음성·턴바이트턴·카메라를 이어서 다시 시작한다.
+      if (wasNavigating) setRestartGpsPending(true);
+    } else {
+      setNow(new Date()); // 칩 문구(자동/수동) 갱신용 렌더
+    }
   };
 
   // 회차지에서 양재 출발(하행)로 원탭 전환: 방향을 하행으로 바꾸고 회차 완료를 기록한다.
@@ -706,6 +712,27 @@ export function RoutePage() {
               <Icon name="navigation" size={16} /> 실시간 GPS 내비 시작
             </button>
           )}
+        </div>
+
+        <div className="nav-dir-seg" role="group" aria-label="운행 방향 수동 전환">
+          <button
+            type="button"
+            className={`nav-dir-btn${direction === 'up' ? ' active' : ''}`}
+            aria-pressed={direction === 'up'}
+            title={`상행 · ${data.upDirection}`}
+            onClick={() => selectDirectionManually('up')}
+          >
+            상행
+          </button>
+          <button
+            type="button"
+            className={`nav-dir-btn${direction === 'down' ? ' active' : ''}`}
+            aria-pressed={direction === 'down'}
+            title={`하행 · ${data.downDirection}`}
+            onClick={() => selectDirectionManually('down')}
+          >
+            하행
+          </button>
         </div>
 
         <div className="nav-toggle-row">
