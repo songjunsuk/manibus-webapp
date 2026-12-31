@@ -10,7 +10,9 @@
  * 엔드포인트:
  *   GET /api/health                              → { ok, service, configured, signalsConfigured }
  *   GET /api/bus-locations?route=9500|1000|1400|1500
- *                                                → { ok, source: "TAGO", route, routeId, fetchedAt, count, buses[] }
+ *                                                → { ok, source: "incheon_bis"|"tago", route, routeId, fetchedAt, count, buses[] }
+ *                                                 1순위 인천광역시 버스위치정보(15059206, 잔여좌석 REMAIND_SEAT 포함),
+ *                                                 실패 시에만 기존 TAGO 버스위치정보로 폴백.
  *   GET /api/signals?lat=&lon=&heading=          → 교통안전 신호등 실시간 잔여시간(15157604, KLID RTI)
  *   GET /api/signals?itstId=&heading=            → 교차로 ID 직접 조회 (itstId = crsrdId)
  */
@@ -32,9 +34,11 @@ export interface Env {
   SIGNAL_UPSTREAM_TIMEOUT_MS?: string;
   /** 웹앱 공개 출처(예: https://songjunsuk.github.io). 로컬 개발 출처는 항상 함께 허용 */
   ALLOWED_ORIGIN?: string;
-  /** (선택) 신규 BusLcInfo 기본 주소 재정의 — 테스트/장애 대비용 */
+  /** (선택) 신규 BusLcInfo(TAGO 폴백) 기본 주소 재정의 — 테스트/장애 대비용 */
   BIS_API_BASE?: string;
-  /** (선택) 업스트림 타임아웃(ms) 재정의 — 기본 10초 */
+  /** (선택) 인천광역시 버스위치정보 기본 주소 재정의 — 테스트/장애 대비용 */
+  INCHEON_BIS_API_BASE?: string;
+  /** (선택) 업스트림 타임아웃(ms) 재정의 — 기본 12초 */
   BIS_UPSTREAM_TIMEOUT_MS?: string;
 }
 
@@ -42,12 +46,20 @@ export const SERVICE_NAME = 'manibus-bis-relay';
 /** 실시간 위치 캐시 유지 시간 — 공공데이터 일일 트래픽 보호용 */
 export const CACHE_TTL_MS = 15000;
 /** 업스트림(공공데이터포털) 호출 타임아웃 */
-export const UPSTREAM_TIMEOUT_MS = 10000;
+export const UPSTREAM_TIMEOUT_MS = 12000;
 
 const DEFAULT_ALLOWED_ORIGIN = 'https://songjunsuk.github.io';
 const DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
 
-/** 2026년 공공데이터포털 화면 기준 신규 버스위치정보 서비스 주소 */
+/** 인천광역시_버스위치정보 조회 (data.go.kr 15059206) — 1순위 */
+const DEFAULT_INCHEON_API_BASE = 'https://apis.data.go.kr/6280000/busLocationService';
+const INCHEON_BUS_LOCATION_OP = 'getBusRouteLocation';
+/** 인천 BIS 잔여좌석·혼잡도의 '사용안함' 센티널 (서울·경기 차량) */
+const INCHEON_UNUSED_SENTINEL = 255;
+/** 인천 BIS 게이트웨이는 Accept 에 application/xml 이 없으면 04 HTTP_ERROR 를 돌려준다 */
+const INCHEON_ACCEPT = 'application/xml, text/xml, */*';
+
+/** 2026년 공공데이터포털 화면 기준 TAGO 버스위치정보 서비스 주소 — 2순위 폴백 */
 const DEFAULT_API_BASE = 'https://apis.data.go.kr/1613000/BusLcInfo';
 const BUS_LIST_OP = 'GetRouteAcctoBusLcList';
 /** 구형(기존 문서·예제) 주소 — 신규 경로가 404/비JSON일 때만 1회 폴백 */
@@ -59,39 +71,69 @@ export interface RouteConfig {
   route: string;
   /** TAGO 도시코드 (23 = 인천광역시) */
   cityCode: string;
-  /** TAGO/인천 BIS 노선 ID */
+  /** 인천광역시 버스위치정보 노선 ID (숫자 9자리 — 2027-01-01 실호출로 확인) */
   routeId: string;
+  /** TAGO 노선 ID (ICB + 인천 routeId, 폴백용) */
+  tagoRouteId: string;
 }
 
-/** 마니버스 4개 노선 매핑표 — 웹앱 src/data/routes.ts 의 tagoRouteId 와 동일합니다. */
+/**
+ * 마니버스 4개 노선 매핑표 — 웹앱 src/data/routes.ts 의 tagoRouteId 에서 ICB 접두사를 뺀 값이
+ * 인천광역시 버스위치정보의 routeId 입니다. (9500=165000163 실호출 확인)
+ */
 export const ROUTE_TABLE: Record<string, RouteConfig> = {
-  '9500': { route: '9500', cityCode: '23', routeId: 'ICB165000163' },
-  '1000': { route: '1000', cityCode: '23', routeId: 'ICB165000145' },
-  '1400': { route: '1400', cityCode: '23', routeId: 'ICB165000151' },
-  '1500': { route: '1500', cityCode: '23', routeId: 'ICB165000152' },
+  '9500': { route: '9500', cityCode: '23', routeId: '165000163', tagoRouteId: 'ICB165000163' },
+  '1000': { route: '1000', cityCode: '23', routeId: '165000145', tagoRouteId: 'ICB165000145' },
+  '1400': { route: '1400', cityCode: '23', routeId: '165000151', tagoRouteId: 'ICB165000151' },
+  '1500': { route: '1500', cityCode: '23', routeId: '165000152', tagoRouteId: 'ICB165000152' },
 };
 
 /** 정제된 버스 위치 한 대 */
 export interface RelayBus {
+  /** 차량번호 (인천 BIS BUS_NUM_PLATE, TAGO vehicleno) */
   vehicleNo: string;
+  /** 현재 정류소 ID (인천 BIS LATEST_STOP_ID, TAGO nodeid) */
   nodeId: string;
+  /** 정류소 순번 (인천 BIS LATEST_STOPSEQ — 1부터, 0이면 기점 출발 전) */
   nodeOrd: number;
+  /** 현재 정류소 이름 (인천 BIS LATEST_STOP_NAME, TAGO nodenm) */
   nodeName: string;
-  lat: number;
-  lon: number;
-  /** 잔여좌석 수 — 업스트림 응답에 실제 좌석 필드가 있을 때만 숫자, 없으면 null */
+  /** 위경도 — 인천 버스위치정보에는 좌표가 없어 null, TAGO 는 값이 있다 */
+  lat: number | null;
+  lon: number | null;
+  /** 잔여좌석 수 — 실제 좌석 필드가 있을 때만 0 이상 정수, 255(사용안함)·없음은 null */
   remainSeatCnt: number | null;
+  /** 혼잡도 — 1 여유 · 2 보통 · 3 혼잡 · 그 외(255 사용안함 등) null */
+  congestion: number | null;
+  /** 진행방향코드 DIRCD — '0' 상행 · '1' 하행 · '2' 순환 · '' 모름 */
+  dir: string;
+  /** 차량 번호판 원문 (BUS_NUM_PLATE) */
+  plateNo: string;
+  /** 막차코드 LASTBUSYN — '0' 일반 · '1' 막차 · '' 모름 */
+  lastBusYn: string;
+  /** 저상버스 여부 (LOW_TP_CD) — 모르면 null */
+  lowFloor: boolean | null;
+  /** 인천 BIS 차량 고유 ID (BUSID) — TAGO 는 '' */
+  busId: string;
+  /** 인천 BIS 현재 위치 노드 순번 (PATHSEQ) — TAGO 는 null */
+  pathSeq: number | null;
 }
+
+export type BusLocationSource = 'incheon_bis' | 'tago';
 
 export interface BusLocationsPayload {
   ok: true;
-  source: 'TAGO';
+  source: BusLocationSource;
   route: string;
   routeId: string;
   fetchedAt: string;
   count: number;
+  /** 업스트림이 알려 준 전체 건수 (totalCount) */
+  totalCount: number;
   buses: RelayBus[];
   cached?: boolean;
+  /** 인천 BIS 가 실패해 TAGO 로 폴백한 경우 그 사유 */
+  fallbackFrom?: { source: 'incheon_bis'; status: string; message: string };
 }
 
 interface CacheEntry {
@@ -101,9 +143,18 @@ interface CacheEntry {
 
 const locationCache = new Map<string, CacheEntry>();
 
-/** 테스트용: 캐시 비우기 */
+/**
+ * 인천 BIS 가 한 번 실패하면 이 시간(쿨다운) 동안은 인천 호출을 건너뛰고 TAGO 로 바로 간다.
+ * (예: Cloudflare 엣지에서 인천 BIS 가 04 HTTP_ERROR·타임아웃을 돌려줄 때 매 요청이 24초를
+ *  기다리지 않게 한다. 인천 호출이 정상으로 돌아오면 즉시 해제된다.)
+ */
+export const INCHEON_FAIL_COOLDOWN_MS = 60000;
+let incheonCooldownUntil = 0;
+
+/** 테스트용: 캐시 비우기 (인천 BIS 쿨다운도 초기화) */
 export function clearRelayCache(): void {
   locationCache.clear();
+  incheonCooldownUntil = 0;
 }
 
 /** 테스트용: 캐시 항목 확인(만료 시각을 앞당겨 만료 동작을 시험할 수 있음) */
@@ -155,12 +206,17 @@ function jsonResponse(
 }
 
 /* ─────────────────────────────────────────────────────────────
- * TAGO 응답 파서 (방어적: 스키마가 달라도 예외 없이 결과를 돌려준다)
+ * 공통 응답 파서 도우미 (방어적: 스키마가 달라도 예외 없이 결과를 돌려준다)
  * ───────────────────────────────────────────────────────────── */
 
 type ParseResult =
-  | { ok: true; buses: RelayBus[] }
-  | { ok: false; status: 'upstream_auth_error' | 'upstream_error' | 'invalid_response'; message: string };
+  | { ok: true; buses: RelayBus[]; totalCount: number }
+  | {
+      ok: false;
+      status: 'upstream_auth_error' | 'upstream_error' | 'invalid_response' | 'upstream_timeout';
+      message: string;
+      code?: string;
+    };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : null;
@@ -214,6 +270,216 @@ export function pickRemainSeatCnt(rec: Record<string, unknown>): number | null {
   return null;
 }
 
+/* ─────────────────────────────────────────────────────────────
+ * 인천광역시 버스위치정보(15059206) XML 파서
+ *
+ *   GET https://apis.data.go.kr/6280000/busLocationService/getBusRouteLocation
+ *       ?serviceKey=...&pageNo=1&numOfRows=50&routeId=165000163
+ *
+ *   정상 응답(XML):
+ *     <ServiceResult><comMsgHeader/><msgHeader><resultCode>0</resultCode>
+ *       <resultMsg>정상적으로 처리되었습니다.</resultMsg><totalCount>3</totalCount></msgHeader>
+ *       <msgBody><itemList>
+ *         <BUSID>7014574</BUSID><BUS_NUM_PLATE>인천70바4574</BUS_NUM_PLATE>
+ *         <CONGESTION>255</CONGESTION><DIRCD>0</DIRCD><LASTBUSYN>0</LASTBUSYN>
+ *         <LATEST_STOPSEQ>1</LATEST_STOPSEQ><LATEST_STOP_ID>166000209</LATEST_STOP_ID>
+ *         <LATEST_STOP_NAME>부평역</LATEST_STOP_NAME><LOW_TP_CD>0</LOW_TP_CD>
+ *         <PATHSEQ>2</PATHSEQ><REMAIND_SEAT>40</REMAIND_SEAT><ROUTEID>165000163</ROUTEID>
+ *       </itemList>...</msgBody></ServiceResult>
+ *
+ *   - 위경도 항목이 없다. 위치는 정류소 순번(LATEST_STOPSEQ)·이름·방향(DIRCD)으로 판정한다.
+ *   - REMAIND_SEAT / CONGESTION 의 255 는 '사용안함'(서울·경기 차량) → null (255석 표시 금지).
+ *   - 결과 없음은 resultCode 4 "결과가 없습니다."(totalCount 0) → 빈 목록 성공.
+ *   - 키 미등록 등 게이트웨이 오류는 <OpenAPI_ServiceResponse><cmmMsgHeader> 로 온다.
+ *   - 이 게이트웨이는 요청의 Accept 헤더에 application/xml 이 없으면(별표만 보내면)
+ *     HTTP 200 + returnReasonCode 04 HTTP_ERROR 를 돌려준다 → fetch 에 Accept 헤더를 명시한다.
+ * ───────────────────────────────────────────────────────────── */
+
+function decodeXmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const cp = Number(dec);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&amp;/g, '&');
+}
+
+/** 블록 안에서 첫 번째 <tag>…</tag> 값을 꺼낸다 (CDATA·엔티티 해제, 없으면 ''). */
+function xmlTagText(block: string, tag: string): string {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i');
+  const m = block.match(re);
+  if (!m) return '';
+  let value = m[1].trim();
+  const cdata = value.match(/^<!\[CDATA\[([\s\S]*?)\]\]>$/);
+  if (cdata) value = cdata[1].trim();
+  return decodeXmlEntities(value);
+}
+
+/** 블록 안의 모든 <tag>…</tag> 내부를 순서대로 돌려준다. */
+function xmlTagBlocks(block: string, tag: string): string[] {
+  const re = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'gi');
+  const out: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block)) !== null) out.push(m[1]);
+  return out;
+}
+
+/** 인천 BIS 잔여좌석: 255(사용안함)·음수·비정수·과대값은 null, 그 밖의 0 이상 정수만 인정 */
+export function parseIncheonSeat(raw: unknown): number | null {
+  const n = toNumber(raw);
+  if (n === null || !Number.isInteger(n)) return null;
+  if (n < 0 || n === INCHEON_UNUSED_SENTINEL || n > 200) return null;
+  return n;
+}
+
+/** 인천 BIS 혼잡도: 1 여유 · 2 보통 · 3 혼잡, 그 외(0·255 등) null */
+export function parseIncheonCongestion(raw: unknown): number | null {
+  const n = toNumber(raw);
+  if (n === 1 || n === 2 || n === 3) return n;
+  return null;
+}
+
+/** 진행방향코드 DIRCD: '0' 상행 · '1' 하행 · '2' 순환, 그 외 '' */
+export function parseIncheonDir(raw: unknown): string {
+  const v = toText(raw);
+  return v === '0' || v === '1' || v === '2' ? v : '';
+}
+
+function parseIncheonLowFloor(raw: unknown): boolean | null {
+  const v = toText(raw);
+  if (v === '1') return true;
+  if (v === '0') return false;
+  return null;
+}
+
+function parseIncheonLastBus(raw: unknown): string {
+  const v = toText(raw);
+  return v === '0' || v === '1' ? v : '';
+}
+
+/** 인천 BIS itemList 한 개(내부 XML) → RelayBus */
+function normalizeIncheonBusItem(itemXml: string): RelayBus | null {
+  const busId = xmlTagText(itemXml, 'BUSID');
+  const plateNo = xmlTagText(itemXml, 'BUS_NUM_PLATE');
+  const vehicleNo = plateNo || (busId ? `버스${busId}` : '');
+  if (!vehicleNo) return null;
+  const stopSeq = toNumber(xmlTagText(itemXml, 'LATEST_STOPSEQ'));
+  const pathSeq = toNumber(xmlTagText(itemXml, 'PATHSEQ'));
+  const nodeOrdRaw = stopSeq !== null ? stopSeq : pathSeq;
+  const nodeOrd = nodeOrdRaw !== null && Number.isFinite(nodeOrdRaw) ? Math.max(0, Math.round(nodeOrdRaw)) : 0;
+  return {
+    vehicleNo,
+    nodeId: xmlTagText(itemXml, 'LATEST_STOP_ID'),
+    nodeOrd,
+    nodeName: xmlTagText(itemXml, 'LATEST_STOP_NAME'),
+    lat: null,
+    lon: null,
+    remainSeatCnt: parseIncheonSeat(xmlTagText(itemXml, 'REMAIND_SEAT')),
+    congestion: parseIncheonCongestion(xmlTagText(itemXml, 'CONGESTION')),
+    dir: parseIncheonDir(xmlTagText(itemXml, 'DIRCD')),
+    plateNo: plateNo || vehicleNo,
+    lastBusYn: parseIncheonLastBus(xmlTagText(itemXml, 'LASTBUSYN')),
+    lowFloor: parseIncheonLowFloor(xmlTagText(itemXml, 'LOW_TP_CD')),
+    busId,
+    pathSeq: pathSeq !== null && Number.isInteger(pathSeq) ? pathSeq : null,
+  };
+}
+
+function sortBuses(buses: RelayBus[]): RelayBus[] {
+  return buses.sort((a, b) => {
+    const dirA = a.dir || '9';
+    const dirB = b.dir || '9';
+    if (dirA !== dirB) return dirA.localeCompare(dirB);
+    return a.nodeOrd - b.nodeOrd || a.vehicleNo.localeCompare(b.vehicleNo);
+  });
+}
+
+/**
+ * 인천광역시 버스위치정보 XML(또는 게이트웨이 오류 XML/JSON)을 정제한다.
+ * - 정상: resultCode 0(또는 1·00) → itemList 배열
+ * - 결과 없음: resultCode 4 / 03 → 빈 목록 성공
+ * - OpenAPI_ServiceResponse(cmmMsgHeader): 30·31·32·20 은 upstream_auth_error, 그 외(04 HTTP_ERROR 등)는 upstream_error
+ */
+export function parseIncheonBusLocationXml(input: unknown): ParseResult {
+  const raw = toText(input);
+  if (!raw) return { ok: false, status: 'invalid_response', message: 'Incheon BIS returned an empty body' };
+
+  // 게이트웨이 오류 — XML(<OpenAPI_ServiceResponse>) 및 JSON 두 모양 모두 처리
+  if (/OpenAPI_ServiceResponse/i.test(raw)) {
+    let code = xmlTagText(raw, 'returnReasonCode');
+    const authMsg = xmlTagText(raw, 'returnAuthMsg') || xmlTagText(raw, 'returnReasonMsg');
+    const errMsg = xmlTagText(raw, 'errMsg');
+    let msg = [authMsg, errMsg].filter(Boolean).join(' / ');
+    if (!code) {
+      try {
+        const j = asRecord(JSON.parse(raw));
+        const svc = j ? asRecord(j.OpenAPI_ServiceResponse) : null;
+        const hdr = svc ? asRecord(svc.cmmMsgHeader) : null;
+        if (hdr) {
+          code = toText(hdr.returnReasonCode);
+          msg = [toText(hdr.returnAuthMsg) || toText(hdr.returnReasonMsg), toText(hdr.errMsg)]
+            .filter(Boolean)
+            .join(' / ');
+        }
+      } catch {
+        // JSON 이 아니면 위 XML 추출값을 그대로 쓴다
+      }
+    }
+    const authCodes = new Set(['20', '30', '31', '32']);
+    const status = authCodes.has(code) ? 'upstream_auth_error' : 'upstream_error';
+    return {
+      ok: false,
+      status,
+      code: code || undefined,
+      message: `Incheon BIS error ${code || '?'}${msg ? `: ${msg}` : ''}`.trim(),
+    };
+  }
+
+  if (!/<ServiceResult[\s>]/i.test(raw)) {
+    return { ok: false, status: 'invalid_response', message: 'Incheon BIS returned an unexpected response' };
+  }
+
+  const header = xmlTagBlocks(raw, 'msgHeader')[0] ?? raw;
+  const resultCode = xmlTagText(header, 'resultCode');
+  const resultMsg = xmlTagText(header, 'resultMsg');
+  const totalCountRaw = toNumber(xmlTagText(header, 'totalCount'));
+
+  // 4 = "결과가 없습니다." (운행 중 차량 없음), 03 = NODATA
+  if (resultCode === '4' || resultCode === '03') {
+    return { ok: true, buses: [], totalCount: totalCountRaw ?? 0 };
+  }
+  if (resultCode && resultCode !== '0' && resultCode !== '00' && resultCode !== '1') {
+    return {
+      ok: false,
+      status: 'upstream_error',
+      code: resultCode,
+      message: `Incheon BIS result ${resultCode}${resultMsg ? `: ${resultMsg}` : ''}`.trim(),
+    };
+  }
+
+  const msgBody = xmlTagBlocks(raw, 'msgBody')[0] ?? '';
+  const items = xmlTagBlocks(msgBody, 'itemList');
+  const buses: RelayBus[] = [];
+  for (const item of items) {
+    const bus = normalizeIncheonBusItem(item);
+    if (bus) buses.push(bus);
+  }
+  sortBuses(buses);
+  return { ok: true, buses, totalCount: totalCountRaw ?? buses.length };
+}
+
+/* ─────────────────────────────────────────────────────────────
+ * TAGO 응답 파서 (폴백 — JSON)
+ * ───────────────────────────────────────────────────────────── */
+
 function normalizeBusItem(raw: unknown): RelayBus | null {
   const rec = asRecord(raw);
   if (!rec) return null;
@@ -227,7 +493,22 @@ function normalizeBusItem(raw: unknown): RelayBus | null {
   if (nodeOrd === null || lat === null || lon === null) return null;
   // 0,0 같은 비정상 좌표는 버린다
   if (lat === 0 && lon === 0) return null;
-  return { vehicleNo, nodeId, nodeOrd, nodeName, lat, lon, remainSeatCnt: pickRemainSeatCnt(rec) };
+  return {
+    vehicleNo,
+    nodeId,
+    nodeOrd: Math.round(nodeOrd),
+    nodeName,
+    lat,
+    lon,
+    remainSeatCnt: pickRemainSeatCnt(rec),
+    congestion: null,
+    dir: '',
+    plateNo: vehicleNo,
+    lastBusYn: '',
+    lowFloor: null,
+    busId: '',
+    pathSeq: null,
+  };
 }
 
 /**
@@ -249,6 +530,7 @@ export function parseBusLocationResponse(input: unknown): ParseResult {
     return {
       ok: false,
       status: 'upstream_auth_error',
+      code: code || undefined,
       message: `TAGO error ${code}${msg ? `: ${msg}` : ''}`.trim(),
     };
   }
@@ -262,12 +544,13 @@ export function parseBusLocationResponse(input: unknown): ParseResult {
   const resultMsg = header ? toText(header.resultMsg) : '';
   if (resultCode === '03') {
     // NODATA — 운행 중 차량 없음
-    return { ok: true, buses: [] };
+    return { ok: true, buses: [], totalCount: 0 };
   }
   if (resultCode && resultCode !== '00' && resultCode !== '0') {
     return {
       ok: false,
       status: 'upstream_error',
+      code: resultCode,
       message: `TAGO result ${resultCode}${resultMsg ? `: ${resultMsg}` : ''}`.trim(),
     };
   }
@@ -279,8 +562,9 @@ export function parseBusLocationResponse(input: unknown): ParseResult {
     const bus = normalizeBusItem(item);
     if (bus) buses.push(bus);
   }
-  buses.sort((a, b) => a.nodeOrd - b.nodeOrd || a.vehicleNo.localeCompare(b.vehicleNo));
-  return { ok: true, buses };
+  sortBuses(buses);
+  const totalCount = body ? toNumber(body.totalCount) : null;
+  return { ok: true, buses, totalCount: totalCount ?? buses.length };
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -295,6 +579,7 @@ function normalizeServiceKey(raw: string | undefined): string {
   const value = String(raw ?? '').trim();
   if (!value) return '';
   // 이미 URL 인코딩된 키(% 포함)가 Secret 에 들어 있어도 한 번 풀어서 URLSearchParams 가 다시 인코딩하게 한다.
+  // (디코딩 키는 그대로, 인코딩 키는 풀었다가 다시 한 번만 인코딩 → 이중 인코딩 없음)
   if (value.includes('%')) {
     try {
       return decodeURIComponent(value);
@@ -319,35 +604,22 @@ class UpstreamTimeoutError extends Error {
   }
 }
 
-async function callTago(env: Env, route: RouteConfig, key: string, base: string, op: string): Promise<UpstreamCall> {
-  const url = new URL(`${trimSlash(base)}/${op}`);
-  url.searchParams.set('serviceKey', key);
-  url.searchParams.set('_type', 'json');
-  url.searchParams.set('cityCode', route.cityCode);
-  url.searchParams.set('routeId', route.routeId);
-  url.searchParams.set('numOfRows', '100');
-  url.searchParams.set('pageNo', '1');
+function upstreamTimeoutMs(env: Env): number {
+  const override = toNumber(env.BIS_UPSTREAM_TIMEOUT_MS);
+  return override !== null && override > 0 ? override : UPSTREAM_TIMEOUT_MS;
+}
 
-  const timeoutOverride = toNumber(env.BIS_UPSTREAM_TIMEOUT_MS);
-  const timeoutMs = timeoutOverride !== null && timeoutOverride > 0 ? timeoutOverride : UPSTREAM_TIMEOUT_MS;
+async function fetchWithTimeout(url: string, accept: string, timeoutMs: number): Promise<{ status: number; text: string }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url.toString(), {
+    const res = await fetch(url, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: accept },
       signal: controller.signal,
     });
     const text = await res.text();
-    let json: unknown = null;
-    let parsedJson = false;
-    try {
-      json = JSON.parse(text);
-      parsedJson = true;
-    } catch {
-      parsedJson = false;
-    }
-    return { status: res.status, text, json, parsedJson };
+    return { status: res.status, text };
   } catch (error) {
     if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {
       throw new UpstreamTimeoutError();
@@ -358,27 +630,149 @@ async function callTago(env: Env, route: RouteConfig, key: string, base: string,
   }
 }
 
+async function callTago(env: Env, route: RouteConfig, key: string, base: string, op: string): Promise<UpstreamCall> {
+  const url = new URL(`${trimSlash(base)}/${op}`);
+  url.searchParams.set('serviceKey', key);
+  url.searchParams.set('_type', 'json');
+  url.searchParams.set('cityCode', route.cityCode);
+  url.searchParams.set('routeId', route.tagoRouteId || route.routeId);
+  url.searchParams.set('numOfRows', '100');
+  url.searchParams.set('pageNo', '1');
+
+  const { status, text } = await fetchWithTimeout(url.toString(), 'application/json', upstreamTimeoutMs(env));
+  let json: unknown = null;
+  let parsedJson = false;
+  try {
+    json = JSON.parse(text);
+    parsedJson = true;
+  } catch {
+    parsedJson = false;
+  }
+  return { status, text, json, parsedJson };
+}
+
+async function callIncheon(env: Env, route: RouteConfig, key: string): Promise<UpstreamCall> {
+  const base = env.INCHEON_BIS_API_BASE?.trim() || DEFAULT_INCHEON_API_BASE;
+  const url = new URL(`${trimSlash(base)}/${INCHEON_BUS_LOCATION_OP}`);
+  url.searchParams.set('serviceKey', key);
+  url.searchParams.set('pageNo', '1');
+  url.searchParams.set('numOfRows', '50');
+  url.searchParams.set('routeId', route.routeId);
+
+  const { status, text } = await fetchWithTimeout(url.toString(), INCHEON_ACCEPT, upstreamTimeoutMs(env));
+  let json: unknown = null;
+  let parsedJson = false;
+  try {
+    json = JSON.parse(text);
+    parsedJson = true;
+  } catch {
+    parsedJson = false;
+  }
+  return { status, text, json, parsedJson };
+}
+
 interface UpstreamResult {
   ok: true;
+  source: BusLocationSource;
   buses: RelayBus[];
-  endpoint: 'BusLcInfo' | 'BusLcInfoInqireService';
+  routeId: string;
+  totalCount: number;
+  endpoint: string;
+  fallbackFrom?: { source: 'incheon_bis'; status: string; message: string };
 }
-type UpstreamFailure = { ok: false; status: string; message: string };
+type UpstreamFailure = {
+  ok: false;
+  status: string;
+  message: string;
+  upstream?: BusLocationSource;
+  upstreamCode?: string;
+  fallback?: { source: 'tago'; status: string; message: string };
+};
 
 /**
- * 신규 `BusLcInfo/GetRouteAcctoBusLcList` 우선 호출.
- * 404 이거나 JSON 이 아닌 응답(예: HTML 오류 페이지)이면 구 `BusLcInfoInqireService/getRouteAcctoBusLcList` 로 1회 폴백.
+ * 1순위: 인천광역시 버스위치정보(getBusRouteLocation) — 잔여좌석·혼잡도 포함.
+ * 인천 BIS 가 오류(키 미등록 30·HTTP_ERROR 04·타임아웃·형식 오류)일 때만 TAGO 로 폴백한다.
+ * 인천 BIS 가 정상 응답으로 "결과가 없습니다"(4) 를 주면 운행 차량이 정말 없는 것이므로 폴백하지 않는다.
  * 오류 메시지에는 키·요청 URL 을 넣지 않는다.
  */
+async function fetchBusLocationsFromIncheon(
+  env: Env,
+  route: RouteConfig,
+  key: string,
+): Promise<UpstreamResult | UpstreamFailure> {
+  let call: UpstreamCall;
+  try {
+    call = await callIncheon(env, route, key);
+  } catch (error) {
+    if (error instanceof UpstreamTimeoutError) {
+      return { ok: false, status: 'upstream_timeout', message: 'Incheon BIS API request timed out', upstream: 'incheon_bis' };
+    }
+    return { ok: false, status: 'upstream_error', message: 'Incheon BIS API request failed', upstream: 'incheon_bis' };
+  }
+
+  if (call.status < 200 || call.status >= 300) {
+    // 게이트웨이는 키 오류를 HTTP 403 + OpenAPI_ServiceResponse(30·04…)로도 준다 → 본문을 먼저 해석한다.
+    const parsedBody = parseIncheonBusLocationXml(call.text);
+    if (!parsedBody.ok) {
+      return {
+        ok: false,
+        status: parsedBody.status,
+        message: parsedBody.message,
+        upstream: 'incheon_bis',
+        upstreamCode: parsedBody.code,
+      };
+    }
+    const status = call.status === 401 || call.status === 403 ? 'upstream_auth_error' : 'upstream_error';
+    return {
+      ok: false,
+      status,
+      message: `Incheon BIS API HTTP ${call.status}`,
+      upstream: 'incheon_bis',
+    };
+  }
+
+  const parsed = parseIncheonBusLocationXml(call.text);
+  if (!parsed.ok) {
+    return {
+      ok: false,
+      status: parsed.status,
+      message: parsed.message,
+      upstream: 'incheon_bis',
+      upstreamCode: parsed.code,
+    };
+  }
+  if (parsed.buses.length === 0 && parsed.totalCount > 0) {
+    // totalCount 는 있는데 항목을 하나도 못 읽었으면 스키마가 바뀐 것 → 폴백 대상
+    return {
+      ok: false,
+      status: 'invalid_response',
+      message: 'Incheon BIS items could not be parsed',
+      upstream: 'incheon_bis',
+    };
+  }
+  return {
+    ok: true,
+    source: 'incheon_bis',
+    buses: parsed.buses,
+    routeId: route.routeId,
+    totalCount: parsed.totalCount,
+    endpoint: 'incheon_busLocation',
+  };
+}
+
+/**
+ * 2순위(폴백): TAGO `BusLcInfo/GetRouteAcctoBusLcList` 우선 호출.
+ * 404 이거나 JSON 이 아닌 응답(예: HTML 오류 페이지)이면 구 `BusLcInfoInqireService/getRouteAcctoBusLcList` 로 1회 폴백.
+ */
 async function fetchBusLocationsFromTago(env: Env, route: RouteConfig, key: string): Promise<UpstreamResult | UpstreamFailure> {
-  const candidates: { base: string; op: string; endpoint: UpstreamResult['endpoint'] }[] = [
+  const candidates: { base: string; op: string; endpoint: string }[] = [
     { base: env.BIS_API_BASE?.trim() || DEFAULT_API_BASE, op: BUS_LIST_OP, endpoint: 'BusLcInfo' },
   ];
   if (!env.BIS_API_BASE?.trim()) {
     candidates.push({ base: LEGACY_API_BASE, op: LEGACY_BUS_LIST_OP, endpoint: 'BusLcInfoInqireService' });
   }
 
-  let lastFailure: UpstreamFailure = { ok: false, status: 'upstream_error', message: 'no endpoint tried' };
+  let lastFailure: UpstreamFailure = { ok: false, status: 'upstream_error', message: 'no endpoint tried', upstream: 'tago' };
   for (let i = 0; i < candidates.length; i += 1) {
     const cand = candidates[i];
     const hasFallback = i < candidates.length - 1;
@@ -387,30 +781,92 @@ async function fetchBusLocationsFromTago(env: Env, route: RouteConfig, key: stri
       call = await callTago(env, route, key, cand.base, cand.op);
     } catch (error) {
       if (error instanceof UpstreamTimeoutError) {
-        return { ok: false, status: 'upstream_timeout', message: 'TAGO API request timed out' };
+        return { ok: false, status: 'upstream_timeout', message: 'TAGO API request timed out', upstream: 'tago' };
       }
-      return { ok: false, status: 'upstream_error', message: 'TAGO API request failed' };
+      return { ok: false, status: 'upstream_error', message: 'TAGO API request failed', upstream: 'tago' };
     }
 
     const looksLikeHtml = !call.parsedJson && /<\s*(?:!doctype|html|head|body)/i.test(call.text.slice(0, 200));
     const pathMissing = call.status === 404 || (call.status === 400 && looksLikeHtml) || (call.status === 200 && looksLikeHtml);
     if (pathMissing && hasFallback) {
-      lastFailure = { ok: false, status: 'upstream_error', message: 'BusLcInfo endpoint not found' };
+      lastFailure = { ok: false, status: 'upstream_error', message: 'BusLcInfo endpoint not found', upstream: 'tago' };
       continue;
     }
-    if (call.status < 200 || call.status >= 300) {
-      return { ok: false, status: 'upstream_error', message: `TAGO API HTTP ${call.status}` };
-    }
     if (!call.parsedJson) {
-      return { ok: false, status: 'invalid_response', message: 'TAGO API returned non-JSON response' };
+      if (call.status < 200 || call.status >= 300) {
+        return { ok: false, status: 'upstream_error', message: `TAGO API HTTP ${call.status}`, upstream: 'tago' };
+      }
+      return { ok: false, status: 'invalid_response', message: 'TAGO API returned non-JSON response', upstream: 'tago' };
     }
+    // 본문을 먼저 해석 — HTTP 403 이어도 OpenAPI_ServiceResponse(30) 이면 인증 오류로 분류한다.
     const parsed = parseBusLocationResponse(call.json);
     if (!parsed.ok) {
-      return { ok: false, status: parsed.status, message: parsed.message };
+      return { ok: false, status: parsed.status, message: parsed.message, upstream: 'tago', upstreamCode: parsed.code };
     }
-    return { ok: true, buses: parsed.buses, endpoint: cand.endpoint };
+    if (call.status < 200 || call.status >= 300) {
+      return { ok: false, status: 'upstream_error', message: `TAGO API HTTP ${call.status}`, upstream: 'tago' };
+    }
+    return {
+      ok: true,
+      source: 'tago',
+      buses: parsed.buses,
+      routeId: route.tagoRouteId || route.routeId,
+      totalCount: parsed.totalCount,
+      endpoint: cand.endpoint,
+    };
   }
   return lastFailure;
+}
+
+/**
+ * 인천 BIS 1순위 → 실패 시에만 TAGO 폴백. 둘 다 실패하면 인천 BIS 오류를 대표로 돌려준다.
+ * 인천 BIS 가 최근에 실패했으면 쿨다운(기본 60초) 동안은 인천을 건너뛰고 TAGO 로 바로 간다.
+ */
+async function fetchBusLocations(env: Env, route: RouteConfig, key: string): Promise<UpstreamResult | UpstreamFailure> {
+  const now = Date.now();
+  if (now < incheonCooldownUntil) {
+    const tago = await fetchBusLocationsFromTago(env, route, key);
+    if (tago.ok) {
+      return {
+        ...tago,
+        fallbackFrom: {
+          source: 'incheon_bis',
+          status: 'cooldown',
+          message: 'Incheon BIS skipped during cooldown after a recent failure',
+        },
+      };
+    }
+    return {
+      ok: false,
+      status: tago.status,
+      message: `Incheon BIS skipped during cooldown (TAGO fallback: ${tago.message})`,
+      upstream: 'tago',
+      fallback: { source: 'tago', status: tago.status, message: tago.message },
+    };
+  }
+
+  const incheon = await fetchBusLocationsFromIncheon(env, route, key);
+  if (incheon.ok) {
+    incheonCooldownUntil = 0;
+    return incheon;
+  }
+  incheonCooldownUntil = Date.now() + INCHEON_FAIL_COOLDOWN_MS;
+
+  const tago = await fetchBusLocationsFromTago(env, route, key);
+  if (tago.ok) {
+    return {
+      ...tago,
+      fallbackFrom: { source: 'incheon_bis', status: incheon.status, message: incheon.message },
+    };
+  }
+  return {
+    ok: false,
+    status: incheon.status,
+    message: `${incheon.message} (TAGO fallback: ${tago.message})`,
+    upstream: 'incheon_bis',
+    upstreamCode: incheon.upstreamCode,
+    fallback: { source: 'tago', status: tago.status, message: tago.message },
+  };
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -1025,7 +1481,12 @@ function handleHealth(request: Request, env: Env): Response {
   const signalsConfigured = Boolean(
     normalizeServiceKey(env.DATA_GO_KR_SIGNAL_KEY) || normalizeServiceKey(env.DATA_GO_KR_BIS_KEY),
   );
-  return jsonResponse({ ok: true, service: SERVICE_NAME, configured, signalsConfigured }, 200, request, env);
+  return jsonResponse(
+    { ok: true, service: SERVICE_NAME, configured, signalsConfigured, bisSource: 'incheon_bis', bisFallback: 'tago' },
+    200,
+    request,
+    env,
+  );
 }
 
 function signalKey(env: Env): string {
@@ -1261,19 +1722,33 @@ async function handleBusLocations(request: Request, env: Env, url: URL): Promise
     return jsonResponse({ ...cached.payload, cached: true }, 200, request, env);
   }
 
-  const result = await fetchBusLocationsFromTago(env, routeConfig, key);
+  const result = await fetchBusLocations(env, routeConfig, key);
   if (!result.ok) {
-    return jsonResponse({ ok: false, status: result.status, message: result.message }, 502, request, env);
+    return jsonResponse(
+      {
+        ok: false,
+        status: result.status,
+        message: result.message,
+        upstream: result.upstream ?? 'incheon_bis',
+        upstreamCode: result.upstreamCode,
+        fallback: result.fallback,
+      },
+      502,
+      request,
+      env,
+    );
   }
 
   const payload: BusLocationsPayload = {
     ok: true,
-    source: 'TAGO',
+    source: result.source,
     route: routeConfig.route,
-    routeId: routeConfig.routeId,
+    routeId: result.routeId,
     fetchedAt: new Date().toISOString(),
     count: result.buses.length,
+    totalCount: result.totalCount,
     buses: result.buses,
+    ...(result.fallbackFrom ? { fallbackFrom: result.fallbackFrom } : {}),
   };
   locationCache.set(routeConfig.route, { expiresAt: Date.now() + CACHE_TTL_MS, payload });
   return jsonResponse(payload, 200, request, env);

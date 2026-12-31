@@ -3,7 +3,8 @@
 마니버스 4개 노선(9500·1000·1400·1500)의 실시간 버스 위치와 내비 중 교차로 신호등 잔여시간을
 공공데이터포털에서 받아 웹앱에 넘겨주는 Cloudflare Workers 중계 서버입니다.
 
-- **버스 위치(BIS)**: 국토교통부(TAGO) 버스위치정보 — `apis.data.go.kr/1613000/BusLcInfo`
+- **버스 위치(BIS) 1순위**: 인천광역시 버스위치정보(15059206) — `apis.data.go.kr/6280000/busLocationService/getBusRouteLocation` (잔여좌석 `REMAIND_SEAT`·혼잡도 `CONGESTION`·방향 `DIRCD`·정류소 순번 `LATEST_STOPSEQ` 포함)
+- **버스 위치(BIS) 폴백**: 인천 BIS가 오류일 때만 국토교통부(TAGO) 버스위치정보 — `apis.data.go.kr/1613000/BusLcInfo` (좌석 필드 없음)
 - **교통안전 신호등(15157604)**: 행정안전부 한국지역정보개발원_(전국 통합데이터) 교통안전 신호등 실시간 정보 — `apis.data.go.kr/B551982/rti`
 - **무료 플랜**(하루 100,000 요청) 안에서 동작하고, 키는 Worker Secret에만 보관합니다(웹앱·브라우저에 노출 안 됨).
 - 같은 노선 요청은 Worker 인메모리에 **15초 캐시**하고, 신호등은 교차로 목록 24시간 · 잔여시간 2.5초 캐시 +
@@ -36,59 +37,74 @@ npx wrangler deploy                          # 출력된 https://manibus-bis-rel
 
 | 메서드 | 경로 | 설명 |
 | --- | --- | --- |
-| GET | `/api/health` | `{ ok: true, service: "manibus-bis-relay", configured: boolean, signalsConfigured: boolean }` |
-| GET | `/api/bus-locations?route=9500` | `route` = `9500·1000·1400·1500` (`9500번`도 허용). 15초 캐시 |
+| GET | `/api/health` | `{ ok: true, service: "manibus-bis-relay", configured: boolean, signalsConfigured: boolean, bisSource: "incheon_bis", bisFallback: "tago" }` |
+| GET | `/api/bus-locations?route=9500` | `route` = `9500·1000·1400·1500` (`9500번`도 허용). 15초 캐시. 인천 BIS 1순위 → 실패 시 TAGO 폴백 |
 | GET | `/api/signals?lat=37.48&lon=127.03&heading=0` | 내 위치·진행 방향 기준 가장 가까운 교차로의 직진·좌회전·버스 신호 상태 + 남은 초. 잔여시간 2.5초 캐시 |
 | GET | `/api/signals?itstId=20001&heading=0` | 교차로 ID(`crsrdId` 별칭 `itstId`·`crsrdId`) 직접 조회 (`dir=nt\|ne\|et\|se\|st\|sw\|wt\|nw` 로 진입 방향 명시 가능) |
 
-### `/api/bus-locations` 응답 예시
+### `/api/bus-locations` 응답 예시 (인천 BIS 정상)
 
 ```json
 {
   "ok": true,
-  "source": "TAGO",
+  "source": "incheon_bis",
   "route": "9500",
-  "routeId": "ICB165000163",
-  "fetchedAt": "2026-12-31T04:00:00.000Z",
+  "routeId": "165000163",
+  "fetchedAt": "2027-01-01T00:50:00.000Z",
   "count": 1,
+  "totalCount": 1,
   "buses": [
     {
-      "vehicleNo": "인천70바4559",
-      "nodeId": "31057",
-      "nodeOrd": 26,
-      "nodeName": "신논현역.우신빌딩",
-      "lat": 37.501813,
-      "lon": 127.02547
+      "vehicleNo": "인천70바4574",
+      "nodeId": "166000209",
+      "nodeOrd": 1,
+      "nodeName": "부평역",
+      "lat": null,
+      "lon": null,
+      "remainSeatCnt": 40,
+      "congestion": null,
+      "dir": "0",
+      "plateNo": "인천70바4574",
+      "lastBusYn": "0",
+      "lowFloor": false,
+      "busId": "7014574",
+      "pathSeq": 2
     }
   ]
 }
 ```
 
-캐시에서 응답하면 `"cached": true` 가 함께 붙습니다. 오류 시 `{ ok: false, status, message }` 와
-`400`(잘못된 route) · `503`(키 미설정) · `502`(TAGO 오류·타임아웃) 상태를 돌려줍니다.
-키와 요청 URL은 오류 메시지에도 넣지 않습니다.
+- 인천 버스위치정보 응답에는 **위경도가 없다** — 위치는 `nodeOrd`(`LATEST_STOPSEQ`, 1부터, 0이면 기점 출발 전) · `nodeName` · `dir`(`DIRCD`: 0 상행·1 하행·2 순환)로 판정한다.
+- `remainSeatCnt` 는 `REMAIND_SEAT` 원값(0 이상 정수)이고 **255(사용안함)·음수·비정수는 `null`**(255석 표시 금지). `congestion` 은 1 여유·2 보통·3 혼잡, 그 외(255 등)는 `null`.
+- 인천 BIS 가 실패해 TAGO 로 폴백하면 `source: "tago"`, `routeId: "ICB…"`, `fallbackFrom: { source: "incheon_bis", status, message }` 가 붙는다. 실패 뒤 **60초 쿨다운** 동안은 인천을 건너뛰고 TAGO 로 바로 간다(`fallbackFrom.status: "cooldown"`).
+- 캐시에서 응답하면 `"cached": true` 가 함께 붙는다. 오류 시 `{ ok: false, status, message, upstream, upstreamCode?, fallback? }` 와
+  `400`(잘못된 route) · `503`(키 미설정) · `502`(업스트림 오류·타임아웃) 상태를 돌려준다.
+  키와 요청 URL은 오류 메시지에도 넣지 않는다.
 
-## 노선 매핑 (TAGO cityCode 23 = 인천)
+## 노선 매핑
 
-| 노선 | TAGO routeId |
-| --- | --- |
-| 9500번 | `ICB165000163` |
-| 1000번 | `ICB165000145` |
-| 1400번 | `ICB165000151` |
-| 1500번 | `ICB165000152` |
+| 노선 | 인천 BIS `routeId` (1순위) | TAGO `routeId` (폴백) |
+| --- | --- | --- |
+| 9500번 | `165000163` | `ICB165000163` |
+| 1000번 | `165000145` | `ICB165000145` |
+| 1400번 | `165000151` | `ICB165000151` |
+| 1500번 | `165000152` | `ICB165000152` |
 
-## 업스트림 호출 순서
+## 업스트림 호출 순서 (버스 위치)
 
-1. 신규 포털 주소 `https://apis.data.go.kr/1613000/BusLcInfo/GetRouteAcctoBusLcList`
-2. 위 경로가 404 이거나 JSON 이 아닌 응답(HTML 오류 페이지)이면 구 주소
-   `https://apis.data.go.kr/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList` 로 1회 폴백
+1. **인천광역시 버스위치정보** `https://apis.data.go.kr/6280000/busLocationService/getBusRouteLocation`
+   (`serviceKey`, `pageNo=1`, `numOfRows=50`, `routeId=165000163` …)
+   - ⚠️ 이 게이트웨이는 요청 `Accept` 헤더에 `application/xml` 이 없으면 HTTP 200 + `returnReasonCode 04 HTTP_ERROR` 를 돌려준다. Worker 는 `Accept: application/xml, text/xml, */*` 를 명시한다.
+   - 응답은 XML(`<ServiceResult><msgHeader>…</msgHeader><msgBody><itemList>…`)이며 전용 파서(`parseIncheonBusLocationXml`)로 읽는다.
+   - `resultCode 0`(정상) · `4`("결과가 없습니다" → 빈 목록 성공, TAGO 폴백 안 함). 키 미등록 등은 `<OpenAPI_ServiceResponse>` 로 온다.
+2. 인천 BIS 가 오류일 때만: TAGO `BusLcInfo/GetRouteAcctoBusLcList` → 404·HTML 이면 구 `BusLcInfoInqireService/getRouteAcctoBusLcList` 1회 폴백(JSON).
 
-> 2026-12-31 이 작업 환경(해외/차단 IP)에서는 `apis.data.go.kr` 연결이 타임아웃·403 으로 막혀
-> 실제 호출 검증을 하지 못했습니다. 응답 스키마는 공식 포털 설명과 공개 사용 예제
-> (`response.header.resultCode` / `response.body.items.item` — 항목 `vehicleno, nodeid, nodeord,
-> nodenm, gpslati, gpslong`, 인증 오류는 `OpenAPI_ServiceResponse.cmmMsgHeader`)를 근거로
-> 방어적으로 파싱합니다. Cloudflare(해외 엣지)에서도 같은 차단이 있을 수 있으니, 배포 직후
-> `curl https://manibus-bis-relay.<계정>.workers.dev/api/bus-locations?route=9500` 으로 먼저 확인하세요.
+> **알려진 제약 (2027-01-01 실호출 검증)**: 같은 키·같은 요청이 일반 네트워크(EC2)에서는 인천 BIS 정상 응답(9500번 3대, 잔여좌석 40·26석 등)을 받았지만,
+> **Cloudflare Worker 엣지에서 호출하면 인천 BIS 가 항상 `04 HTTP_ERROR` (또는 타임아웃)** 를 돌려줬다.
+> 같은 Worker 에서 TAGO·다른 data.go.kr 서비스는 정상 도달하므로 인천 BIS 제공기관 쪽에서 Cloudflare 요청을 막는 것으로 추정된다.
+> 그래서 웹앱은 아직 이 중계 서버에 연결하지 않았고(`VITE_BIS_RELAY_URL` 미설정), 연결 전에는 시간표 추정으로 동작한다.
+> Cloudflare 밖의 서울 리전(Supabase Edge Function 등)에서 실행하면 같은 코드·키로 인천 데이터를 받을 수 있다.
+
 
 ## `/api/signals` — 교통안전 신호등 실시간 정보 (data.go.kr 15157604)
 

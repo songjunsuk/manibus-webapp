@@ -23,7 +23,7 @@ writeFileSync(
     `export { collectRouteTrips, collectActiveBuses } from '${join('src/lib/activeBuses.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
-    `export { default as worker, parseBusLocationResponse, clearRelayCache, peekRelayCache, CACHE_TTL_MS, SERVICE_NAME, ROUTE_TABLE } from '${join('workers/bis-relay/src/index.ts')}';`,
+    `export { default as worker, parseBusLocationResponse, parseIncheonBusLocationXml, parseIncheonSeat, parseIncheonCongestion, parseIncheonDir, clearRelayCache, peekRelayCache, CACHE_TTL_MS, SERVICE_NAME, ROUTE_TABLE, UPSTREAM_TIMEOUT_MS, INCHEON_FAIL_COOLDOWN_MS } from '${join('workers/bis-relay/src/index.ts')}';`,
   ].join('\n'),
 );
 
@@ -52,11 +52,17 @@ const mod = await import(pathToFileURL(outFile).href);
 const {
   worker,
   parseBusLocationResponse,
+  parseIncheonBusLocationXml,
+  parseIncheonSeat,
+  parseIncheonCongestion,
+  parseIncheonDir,
   clearRelayCache,
   peekRelayCache,
   CACHE_TTL_MS,
   SERVICE_NAME,
   ROUTE_TABLE,
+  UPSTREAM_TIMEOUT_MS,
+  INCHEON_FAIL_COOLDOWN_MS,
   BIS_RELAY_URL_KEY,
   BIS_POLL_INTERVAL_MS,
   BIS_TIMEOUT_MS,
@@ -179,13 +185,50 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   check('1-8 알 수 없는 경로 404 · GET 외 메서드 405', r404.status === 404 && rPost.status === 405, `${r404.status}/${rPost.status}`);
 }
 
-/* ── 2. Worker: /api/bus-locations 호출·정제·캐시(15초)·보안 ─────── */
+/* ── 인천광역시 버스위치정보(15059206) 표본 ─────────────────────── */
+function incheonItemXml(fields) {
+  const order = ['BUSID', 'BUS_NUM_PLATE', 'CONGESTION', 'DIRCD', 'LASTBUSYN', 'LATEST_STOPSEQ', 'LATEST_STOP_ID', 'LATEST_STOP_NAME', 'LOW_TP_CD', 'PATHSEQ', 'REMAIND_SEAT', 'ROUTEID'];
+  return `<itemList>${order.map((k) => (fields[k] !== undefined ? `<${k}>${fields[k]}</${k}>` : '')).join('')}</itemList>`;
+}
+function incheonXml(items, opts = {}) {
+  const header = opts.header || { resultCode: '0', resultMsg: '정상적으로 처리되었습니다.', totalCount: String(items.length) };
+  const msgBody = opts.emptyBody ? '<msgBody/>' : `<msgBody>${items.map(incheonItemXml).join('')}</msgBody>`;
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><ServiceResult><comMsgHeader/><msgHeader><numOfRows>50</numOfRows><pageNo>1</pageNo><resultCode>${header.resultCode}</resultCode><resultMsg>${header.resultMsg}</resultMsg><totalCount>${header.totalCount}</totalCount></msgHeader>${msgBody}</ServiceResult>`;
+}
+function gatewayErrorXml(code, authMsg, errMsg = 'HTTP_ERROR') {
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<OpenAPI_ServiceResponse>\n<cmmMsgHeader>\n  <errMsg>${errMsg}</errMsg>\n  <returnAuthMsg>${authMsg}</returnAuthMsg>\n  <returnReasonCode>${code}</returnReasonCode>\n</cmmMsgHeader>\n</OpenAPI_ServiceResponse>`;
+}
+
+/* 2027-01-01 05:50 실호출 응답(9500번)에서 옮긴 표본 */
+const INCHEON_UP_4574 = {
+  BUSID: '7014574', BUS_NUM_PLATE: '인천70바4574', CONGESTION: '255', DIRCD: '0', LASTBUSYN: '0',
+  LATEST_STOPSEQ: '1', LATEST_STOP_ID: '166000209', LATEST_STOP_NAME: '부평역', LOW_TP_CD: '0',
+  PATHSEQ: '2', REMAIND_SEAT: '40', ROUTEID: '165000163',
+};
+const INCHEON_UP_4566 = {
+  BUSID: '7014566', BUS_NUM_PLATE: '인천70바4566', CONGESTION: '255', DIRCD: '0', LASTBUSYN: '0',
+  LATEST_STOPSEQ: '21', LATEST_STOP_ID: '119000297', LATEST_STOP_NAME: '동작대교남단(미정차)', LOW_TP_CD: '1',
+  PATHSEQ: '101', REMAIND_SEAT: '26', ROUTEID: '165000163',
+};
+const INCHEON_DOWN_4560 = {
+  BUSID: '7014560', BUS_NUM_PLATE: '인천70바4560', CONGESTION: '2', DIRCD: '1', LASTBUSYN: '0',
+  LATEST_STOPSEQ: '3', LATEST_STOP_ID: '31008', LATEST_STOP_NAME: '양재역.서초문화예술회관(중)', LOW_TP_CD: '0',
+  PATHSEQ: '35', REMAIND_SEAT: '7', ROUTEID: '165000163',
+};
+
+/* ── 2. Worker: /api/bus-locations 인천 BIS 1순위 호출·정제·캐시(15초)·보안 ─── */
 {
   clearRelayCache();
   const calls = [];
-  globalThis.fetch = async (url) => {
+  const accepts = [];
+  const inc = (url) => String(url).includes('/6280000/busLocationService/getBusRouteLocation');
+  globalThis.fetch = async (url, init = {}) => {
     calls.push(String(url));
-    return jsonResponse(tagoBody([DOWN_ITEM, UP_ITEM]));
+    accepts.push(new Headers((init && init.headers) || {}).get('accept') || '');
+    if (inc(url)) {
+      return new Response(incheonXml([INCHEON_DOWN_4560, INCHEON_UP_4574]), { status: 200, headers: { 'Content-Type': 'application/xml' } });
+    }
+    return jsonResponse(tagoBody([]));
   };
 
   const res = await workerFetch('https://relay.example/api/bus-locations?route=9500', {
@@ -195,30 +238,40 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   const body = JSON.parse(text);
   const firstUrl = new URL(calls[0]);
   check(
-    '2-1 신규 BusLcInfo/GetRouteAcctoBusLcList 호출 · cityCode=23 · routeId=ICB165000163',
+    '2-1 1순위: 인천 busLocationService/getBusRouteLocation · serviceKey · pageNo=1 · numOfRows=50 · routeId=165000163 · Accept 에 application/xml',
     calls.length === 1 &&
       firstUrl.origin === 'https://apis.data.go.kr' &&
-      firstUrl.pathname === '/1613000/BusLcInfo/GetRouteAcctoBusLcList' &&
-      firstUrl.searchParams.get('cityCode') === '23' &&
-      firstUrl.searchParams.get('routeId') === 'ICB165000163' &&
-      firstUrl.searchParams.get('_type') === 'json' &&
-      firstUrl.searchParams.get('serviceKey') === TEST_KEY,
-    firstUrl.pathname,
+      firstUrl.pathname === '/6280000/busLocationService/getBusRouteLocation' &&
+      firstUrl.searchParams.get('serviceKey') === TEST_KEY &&
+      firstUrl.searchParams.get('pageNo') === '1' &&
+      firstUrl.searchParams.get('numOfRows') === '50' &&
+      firstUrl.searchParams.get('routeId') === '165000163' &&
+      /application\/xml/.test(accepts[0]),
+    `${firstUrl.pathname} accept=${accepts[0]}`,
+  );
+  const b0 = body.buses && body.buses[0];
+  const b1 = body.buses && body.buses[1];
+  check(
+    '2-2 응답 정제: { ok:true, source:"incheon_bis", route:"9500", routeId:"165000163", count:2 } + 잔여좌석·혼잡도·방향·저상·막차 필드',
+    res.status === 200 && body.ok === true && body.source === 'incheon_bis' && body.route === '9500' && body.routeId === '165000163' &&
+      body.count === 2 && body.totalCount === 2 && typeof body.fetchedAt === 'string' &&
+      b0.vehicleNo === '인천70바4574' && b0.plateNo === '인천70바4574' &&
+      b0.nodeId === '166000209' && b0.nodeOrd === 1 && b0.nodeName === '부평역' &&
+      b0.lat === null && b0.lon === null &&
+      b0.remainSeatCnt === 40 && b0.congestion === null && b0.dir === '0' &&
+      b0.lastBusYn === '0' && b0.lowFloor === false && b0.busId === '7014574' && b0.pathSeq === 2,
+    JSON.stringify(b0),
   );
   check(
-    '2-2 응답 정제: { ok:true, source:"TAGO", route:"9500", count:2, buses[{ vehicleNo, nodeId, nodeOrd, nodeName, lat, lon, remainSeatCnt }] }',
-    res.status === 200 && body.ok === true && body.source === 'TAGO' && body.route === '9500' && body.routeId === 'ICB165000163' &&
-      body.count === 2 && Array.isArray(body.buses) && typeof body.fetchedAt === 'string' &&
-      body.buses[0].vehicleNo === '인천70바4559' && body.buses[0].nodeId === '31057' && body.buses[0].nodeOrd === 26 &&
-      body.buses[0].nodeName === '신논현역.우신빌딩' && body.buses[0].lat === 37.501813 && body.buses[0].lon === 127.02547 &&
-      body.buses[0].remainSeatCnt === null &&
-      Object.keys(body.buses[0]).sort().join(',') === 'lat,lon,nodeId,nodeName,nodeOrd,remainSeatCnt,vehicleNo',
-    JSON.stringify(body.buses && body.buses[0]),
+    '2-2b 하행(DIRCD 1) 버스도 방향·순번·좌석·혼잡도(2)·저상(false) 을 그대로 정제',
+    b1.vehicleNo === '인천70바4560' && b1.dir === '1' && b1.nodeOrd === 3 && b1.nodeName === '양재역.서초문화예술회관(중)' &&
+      b1.remainSeatCnt === 7 && b1.congestion === 2 && b1.lowFloor === false && b1.pathSeq === 35,
+    JSON.stringify(b1),
   );
   check(
-    '2-3 nodeOrd 오름차순 정렬',
-    body.buses[0].nodeOrd === 26 && body.buses[1].nodeOrd === 35,
-    body.buses.map((b) => b.nodeOrd).join(','),
+    '2-3 방향 → 정류소 순번 오름차순 정렬 (상행 seq1 → 하행 seq3)',
+    b0.dir === '0' && b0.nodeOrd === 1 && b1.dir === '1' && b1.nodeOrd === 3,
+    body.buses.map((b) => `${b.dir}:${b.nodeOrd}`).join(','),
   );
   check(
     '2-4 응답 본문에 API 키 미노출 · CORS 헤더 허용 출처',
@@ -231,8 +284,8 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   const res2 = await workerFetch('https://relay.example/api/bus-locations?route=9500');
   const body2 = await res2.json();
   check(
-    '2-6 15초 이내 재요청 → 업스트림 1회만 호출(캐시 히트: cached:true · 같은 fetchedAt)',
-    calls.length === 1 && body2.cached === true && body2.fetchedAt === body.fetchedAt && body2.count === 2,
+    '2-6 15초 이내 재요청 → 업스트림 1회만 호출(캐시 히트: cached:true · 같은 fetchedAt · TAGO 폴백 호출 없음)',
+    calls.length === 1 && body2.cached === true && body2.fetchedAt === body.fetchedAt && body2.count === 2 && body2.source === 'incheon_bis',
     `calls=${calls.length} cached=${body2.cached}`,
   );
 
@@ -242,30 +295,35 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   const body3 = await res3.json();
   check(
     '2-7 15초 지나면 다시 업스트림 호출(캐시 만료)',
-    calls.length === 2 && body3.cached === undefined && body3.ok === true,
+    calls.length === 2 && body3.cached === undefined && body3.ok === true && body3.source === 'incheon_bis',
     `calls=${calls.length} cached=${body3.cached}`,
   );
 
   // 노선별 캐시 분리
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init = {}) => {
     calls.push(String(url));
+    accepts.push(new Headers((init && init.headers) || {}).get('accept') || '');
     const u = new URL(String(url));
-    return jsonResponse(tagoBody(u.searchParams.get('routeId') === 'ICB165000145' ? [{ ...UP_ITEM, vehicleno: '인천70바1000', nodeid: '42099', nodeord: 1, nodenm: '경남아너스빌', gpslati: 37.499133, gpslong: 126.669479 }] : []));
+    return new Response(
+      incheonXml([{ ...INCHEON_UP_4574, BUS_NUM_PLATE: '인천70바1000', ROUTEID: '165000145', LATEST_STOPSEQ: '1', LATEST_STOP_NAME: '경남아너스빌', LATEST_STOP_ID: '168000099', REMAIND_SEAT: '43' }]),
+      { status: 200, headers: { 'Content-Type': 'application/xml' } },
+    );
   };
   const res1000 = await workerFetch('https://relay.example/api/bus-locations?route=1000번');
   const body1000 = await res1000.json();
   const call1000 = new URL(calls[calls.length - 1]);
   check(
-    '2-8 route=1000번 → 1000 routeId(ICB165000145)로 별도 캐시 · "번" 접미사 허용',
-    res1000.status === 200 && body1000.route === '1000' && body1000.count === 1 && call1000.searchParams.get('routeId') === 'ICB165000145' && peekRelayCache('1000') !== undefined,
+    '2-8 route=1000번 → 인천 routeId 165000145 로 별도 캐시 · "번" 접미사 허용',
+    res1000.status === 200 && body1000.route === '1000' && body1000.routeId === '165000145' && body1000.count === 1 &&
+      call1000.searchParams.get('routeId') === '165000145' && peekRelayCache('1000') !== undefined,
     JSON.stringify({ route: body1000.route, routeId: body1000.routeId, count: body1000.count }),
   );
   check(
-    '2-9 노선 매핑표 4개 노선 routeId',
-    ROUTE_TABLE['9500'].routeId === 'ICB165000163' && ROUTE_TABLE['1000'].routeId === 'ICB165000145' &&
-      ROUTE_TABLE['1400'].routeId === 'ICB165000151' && ROUTE_TABLE['1500'].routeId === 'ICB165000152' &&
-      ROUTE_TABLE['9500'].cityCode === '23',
-    Object.values(ROUTE_TABLE).map((r) => `${r.route}:${r.routeId}`).join(' '),
+    '2-9 노선 매핑표: 인천 routeId(숫자) 4개 노선 + TAGO 폴백 tagoRouteId(ICB…)',
+    ROUTE_TABLE['9500'].routeId === '165000163' && ROUTE_TABLE['1000'].routeId === '165000145' &&
+      ROUTE_TABLE['1400'].routeId === '165000151' && ROUTE_TABLE['1500'].routeId === '165000152' &&
+      ROUTE_TABLE['9500'].tagoRouteId === 'ICB165000163' && ROUTE_TABLE['9500'].cityCode === '23',
+    Object.values(ROUTE_TABLE).map((r) => `${r.route}:${r.routeId}/${r.tagoRouteId}`).join(' '),
   );
 
   const rBad = await workerFetch('https://relay.example/api/bus-locations?route=9999');
@@ -284,45 +342,103 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
     rNoKey.status === 503 && bNoKey.ok === false && bNoKey.status === 'not_configured',
     `${rNoKey.status} ${bNoKey.status}`,
   );
+
+  // 인천 BIS 정상 응답이지만 운행 차량 0대(resultCode 4 "결과가 없습니다.") → TAGO 폴백 없이 빈 목록 성공
+  clearRelayCache();
+  calls.length = 0;
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (inc(url)) return new Response(incheonXml([], { header: { resultCode: '4', resultMsg: '결과가 없습니다.', totalCount: '0' }, emptyBody: true }), { status: 200 });
+    return jsonResponse(tagoBody([UP_ITEM]));
+  };
+  const rEmpty = await workerFetch('https://relay.example/api/bus-locations?route=1400');
+  const bEmpty = await rEmpty.json();
+  check(
+    '2-12 인천 BIS 결과 없음(resultCode 4) → 200 { ok:true, source:"incheon_bis", count:0, buses:[] } · TAGO 폴백 안 함',
+    rEmpty.status === 200 && bEmpty.ok === true && bEmpty.source === 'incheon_bis' && bEmpty.count === 0 && bEmpty.buses.length === 0 && calls.length === 1,
+    `calls=${calls.length} ${JSON.stringify({ source: bEmpty.source, count: bEmpty.count })}`,
+  );
 }
 
-/* ── 3. Worker: 방어적 파싱·업스트림 오류·타임아웃·구 경로 폴백 ───── */
+/* ── 3. Worker: 인천 BIS 파서·TAGO 폴백·방어적 파싱·오류·타임아웃 ───── */
 {
-  // 단건 객체(items.item 이 배열이 아닌 객체) → 1대
-  const single = parseBusLocationResponse(tagoBody(UP_ITEM));
-  check('3-1 items.item 단건 객체도 1대로 파싱', single.ok === true && single.buses.length === 1 && single.buses[0].vehicleNo === '인천70바4559', JSON.stringify(single));
+  // 인천 BIS 실응답 모양 파싱
+  const parsedIncheon = parseIncheonBusLocationXml(incheonXml([INCHEON_UP_4566, INCHEON_UP_4574]));
+  check(
+    '3-1 인천 BIS XML 파싱: itemList 2개 → 버스 2대 · 255 혼잡도는 null · 좌석 40/26 · 저상 true/false · 좌표 없음(null)',
+    parsedIncheon.ok === true && parsedIncheon.buses.length === 2 && parsedIncheon.totalCount === 2 &&
+      parsedIncheon.buses[0].vehicleNo === '인천70바4574' && parsedIncheon.buses[0].remainSeatCnt === 40 &&
+      parsedIncheon.buses[0].lowFloor === false && parsedIncheon.buses[0].congestion === null &&
+      parsedIncheon.buses[1].vehicleNo === '인천70바4566' && parsedIncheon.buses[1].remainSeatCnt === 26 &&
+      parsedIncheon.buses[1].lowFloor === true && parsedIncheon.buses[1].nodeOrd === 21 &&
+      parsedIncheon.buses[0].lat === null && parsedIncheon.buses[0].lon === null,
+    JSON.stringify(parsedIncheon.ok ? parsedIncheon.buses.map((b) => `${b.vehicleNo}:${b.remainSeatCnt}:${b.congestion}`) : parsedIncheon),
+  );
 
-  // 0건: items 빈 문자열 / resultCode 03
+  // 단건 itemList(배열 아님) 1대 + LASTBUSYN 1(막차) + CDATA
+  const singleXml = incheonXml([{ ...INCHEON_UP_4574, LASTBUSYN: '1', LASTBUS_STOP_NAME: 'x', LATEST_STOP_NAME: '<![CDATA[부평역(가상)]]>' }]);
+  const singleIncheon = parseIncheonBusLocationXml(singleXml);
+  check(
+    '3-2 itemList 1개도 1대로 파싱 · LASTBUSYN 1(막차) · CDATA 값 해제',
+    singleIncheon.ok === true && singleIncheon.buses.length === 1 && singleIncheon.buses[0].lastBusYn === '1' && singleIncheon.buses[0].nodeName === '부평역(가상)',
+    JSON.stringify(singleIncheon.ok ? singleIncheon.buses[0] : singleIncheon),
+  );
+
+  // 잔여좌석 255(사용안함)·음수·문자·과대값 → null, 0은 만석으로 유효
+  check(
+    '3-3 REMAIND_SEAT 255 → null(255석 금지) · 0 → 0 · 음수/문자/과대값 → null',
+    parseIncheonSeat('255') === null && parseIncheonSeat(255) === null && parseIncheonSeat('0') === 0 &&
+      parseIncheonSeat('40') === 40 && parseIncheonSeat('-1') === null && parseIncheonSeat('abc') === null && parseIncheonSeat('') === null && parseIncheonSeat('999') === null,
+    JSON.stringify([parseIncheonSeat('255'), parseIncheonSeat('0'), parseIncheonSeat('abc')]),
+  );
+
+  // 게이트웨이 오류 — 30(키 미등록·반영 대기) / 04(HTTP_ERROR)
+  const err30 = parseIncheonBusLocationXml(gatewayErrorXml('30', '등록되지 않은 서비스키', 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR'));
+  const err04 = parseIncheonBusLocationXml(gatewayErrorXml('04', 'HTTP 에러', 'HTTP_ERROR'));
+  check(
+    '3-4 인천 BIS 게이트웨이 오류: 30 → upstream_auth_error(code 30) · 04 HTTP_ERROR → upstream_error(code 04)',
+    err30.ok === false && err30.status === 'upstream_auth_error' && err30.code === '30' && /SERVICE_KEY_IS_NOT_REGISTERED/.test(err30.message) &&
+      err04.ok === false && err04.status === 'upstream_error' && err04.code === '04',
+    JSON.stringify([err30.ok === false && err30.status, err04.ok === false && err04.status]),
+  );
+  const errJson30 = parseIncheonBusLocationXml(JSON.stringify({ OpenAPI_ServiceResponse: { cmmMsgHeader: { errMsg: 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR', returnAuthMsg: '등록되지 않은 서비스키', returnReasonCode: '30' } } }));
+  check('3-4b JSON 모양 게이트웨이 오류(30)도 upstream_auth_error', errJson30.ok === false && errJson30.status === 'upstream_auth_error' && errJson30.code === '30');
+  check(
+    '3-4c 인천 BIS 빈 본문·HTML 응답 → invalid_response',
+    parseIncheonBusLocationXml('').ok === false && parseIncheonBusLocationXml('<html><body>oops</body></html>').status === 'invalid_response',
+  );
+
+  // TAGO 폴백 파서 (기존)
+  const single = parseBusLocationResponse(tagoBody(UP_ITEM));
+  check('3-5 items.item 단건 객체도 1대로 파싱 · 좌표·필드 유지', single.ok === true && single.buses.length === 1 && single.buses[0].vehicleNo === '인천70바4559' && single.buses[0].lat === 37.501813 && single.buses[0].dir === '', JSON.stringify(single.ok ? single.buses[0] : single));
+
   const empty = parseBusLocationResponse(tagoBody(null));
   const nodata = parseBusLocationResponse(tagoBody(null, '03', 'NODATA_ERROR'));
   check(
-    '3-2 데이터 없음(items ""·resultCode 03) → 빈 목록 성공',
+    '3-6 TAGO 데이터 없음(items ""·resultCode 03) → 빈 목록 성공',
     empty.ok === true && empty.buses.length === 0 && nodata.ok === true && nodata.buses.length === 0,
   );
 
-  // 깨진 항목은 건너뛰고 유효 항목만
   const mixed = parseBusLocationResponse(tagoBody([null, { vehicleno: '', nodeord: 1, gpslati: 37.5, gpslong: 127.0 }, { vehicleno: '인천70바4541', nodeid: '1', nodeord: '7', nodenm: '테스트', gpslati: '37.5', gpslong: '127.0' }, { vehicleno: '인천70바0000', nodeord: 2, gpslati: 0, gpslong: 0 }]));
   check(
-    '3-3 깨진 항목(빈 차량번호·좌표 없음·0,0)은 건너뛰고 문자열 숫자 필드는 변환',
+    '3-7 TAGO 깨진 항목(빈 차량번호·좌표 없음·0,0)은 건너뛰고 문자열 숫자 필드는 변환',
     mixed.ok === true && mixed.buses.length === 1 && mixed.buses[0].vehicleNo === '인천70바4541' && mixed.buses[0].nodeOrd === 7 && mixed.buses[0].lat === 37.5,
-    JSON.stringify(mixed),
+    JSON.stringify(mixed.ok ? mixed.buses : mixed),
   );
 
-  // 인증 실패 OpenAPI_ServiceResponse
   const authFail = parseBusLocationResponse({ OpenAPI_ServiceResponse: { cmmMsgHeader: { returnReasonCode: '30', returnAuthMsg: 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR' } } });
-  check('3-4 인증 실패(OpenAPI_ServiceResponse) → upstream_auth_error', authFail.ok === false && authFail.status === 'upstream_auth_error' && /SERVICE_KEY_IS_NOT_REGISTERED/.test(authFail.message), JSON.stringify(authFail));
+  check('3-8 TAGO 인증 실패(OpenAPI_ServiceResponse) → upstream_auth_error', authFail.ok === false && authFail.status === 'upstream_auth_error' && /SERVICE_KEY_IS_NOT_REGISTERED/.test(authFail.message), JSON.stringify(authFail));
 
   const badCode = parseBusLocationResponse(tagoBody(null, '99', 'UNKNOWN'));
   const notJsonShape = parseBusLocationResponse('oops');
-  check('3-5 resultCode 오류 → upstream_error · 비객체 → invalid_response', badCode.ok === false && badCode.status === 'upstream_error' && notJsonShape.ok === false && notJsonShape.status === 'invalid_response');
+  check('3-9 TAGO resultCode 오류 → upstream_error · 비객체 → invalid_response', badCode.ok === false && badCode.status === 'upstream_error' && notJsonShape.ok === false && notJsonShape.status === 'invalid_response');
 
-  // 잔여좌석: TAGO 버스위치정보에는 좌석 필드가 없어 null · 있으면 0 이상 정수만 통과
   const noSeat = parseBusLocationResponse(tagoBody(UP_ITEM));
   const withSeat = parseBusLocationResponse(tagoBody({ ...UP_ITEM, remainseatcnt: 12 }));
   const zeroSeat = parseBusLocationResponse(tagoBody({ ...UP_ITEM, remainSeatCnt: '0' }));
   const badSeat = parseBusLocationResponse(tagoBody({ ...UP_ITEM, remainseatcnt: -3 }));
   check(
-    '3-6 잔여좌석: 좌석 필드 없으면 null · 있으면 0 이상 정수 통과 · 음수는 null',
+    '3-10 TAGO 잔여좌석: 좌석 필드 없으면 null · 있으면 0 이상 정수 통과 · 음수는 null',
     noSeat.ok === true && noSeat.buses[0].remainSeatCnt === null &&
       withSeat.ok === true && withSeat.buses[0].remainSeatCnt === 12 &&
       zeroSeat.ok === true && zeroSeat.buses[0].remainSeatCnt === 0 &&
@@ -330,15 +446,97 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
     JSON.stringify([noSeat.ok && noSeat.buses[0].remainSeatCnt, withSeat.ok && withSeat.buses[0].remainSeatCnt, zeroSeat.ok && zeroSeat.buses[0].remainSeatCnt, badSeat.ok && badSeat.buses[0].remainSeatCnt]),
   );
 
-  // 업스트림 인증 오류 → 502 · 응답에 키 없음
+  // 인천 BIS 오류(04 HTTP_ERROR) → TAGO 신규 경로 호출 → 성공 시 source "tago" + fallbackFrom 에 인천 오류 기록
   clearRelayCache();
-  globalThis.fetch = async () => jsonResponse({ OpenAPI_ServiceResponse: { cmmMsgHeader: { returnReasonCode: '30', returnAuthMsg: 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR' } } });
+  const fbCalls = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    fbCalls.push(u.pathname);
+    if (u.pathname === '/6280000/busLocationService/getBusRouteLocation') {
+      return new Response(gatewayErrorXml('04', 'HTTP 에러', 'HTTP_ERROR'), { status: 200, headers: { 'Content-Type': 'application/xml' } });
+    }
+    if (u.pathname === '/1613000/BusLcInfo/GetRouteAcctoBusLcList') return jsonResponse(tagoBody([UP_ITEM]));
+    return new Response('not found', { status: 404 });
+  };
+  const rFb = await workerFetch('https://relay.example/api/bus-locations?route=9500');
+  const bFb = await rFb.json();
+  check(
+    '3-11 인천 BIS 오류(04) → TAGO GetRouteAcctoBusLcList(ICB165000163·cityCode 23·_type=json) 1회 폴백 → source "tago" · fallbackFrom 기록',
+    rFb.status === 200 && bFb.ok === true && bFb.source === 'tago' && bFb.count === 1 && bFb.routeId === 'ICB165000163' &&
+      bFb.fallbackFrom && bFb.fallbackFrom.source === 'incheon_bis' && /04/.test(bFb.fallbackFrom.message) &&
+      fbCalls.join(' → ') === '/6280000/busLocationService/getBusRouteLocation → /1613000/BusLcInfo/GetRouteAcctoBusLcList',
+    `${fbCalls.join(' → ')} | ${JSON.stringify(bFb.fallbackFrom || {})}`,
+  );
+
+  // 쿨다운: 인천 BIS 실패 직후에는 (캐시가 만료돼도) 인천을 다시 부르지 않고 TAGO 로 바로 간다
+  const cdCalls = [];
+  globalThis.fetch = async (url) => {
+    cdCalls.push(new URL(String(url)).pathname);
+    return jsonResponse(tagoBody([UP_ITEM]));
+  };
+  const cdEntry = peekRelayCache('9500');
+  if (cdEntry) cdEntry.expiresAt = Date.now() - 1;
+  const rCd = await workerFetch('https://relay.example/api/bus-locations?route=9500');
+  const bCd = await rCd.json();
+  check(
+    '3-11b 인천 BIS 실패 뒤 쿨다운(60초) 동안은 인천 호출 없이 TAGO 로 바로 폴백 · fallbackFrom.status "cooldown"',
+    rCd.status === 200 && bCd.ok === true && bCd.source === 'tago' && cdCalls.length === 1 &&
+      cdCalls[0] === '/1613000/BusLcInfo/GetRouteAcctoBusLcList' && bCd.fallbackFrom && bCd.fallbackFrom.status === 'cooldown',
+    `${cdCalls.join(' → ')} | ${JSON.stringify(bCd.fallbackFrom || {})}`,
+  );
+  check('3-11c 인천 BIS 실패 쿨다운 상수 60초', INCHEON_FAIL_COOLDOWN_MS === 60000, String(INCHEON_FAIL_COOLDOWN_MS));
+
+  // 인천 BIS 오류 + TAGO 신규 경로 404(HTML) → 구 BusLcInfoInqireService 경로로 1회 폴백
+  clearRelayCache();
+  const fallbackCalls = [];
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    fallbackCalls.push(u.pathname);
+    if (u.pathname.startsWith('/6280000/')) return new Response(gatewayErrorXml('04', 'HTTP 에러', 'HTTP_ERROR'), { status: 200 });
+    if (u.pathname === '/1613000/BusLcInfo/GetRouteAcctoBusLcList') {
+      return new Response('<!doctype html><html><body>404 Not Found</body></html>', { status: 404, headers: { 'Content-Type': 'text/html' } });
+    }
+    if (u.pathname === '/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList') {
+      return jsonResponse(tagoBody(UP_ITEM));
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const rFallback = await workerFetch('https://relay.example/api/bus-locations?route=9500');
+  const bFallback = await rFallback.json();
+  check(
+    '3-12 TAGO 신규 경로 404 → 구 BusLcInfoInqireService/getRouteAcctoBusLcList 로 1회 폴백',
+    rFallback.status === 200 && bFallback.ok === true && bFallback.source === 'tago' && bFallback.count === 1 &&
+      fallbackCalls.length === 3 && fallbackCalls[1] === '/1613000/BusLcInfo/GetRouteAcctoBusLcList' && fallbackCalls[2] === '/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList',
+    fallbackCalls.join(' → '),
+  );
+
+  clearRelayCache();
+  fallbackCalls.length = 0;
+  globalThis.fetch = async (url) => {
+    const u = new URL(String(url));
+    fallbackCalls.push(u.pathname);
+    if (u.pathname.startsWith('/6280000/')) return new Response(gatewayErrorXml('04', 'HTTP 에러', 'HTTP_ERROR'), { status: 200 });
+    if (u.pathname.includes('/BusLcInfo/')) return new Response('<html><body>maintenance</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    return jsonResponse(tagoBody([UP_ITEM]));
+  };
+  const rHtml = await workerFetch('https://relay.example/api/bus-locations?route=9500');
+  const bHtml = await rHtml.json();
+  check('3-13 TAGO 신규 경로가 HTML 200을 돌려도 구 경로 폴백으로 복구', rHtml.status === 200 && bHtml.ok === true && bHtml.source === 'tago' && fallbackCalls.length === 3, fallbackCalls.join(' → '));
+
+  // 둘 다 인증 오류(키 미등록 30, 반영 대기) → 502 upstream_auth_error + upstream/upstreamCode/fallback 메시지 · 키 미노출
+  clearRelayCache();
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://apis.data.go.kr/6280000/')) return new Response(gatewayErrorXml('30', '등록되지 않은 서비스키', 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR'), { status: 403 });
+    return jsonResponse({ OpenAPI_ServiceResponse: { cmmMsgHeader: { returnReasonCode: '30', returnAuthMsg: 'SERVICE_KEY_IS_NOT_REGISTERED_ERROR' } } }, 403);
+  };
   const rAuth = await workerFetch('https://relay.example/api/bus-locations?route=1400');
   const tAuth = await rAuth.text();
+  const bAuth = JSON.parse(tAuth);
   check(
-    '3-6 업스트림 인증 오류 → 502 upstream_auth_error · 키 미노출',
-    rAuth.status === 502 && JSON.parse(tAuth).ok === false && JSON.parse(tAuth).status === 'upstream_auth_error' && !tAuth.includes(TEST_KEY),
-    `${rAuth.status} ${tAuth.slice(0, 120)}`,
+    '3-14 인천 BIS·TAGO 모두 키 미등록(30) → 502 upstream_auth_error · upstream "incheon_bis" · upstreamCode "30" · 키 미노출',
+    rAuth.status === 502 && bAuth.ok === false && bAuth.status === 'upstream_auth_error' && bAuth.upstream === 'incheon_bis' && bAuth.upstreamCode === '30' &&
+      bAuth.fallback && bAuth.fallback.source === 'tago' && !tAuth.includes(TEST_KEY),
+    `${rAuth.status} ${tAuth.slice(0, 200)}`,
   );
 
   // 업스트림 타임아웃(짧게 재정의) → 502 upstream_timeout
@@ -355,7 +553,7 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   const rTimeout = await workerFetch('https://relay.example/api/bus-locations?route=1500', {}, { ...ENV, BIS_UPSTREAM_TIMEOUT_MS: '30' });
   const bTimeout = await rTimeout.json();
   check(
-    '3-7 업스트림 타임아웃 → 502 upstream_timeout (빠르게 반환)',
+    '3-15 업스트림 타임아웃 → 502 upstream_timeout (빠르게 반환)',
     rTimeout.status === 502 && bTimeout.ok === false && bTimeout.status === 'upstream_timeout' && Date.now() - t0 < 2000,
     `${rTimeout.status} ${bTimeout.status} ${Date.now() - t0}ms`,
   );
@@ -366,43 +564,7 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   };
   const rNet = await workerFetch('https://relay.example/api/bus-locations?route=1500');
   const bNet = await rNet.json();
-  check('3-8 업스트림 네트워크 오류 → 502 upstream_error', rNet.status === 502 && bNet.status === 'upstream_error' && !/network down/.test(JSON.stringify(bNet)), JSON.stringify(bNet));
-
-  // 신규 경로 404(HTML) → 구 BusLcInfoInqireService 경로로 1회 폴백
-  clearRelayCache();
-  const fallbackCalls = [];
-  globalThis.fetch = async (url) => {
-    const u = new URL(String(url));
-    fallbackCalls.push(u.pathname);
-    if (u.pathname === '/1613000/BusLcInfo/GetRouteAcctoBusLcList') {
-      return new Response('<!doctype html><html><body>404 Not Found</body></html>', { status: 404, headers: { 'Content-Type': 'text/html' } });
-    }
-    if (u.pathname === '/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList') {
-      return jsonResponse(tagoBody(UP_ITEM));
-    }
-    return new Response('not found', { status: 404 });
-  };
-  const rFallback = await workerFetch('https://relay.example/api/bus-locations?route=9500');
-  const bFallback = await rFallback.json();
-  check(
-    '3-9 신규 경로 404 → 구 BusLcInfoInqireService/getRouteAcctoBusLcList 로 1회 폴백',
-    rFallback.status === 200 && bFallback.ok === true && bFallback.count === 1 &&
-      fallbackCalls.length === 2 && fallbackCalls[0] === '/1613000/BusLcInfo/GetRouteAcctoBusLcList' && fallbackCalls[1] === '/1613000/BusLcInfoInqireService/getRouteAcctoBusLcList',
-    fallbackCalls.join(' → '),
-  );
-
-  // 신규 경로 정상이면 폴백 안 함(위 2-1에서 확인) + HTML 200 응답이면 폴백
-  clearRelayCache();
-  fallbackCalls.length = 0;
-  globalThis.fetch = async (url) => {
-    const u = new URL(String(url));
-    fallbackCalls.push(u.pathname);
-    if (u.pathname.includes('/BusLcInfo/')) return new Response('<html><body>maintenance</body></html>', { status: 200, headers: { 'Content-Type': 'text/html' } });
-    return jsonResponse(tagoBody([UP_ITEM]));
-  };
-  const rHtml = await workerFetch('https://relay.example/api/bus-locations?route=9500');
-  const bHtml = await rHtml.json();
-  check('3-10 신규 경로가 HTML 200을 돌려도 구 경로 폴백으로 복구', rHtml.status === 200 && bHtml.ok === true && fallbackCalls.length === 2, fallbackCalls.join(' → '));
+  check('3-16 업스트림 네트워크 오류 → 502 upstream_error', rNet.status === 502 && bNet.status === 'upstream_error' && !/network down/.test(JSON.stringify(bNet)), JSON.stringify(bNet));
 
   globalThis.fetch = realFetch;
 }
@@ -529,12 +691,42 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
     seatParsed ? JSON.stringify(seatParsed.buses.map((b) => b.remainSeatCnt)) : 'null',
   );
   check(
-    '5-12d parseRemainSeatCnt/seatBadgeText: 0 이상 정수만 인정 · 0은 만석 · 없으면 빈 문자열(추정 금지)',
+    '5-12d parseRemainSeatCnt/seatBadgeText: 0 이상 정수만 인정 · 0은 만석 · 255(사용안함)·과대값은 빈 문자열(추정 금지)',
     parseRemainSeatCnt(32) === 32 && parseRemainSeatCnt('12') === 12 && parseRemainSeatCnt(0) === 0 &&
       parseRemainSeatCnt(-1) === null && parseRemainSeatCnt(1.5) === null && parseRemainSeatCnt(null) === null && parseRemainSeatCnt(undefined) === null && parseRemainSeatCnt('') === null && parseRemainSeatCnt('abc') === null &&
-      seatBadgeText(32) === '32석' && seatBadgeText(0) === '만석' && seatBadgeText(null) === '' && seatBadgeText(undefined) === '' && seatBadgeText(-1) === '',
-    `${seatBadgeText(32)}|${seatBadgeText(0)}|${seatBadgeText(null)}`,
+      parseRemainSeatCnt(255) === null && parseRemainSeatCnt('255') === null && parseRemainSeatCnt(999) === null &&
+      seatBadgeText(32) === '32석' && seatBadgeText(0) === '만석' && seatBadgeText(null) === '' && seatBadgeText(undefined) === '' && seatBadgeText(-1) === '' && seatBadgeText(255) === '',
+    `${seatBadgeText(32)}|${seatBadgeText(0)}|${seatBadgeText(255)}|${seatBadgeText(null)}`,
   );
+
+  // 인천 버스위치정보 모양(좌표 없음 · dir · nodeOrd · 잔여좌석 · 혼잡도) 응답 파싱
+  const incheonClientJson = {
+    ok: true,
+    source: 'incheon_bis',
+    route: '9500',
+    fetchedAt: '2027-01-01T00:50:00.000Z',
+    count: 3,
+    buses: [
+      { vehicleNo: '인천70바4574', nodeId: '166000209', nodeOrd: 1, nodeName: '부평역', lat: null, lon: null, remainSeatCnt: 40, congestion: null, dir: '0', plateNo: '인천70바4574', lastBusYn: '0', lowFloor: false, busId: '7014574', pathSeq: 2 },
+      { vehicleNo: '인천70바4566', nodeId: '119000297', nodeOrd: 21, nodeName: '동작대교남단(미정차)', lat: null, lon: null, remainSeatCnt: 0, congestion: 3, dir: '0', plateNo: '인천70바4566', lastBusYn: '1', lowFloor: true, busId: '7014566', pathSeq: 101 },
+      { vehicleNo: '인천70바4560', nodeId: '31008', nodeOrd: 3, nodeName: '양재역.서초문화예술회관(중)', lat: null, lon: null, remainSeatCnt: 255, congestion: 255, dir: '1', plateNo: '인천70바4560', lastBusYn: '0', lowFloor: false, busId: '7014560', pathSeq: 35 },
+    ],
+  };
+  const incheonSnap = await fetchLiveBusLocations('9500번', { relayUrl: RELAY, fetchImpl: async () => jsonResponse(incheonClientJson) });
+  check(
+    '5-15 인천 BIS(좌표 없음) 응답 → 좌표 없어도 버림 없이 스냅샷 · dir/nodeOrd/잔여좌석/혼잡도 유지 · source incheon_bis',
+    incheonSnap !== null && incheonSnap.source === 'incheon_bis' && incheonSnap.buses.length === 3 &&
+      incheonSnap.buses[0].lat === null && incheonSnap.buses[0].lon === null && incheonSnap.buses[0].dir === '0' && incheonSnap.buses[0].nodeOrd === 1 &&
+      incheonSnap.buses[0].remainSeatCnt === 40 && incheonSnap.buses[0].congestion === null && incheonSnap.buses[0].lowFloor === false &&
+      incheonSnap.buses[1].remainSeatCnt === 0 && incheonSnap.buses[1].congestion === 3 && incheonSnap.buses[1].lastBusYn === '1' &&
+      seatBadgeText(incheonSnap.buses[0].remainSeatCnt) === '40석' && seatBadgeText(incheonSnap.buses[1].remainSeatCnt) === '만석' &&
+      incheonSnap.buses[2].remainSeatCnt === null && seatBadgeText(incheonSnap.buses[2].remainSeatCnt) === '' &&
+      incheonSnap.buses[0].carNo === '4574' && incheonSnap.buses[0].carLabel === '4574호',
+    incheonSnap ? JSON.stringify(incheonSnap.buses.map((b) => [b.nodeOrd, b.dir, b.remainSeatCnt, b.congestion])) : 'null',
+  );
+  const noPosNoId = parseLiveBusResponse({ ok: true, buses: [{ vehicleNo: '인천70바9999' }] });
+  check('5-16 좌표·정류소ID·정류소명 모두 없는 항목은 버린다(위치 없음) → 전부 무효면 null', noPosNoId === null);
+
   // relayUrl 옵션 없이 localStorage 주소 사용
   setBisRelayUrl(RELAY);
   let storeUrlUsed = '';
@@ -646,6 +838,62 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
     mappedList.length === 3 && mappedList[0].direction === 'up' && mappedList[1].direction === 'down' && mappedList[2].direction === null && mappedList[2].vehicleNo === '인천70바9999',
     mappedList.map((m) => `${m.carNo}:${m.direction}`).join(' '),
   );
+
+  /* 인천 버스위치정보(좌표 없음 · DIRCD · LATEST_STOPSEQ) 매핑 */
+  const incheonBus = (over = {}) => ({
+    vehicleNo: '인천70바4574',
+    nodeId: '166000209',
+    nodeOrd: 1,
+    nodeName: '',
+    lat: null,
+    lon: null,
+    remainSeatCnt: 40,
+    congestion: null,
+    dir: '0',
+    carNo: '4574',
+    carLabel: '4574호',
+    ...over,
+  });
+  // 상행 dir '0' · seq 10 = 계산주공아파트 → index 9
+  const mSeqUp = mapBusToNodes(incheonBus({ nodeOrd: 10, nodeName: '계산주공아파트', nodeId: '166000999' }), upStops, downStops);
+  check(
+    '6-9 인천 BIS: 방향 0(상행)·정류소 순번 10·이름 일치 → 좌표 없이도 상행 index 9 · matchedBy seq · 잔여좌석 유지',
+    upStops[9].name === '계산주공아파트' && mSeqUp.direction === 'up' && mSeqUp.nodeIndex === 9 && mSeqUp.stopIndex === 9 &&
+      mSeqUp.matchedBy === 'seq' && mSeqUp.remainSeatCnt === 40,
+    JSON.stringify({ dir: mSeqUp.direction, idx: mSeqUp.nodeIndex, stop: mSeqUp.stopIndex, by: mSeqUp.matchedBy }),
+  );
+  // 하행 dir '1' · seq 3 = 양재역.서초문화예술회관(중) → downStops index 2
+  const mSeqDown = mapBusToNodes(incheonBus({ dir: '1', nodeOrd: 3, nodeName: downStops[2].name }), upStops, downStops);
+  check(
+    '6-10 인천 BIS: 방향 1(하행)·정류소 순번 3 → 하행 index 2 · matchedBy seq',
+    mSeqDown.direction === 'down' && mSeqDown.nodeIndex === 2 && mSeqDown.matchedBy === 'seq',
+    JSON.stringify({ dir: mSeqDown.direction, idx: mSeqDown.nodeIndex, by: mSeqDown.matchedBy }),
+  );
+  // dir '0' 인데 이름이 순번 자리와 다르면 순번을 믿지 않고, 힌트 방향 안에서 이름으로 찾는다 (부평역 = 상행 seq1·하행 마지막)
+  const mHintName = mapBusToNodes(incheonBus({ dir: '0', nodeOrd: 10, nodeName: '부평역' }), upStops, downStops);
+  const downBupyeong = downStops.findIndex((s) => s.name === '부평역');
+  check(
+    '6-11 인천 BIS: 순번과 이름이 다르면 이름 매칭 + DIRCD 방향으로 한정 (부평역 → 하행이 아니라 상행 index 0)',
+    downBupyeong > 0 && mHintName.direction === 'up' && mHintName.nodeIndex === 0 && mHintName.matchedBy === 'nodeName',
+    JSON.stringify({ dir: mHintName.direction, idx: mHintName.nodeIndex, by: mHintName.matchedBy }),
+  );
+  // 하행 DIRCD 인데 인천 순번이 상행에 이어지는 번호(33…)로 오면(범위 밖) 이름으로 폴백
+  const mContinued = mapBusToNodes(incheonBus({ dir: '1', nodeOrd: 34, nodeName: downStops[2].name }), upStops, downStops);
+  check(
+    '6-12 인천 BIS: 하행 순번이 범위 밖(33+)이어도 이름으로 하행 index 2 매핑',
+    mContinued.direction === 'down' && mContinued.nodeIndex === 2 && mContinued.matchedBy === 'nodeName',
+    JSON.stringify({ dir: mContinued.direction, idx: mContinued.nodeIndex, by: mContinued.matchedBy }),
+  );
+  // 순번 0(기점 출발 전) · 이름 없음 → 방향 첫 노드
+  const mBeforeStart = mapBusToNodes(incheonBus({ dir: '0', nodeOrd: 0, nodeId: '1630032100', nodeName: '' }), upStops, downStops);
+  check(
+    '6-13 인천 BIS: 순번 0(기점 출발 전 · 이름 없음) → 상행 첫 노드 index 0 · matchedBy seq',
+    mBeforeStart.direction === 'up' && mBeforeStart.nodeIndex === 0 && mBeforeStart.matchedBy === 'seq',
+    JSON.stringify({ dir: mBeforeStart.direction, idx: mBeforeStart.nodeIndex, by: mBeforeStart.matchedBy }),
+  );
+  // 위치를 전혀 붙일 수 없는 인천 버스(순번 범위 밖 + 이름 없음) → unmatched
+  const mNoPos = mapBusToNodes(incheonBus({ dir: '1', nodeOrd: 999, nodeId: '1', nodeName: '' }), upStops, downStops);
+  check('6-14 붙일 수 없는 인천 버스(순번 범위 밖·이름 없음) → direction/nodeIndex null', mNoPos.direction === null && mNoPos.nodeIndex === null && mNoPos.matchedBy === null, JSON.stringify({ dir: mNoPos.direction }));
 }
 
 /* ── 7. 클라이언트: 배차표 결합 · 교행 실시간 판정 ────────────────── */
@@ -790,8 +1038,9 @@ try {
       /document\.addEventListener\('visibilitychange', onVisibility\);/.test(page),
   );
   check(
-    '8-2 RoutePage: 실시간 응답 유효 시 GPS 배지·교행, 아니면 기존 시간표 추정 폴백',
-    /const isLiveBis = Boolean\(liveSnapshot && liveSnapshot\.route === route\);/.test(page) &&
+    '8-2 RoutePage: 실시간 응답이 차량 0대·미매핑이면 기존 시간표 추정으로 조용히 폴백',
+    /const hasLiveSnapshot = Boolean\(liveSnapshot && liveSnapshot\.route === route\);/.test(page) &&
+      /const isLiveBis = hasLiveSnapshot && liveActiveBuses\.length > 0;/.test(page) &&
       /mapBusesToNodes\(liveSnapshot\.buses, data\.upStops, data\.downStops\)/.test(page) &&
       /liveBusesToActive\(liveMapped, todayTrips, prevTrips, data\.upStops, data\.downStops\)/.test(page) &&
       /const activeBuses: DisplayBus\[\] = isLiveBis \? liveActiveBuses : estimatedBuses;/.test(page) &&

@@ -102,12 +102,28 @@ export function formatBisCarLabel(vehicleNo: string | undefined | null): string 
 export interface BisBusLocation {
   vehicleNo: string;
   nodeId: string;
+  /** 정류소 순번 — 인천 BIS LATEST_STOPSEQ(1부터, 0이면 기점 출발 전) */
   nodeOrd: number;
   nodeName: string;
-  lat: number;
-  lon: number;
+  /** 위경도 — 인천 버스위치정보에는 좌표가 없어 null, TAGO 는 값이 있다 */
+  lat: number | null;
+  lon: number | null;
   /** 잔여좌석 수 — 업스트림(BIS)이 실제 값을 줄 때만 숫자, 없으면 null (추정값 금지) */
   remainSeatCnt?: number | null;
+  /** 혼잡도 — 1 여유 · 2 보통 · 3 혼잡 · 모르면 null */
+  congestion?: number | null;
+  /** 진행방향코드 DIRCD — '0' 상행 · '1' 하행 · '2' 순환 · '' 모름 */
+  dir?: string;
+  /** 차량 번호판 원문 (BUS_NUM_PLATE) */
+  plateNo?: string;
+  /** 막차코드 LASTBUSYN — '0' 일반 · '1' 막차 · '' 모름 */
+  lastBusYn?: string;
+  /** 저상버스 여부 — 모르면 null */
+  lowFloor?: boolean | null;
+  /** 인천 BIS 차량 고유 ID (BUSID) */
+  busId?: string;
+  /** 인천 BIS 현재 위치 노드 순번 (PATHSEQ) */
+  pathSeq?: number | null;
 }
 
 /** 정규화된 실시간 버스 한 대 */
@@ -118,6 +134,12 @@ export interface LiveBus extends BisBusLocation {
   carLabel: string;
   /** 잔여좌석 수 — 실제 BIS 값이 0 이상의 정수일 때만 그 숫자, 아니면 null */
   remainSeatCnt: number | null;
+  /** 혼잡도 — 1·2·3 만, 아니면 null */
+  congestion: number | null;
+  /** 진행방향코드 '0'·'1'·'2' 또는 '' */
+  dir: string;
+  lat: number | null;
+  lon: number | null;
 }
 
 export interface LiveBusSnapshot {
@@ -141,15 +163,34 @@ function finiteNumber(value: unknown): number | null {
   return null;
 }
 
+/** 인천 BIS 잔여좌석 '사용안함' 센티널 — 화면에 255석을 표시하지 않는다 */
+export const BIS_SEAT_UNUSED_SENTINEL = 255;
+
 /**
  * 잔여좌석 수 검증: 0 이상의 정수(숫자·숫자 문자열)만 인정한다.
- * 빈 값·null·음수·소수·문자·NaN 은 모두 null → 화면에 좌석 수를 표시하지 않는다.
+ * 빈 값·null·음수·소수·문자·NaN·255(사용안함)·과대값은 모두 null → 화면에 좌석 수를 표시하지 않는다.
  */
 export function parseRemainSeatCnt(value: unknown): number | null {
   const n = finiteNumber(value);
   if (n === null) return null;
   if (!Number.isInteger(n) || n < 0) return null;
+  if (n === BIS_SEAT_UNUSED_SENTINEL || n > 200) return null;
   return n;
+}
+
+/**
+ * 혼잡도 검증: 1(여유)·2(보통)·3(혼잡)만 인정, 그 외(0·255·문자 등)는 null.
+ */
+export function parseCongestion(value: unknown): number | null {
+  const n = finiteNumber(value);
+  if (n === 1 || n === 2 || n === 3) return n;
+  return null;
+}
+
+/** 진행방향코드 DIRCD 검증: '0'·'1'·'2'만 인정, 아니면 '' */
+export function parseDirCode(value: unknown): string {
+  const v = typeof value === 'number' ? String(value) : String(value ?? '').trim();
+  return v === '0' || v === '1' || v === '2' ? v : '';
 }
 
 /**
@@ -176,19 +217,33 @@ export function parseLiveBusResponse(json: unknown): { source: string; fetchedAt
     if (!isRecord(raw)) continue;
     const vehicleNo = String(raw.vehicleNo ?? '').trim();
     if (!vehicleNo) continue;
-    const lat = finiteNumber(raw.lat);
-    const lon = finiteNumber(raw.lon);
-    if (lat === null || lon === null) continue;
-    if (lat === 0 && lon === 0) continue;
+    const rawLat = finiteNumber(raw.lat);
+    const rawLon = finiteNumber(raw.lon);
+    // 0,0 같은 비정상 좌표는 버린다
+    if (rawLat === 0 && rawLon === 0) continue;
+    const hasCoord = rawLat !== null && rawLon !== null;
+    const lat = hasCoord ? rawLat : null;
+    const lon = hasCoord ? rawLon : null;
+    const nodeId = String(raw.nodeId ?? '').trim();
+    const nodeName = String(raw.nodeName ?? '').trim();
+    // 인천 버스위치정보는 좌표 없이 정류소 ID·이름·순번만 준다 → 그것도 유효한 위치 정보
+    if (!hasCoord && !nodeId && !nodeName) continue;
     const nodeOrd = finiteNumber(raw.nodeOrd);
     buses.push({
       vehicleNo,
-      nodeId: String(raw.nodeId ?? '').trim(),
+      nodeId,
       nodeOrd: nodeOrd ?? 0,
-      nodeName: String(raw.nodeName ?? '').trim(),
+      nodeName,
       lat,
       lon,
       remainSeatCnt: parseRemainSeatCnt(raw.remainSeatCnt),
+      congestion: parseCongestion(raw.congestion),
+      dir: parseDirCode(raw.dir),
+      plateNo: String(raw.plateNo ?? '').trim() || vehicleNo,
+      lastBusYn: raw.lastBusYn === '1' ? '1' : raw.lastBusYn === '0' ? '0' : '',
+      lowFloor: typeof raw.lowFloor === 'boolean' ? raw.lowFloor : null,
+      busId: String(raw.busId ?? '').trim(),
+      pathSeq: finiteNumber(raw.pathSeq),
       carNo: normalizeBisCarNo(vehicleNo),
       carLabel: formatBisCarLabel(vehicleNo),
     });
@@ -260,7 +315,7 @@ export async function fetchLiveBusLocations(
  * 정류장 매핑 (정류장 ID → 정류장 이름 → 좌표 최단 150m)
  * ───────────────────────────────────────────────────────────── */
 
-export type BisMatchMethod = 'nodeId' | 'nodeName' | 'coord';
+export type BisMatchMethod = 'seq' | 'nodeId' | 'nodeName' | 'coord';
 export type BusDirection = 'up' | 'down';
 
 export interface MappedLiveBus extends LiveBus {
@@ -282,10 +337,27 @@ export function cleanStopNameForMatch(name: string | undefined | null): string {
     .toLowerCase();
 }
 
-function coordDistanceM(bus: { lat: number; lon: number }, stop: RouteStop): number | null {
+function coordDistanceM(bus: { lat: number | null; lon: number | null }, stop: RouteStop): number | null {
+  if (bus.lat === null || bus.lon === null) return null;
   if (!Number.isFinite(bus.lat) || !Number.isFinite(bus.lon)) return null;
   if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) return null;
   return haversineMeters({ lat: bus.lat, lng: bus.lon }, { lat: stop.lat, lng: stop.lng });
+}
+
+/** 인천 BIS 진행방향코드(DIRCD) → 앱 방향. '0' 상행, '1' 하행, 그 외('2' 순환·'' 모름)는 null */
+export function dirHintFromCode(dir: string | undefined | null): BusDirection | null {
+  if (dir === '0') return 'up';
+  if (dir === '1') return 'down';
+  return null;
+}
+
+/** 인천 BIS 정류소 순번(LATEST_STOPSEQ, 1부터) → 노선 배열 인덱스. 0은 기점 출발 전(첫 노드) */
+function seqIndexOfStops(stops: RouteStop[], nodeOrd: number): number | null {
+  if (!Number.isFinite(nodeOrd)) return null;
+  if (Math.round(nodeOrd) === 0) return stops.length > 0 ? 0 : null;
+  const idx = Math.round(nodeOrd) - 1;
+  if (idx < 0 || idx >= stops.length) return null;
+  return idx;
 }
 
 function idMatchIndex(bus: LiveBus, stops: RouteStop[]): number {
@@ -348,9 +420,11 @@ function buildMapped(
 
 /**
  * 실시간 버스 한 대를 상행/하행 정류장 노드에 매핑한다.
- * 1) 정류장 ID(nodeId, 네이버 ID 포함) 일치 → 2) 정류장 이름 일치 → 3) 좌표 최단(150m 이내).
+ * 0) 인천 BIS: 방향(DIRCD) + 정류소 순번(LATEST_STOPSEQ) 일치 → 1) 정류장 ID(nodeId, 네이버 ID 포함)
+ * → 2) 정류장 이름 일치 → 3) 좌표 최단(150m 이내, 좌표가 있을 때만).
+ * 방향 힌트(DIRCD '0'/'1')가 있으면 그 방향 안에서만 찾는다.
  * 상행·하행 양쪽에 같은 이름이 있으면 좌표가 가까운 방향으로 정한다.
- * 어디에도 150m 이내로 맞지 않으면 direction·nodeIndex 는 null.
+ * 어디에도 맞지 않으면 direction·nodeIndex 는 null.
  */
 export function mapBusToNodes(bus: LiveBus, upStops: RouteStop[], downStops: RouteStop[]): MappedLiveBus {
   const unmatched: MappedLiveBus = {
@@ -361,53 +435,80 @@ export function mapBusToNodes(bus: LiveBus, upStops: RouteStop[], downStops: Rou
     matchedBy: null,
   };
 
-  // 1) 정류장 ID 일치
-  const upId = idMatchIndex(bus, upStops);
-  const downId = idMatchIndex(bus, downStops);
-  if (upId >= 0 || downId >= 0) {
-    if (upId >= 0 && downId >= 0) {
-      const du = coordDistanceM(bus, upStops[upId]);
-      const dd = coordDistanceM(bus, downStops[downId]);
-      if (du !== null && dd !== null && dd < du) return buildMapped(bus, 'down', downId, 'nodeId', upStops, downStops);
-      return buildMapped(bus, 'up', upId, 'nodeId', upStops, downStops);
+  const hint = dirHintFromCode(bus.dir);
+  const stopsOf = (direction: BusDirection) => (direction === 'up' ? upStops : downStops);
+  const dirs: BusDirection[] = hint ? [hint] : ['up', 'down'];
+
+  // 0) 인천 BIS 정류소 순번 + 방향 일치 — 좌표가 없어도 정확히 붙는다.
+  if (hint) {
+    const stops = stopsOf(hint);
+    const idx = seqIndexOfStops(stops, bus.nodeOrd);
+    if (idx !== null) {
+      const stop = stops[idx];
+      const sameName =
+        !bus.nodeName || !stop.name || cleanStopNameForMatch(stop.name) === cleanStopNameForMatch(bus.nodeName);
+      if (sameName) return buildMapped(bus, hint, idx, 'seq', upStops, downStops);
+      // 이름이 다르면 순번을 그대로 믿지 않고, 정류장 ID → 이름 → 좌표 순으로 다시 찾는다.
+      const idIdx = idMatchIndex(bus, stops);
+      if (idIdx >= 0) return buildMapped(bus, hint, idIdx, 'nodeId', upStops, downStops);
     }
-    return upId >= 0
-      ? buildMapped(bus, 'up', upId, 'nodeId', upStops, downStops)
-      : buildMapped(bus, 'down', downId, 'nodeId', upStops, downStops);
+  }
+
+  // 1) 정류장 ID 일치
+  const idMatches: { direction: BusDirection; index: number }[] = [];
+  for (const d of dirs) {
+    const i = idMatchIndex(bus, stopsOf(d));
+    if (i >= 0) idMatches.push({ direction: d, index: i });
+  }
+  if (idMatches.length === 1) {
+    return buildMapped(bus, idMatches[0].direction, idMatches[0].index, 'nodeId', upStops, downStops);
+  }
+  if (idMatches.length === 2) {
+    const up = idMatches.find((m) => m.direction === 'up')!;
+    const down = idMatches.find((m) => m.direction === 'down')!;
+    const du = coordDistanceM(bus, upStops[up.index]);
+    const dd = coordDistanceM(bus, downStops[down.index]);
+    if (du !== null && dd !== null && dd < du) return buildMapped(bus, 'down', down.index, 'nodeId', upStops, downStops);
+    return buildMapped(bus, 'up', up.index, 'nodeId', upStops, downStops);
   }
 
   // 2) 정류장 이름 일치
-  const upName = nearestAmong(bus, upStops, nameMatchIndices(bus, upStops));
-  const downName = nearestAmong(bus, downStops, nameMatchIndices(bus, downStops));
-  if (upName >= 0 || downName >= 0) {
-    if (upName >= 0 && downName >= 0) {
-      const du = coordDistanceM(bus, upStops[upName]);
-      const dd = coordDistanceM(bus, downStops[downName]);
-      if (du !== null && dd !== null && dd < du) return buildMapped(bus, 'down', downName, 'nodeName', upStops, downStops);
-      if (du !== null && dd !== null && du < dd) return buildMapped(bus, 'up', upName, 'nodeName', upStops, downStops);
-      // 좌표가 없거나 같으면 상행 우선
-      return buildMapped(bus, 'up', upName, 'nodeName', upStops, downStops);
-    }
-    return upName >= 0
-      ? buildMapped(bus, 'up', upName, 'nodeName', upStops, downStops)
-      : buildMapped(bus, 'down', downName, 'nodeName', upStops, downStops);
+  const nameMatches: { direction: BusDirection; index: number }[] = [];
+  for (const d of dirs) {
+    const stops = stopsOf(d);
+    const i = nearestAmong(bus, stops, nameMatchIndices(bus, stops));
+    if (i >= 0) nameMatches.push({ direction: d, index: i });
+  }
+  if (nameMatches.length === 1) {
+    return buildMapped(bus, nameMatches[0].direction, nameMatches[0].index, 'nodeName', upStops, downStops);
+  }
+  if (nameMatches.length === 2) {
+    const up = nameMatches.find((m) => m.direction === 'up')!;
+    const down = nameMatches.find((m) => m.direction === 'down')!;
+    const du = coordDistanceM(bus, upStops[up.index]);
+    const dd = coordDistanceM(bus, downStops[down.index]);
+    if (du !== null && dd !== null && dd < du) return buildMapped(bus, 'down', down.index, 'nodeName', upStops, downStops);
+    if (du !== null && dd !== null && du < dd) return buildMapped(bus, 'up', up.index, 'nodeName', upStops, downStops);
+    // 좌표가 없거나 같으면 상행 우선
+    return buildMapped(bus, 'up', up.index, 'nodeName', upStops, downStops);
   }
 
-  // 3) 좌표 최단 (150m 이내)
-  let best: { direction: BusDirection; index: number; distanceM: number } | null = null;
-  const consider = (stops: RouteStop[], direction: BusDirection) => {
-    stops.forEach((stop, index) => {
-      const d = coordDistanceM(bus, stop);
-      if (d !== null && d <= BIS_COORD_SNAP_MAX_M && (!best || d < best.distanceM)) {
-        best = { direction, index, distanceM: d };
-      }
-    });
-  };
-  consider(upStops, 'up');
-  consider(downStops, 'down');
-  if (best) {
-    const found = best as { direction: BusDirection; index: number; distanceM: number };
-    return buildMapped(bus, found.direction, found.index, 'coord', upStops, downStops);
+  // 3) 좌표 최단 (150m 이내) — 좌표가 있을 때만
+  if (bus.lat !== null && bus.lon !== null) {
+    let best: { direction: BusDirection; index: number; distanceM: number } | null = null;
+    const consider = (stops: RouteStop[], direction: BusDirection) => {
+      stops.forEach((stop, index) => {
+        const d = coordDistanceM(bus, stop);
+        if (d !== null && d <= BIS_COORD_SNAP_MAX_M && (!best || d < best.distanceM)) {
+          best = { direction, index, distanceM: d };
+        }
+      });
+    };
+    for (const d of dirs) consider(stopsOf(d), d);
+    if (best) {
+      const found = best as { direction: BusDirection; index: number; distanceM: number };
+      return buildMapped(bus, found.direction, found.index, 'coord', upStops, downStops);
+    }
   }
   return unmatched;
 }

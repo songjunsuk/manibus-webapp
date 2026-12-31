@@ -315,18 +315,21 @@ export function RoutePage() {
 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   // 실시간 BIS 스냅샷(현재 노선)을 정류장 노드에 매핑하고 오늘 배차표(기사님·순번)와 결합
-  const isLiveBis = Boolean(liveSnapshot && liveSnapshot.route === route);
+  // 응답이 왔더라도 운행 차량이 0대이거나(buses: []) 노선 노드에 하나도 붙지 않으면
+  // 실시간 모드로 덮지 않고 기존 시간표 추정으로 조용히 폴백한다.
+  const hasLiveSnapshot = Boolean(liveSnapshot && liveSnapshot.route === route);
   const liveMapped = useMemo<MappedLiveBus[]>(
     () =>
-      isLiveBis && liveSnapshot
+      hasLiveSnapshot && liveSnapshot
         ? mapBusesToNodes(liveSnapshot.buses, data.upStops, data.downStops)
         : [],
-    [isLiveBis, liveSnapshot, data],
+    [hasLiveSnapshot, liveSnapshot, data],
   );
   const liveActiveBuses = useMemo<LiveActiveBus[]>(
     () => liveBusesToActive(liveMapped, todayTrips, prevTrips, data.upStops, data.downStops),
     [liveMapped, todayTrips, prevTrips, data],
   );
+  const isLiveBis = hasLiveSnapshot && liveActiveBuses.length > 0;
   // 실시간 BIS 응답이 유효하면 GPS 위치, 아니면 기존 시간표 기준 추정(100% 동일 폴백)
   const estimatedBuses = useMemo<ActiveBus[]>(
     () => collectActiveBuses(todayTrips, nowMinutes, data.upStops, data.downStops, prevTrips),
