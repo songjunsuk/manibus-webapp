@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DriverSearchSelect } from '../../components/DriverSearchSelect';
 import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
@@ -19,6 +19,13 @@ import {
 import type { MaintenanceRequest } from '../../types';
 
 const DIRECT_CATEGORY = '정비 대차';
+
+interface DirectSwapEntry {
+  key: string;
+  driverId: string;
+  orig: string;
+  replace: string;
+}
 const DEFAULT_MEMO = '정비 대차';
 
 function formatDirectDate(key: string): string {
@@ -94,10 +101,11 @@ function DirectSwapCard() {
   const [memo, setMemo] = useState(DEFAULT_MEMO);
   const [busy, setBusy] = useState(false);
 
-  // 방식 B — 직접 선택 입력
-  const [pickDriverId, setPickDriverId] = useState('');
-  const [directOrig, setDirectOrig] = useState('');
-  const [directReplace, setDirectReplace] = useState('');
+  // 방식 B — 직접 선택 입력 (기본 1행 · '+ 대차 추가'로 여러 행 일괄 등록)
+  const [directRows, setDirectRows] = useState<DirectSwapEntry[]>([
+    { key: 'dr-1', driverId: '', orig: '', replace: '' },
+  ]);
+  const directRowSeq = useRef(2);
   const [directBusy, setDirectBusy] = useState(false);
 
   const now = new Date();
@@ -240,57 +248,86 @@ function DirectSwapCard() {
     }
   };
 
-  const pickDirectDriver = (driverId: string) => {
-    setPickDriverId(driverId);
+  const updateDirectRow = (key: string, patch: Partial<DirectSwapEntry>) => {
+    setDirectRows((prev) =>
+      prev.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    );
+  };
+
+  const pickDirectDriver = (key: string, driverId: string) => {
     const picked = directory.find((d) => d.id === driverId);
-    setDirectOrig(picked?.fixed_car ?? '');
+    updateDirectRow(key, { driverId, orig: picked?.fixed_car ?? '' });
+  };
+
+  const addDirectRow = () => {
+    const key = `dr-${directRowSeq.current}`;
+    directRowSeq.current += 1;
+    setDirectRows((prev) => [...prev, { key, driverId: '', orig: '', replace: '' }]);
+  };
+
+  const removeDirectRow = (key: string) => {
+    setDirectRows((prev) => (prev.length <= 1 ? prev : prev.filter((row) => row.key !== key)));
   };
 
   const registerDirect = async () => {
-    const picked = directory.find((d) => d.id === pickDriverId);
-    if (!picked) {
-      notify('기사를 선택해 주세요.');
-      return;
-    }
-    const orig = normalizeCar(directOrig);
-    const rep = normalizeCar(directReplace);
-    if (!orig) {
-      notify('원차 번호를 입력해 주세요.');
-      return;
-    }
-    if (!rep) {
-      notify('대차 차량번호를 입력해 주세요.');
-      return;
-    }
     if (!swapDate) {
       notify('대차를 적용할 날짜를 선택해 주세요.');
       return;
     }
+    const prepared: Array<{ picked: DriverDirectoryEntry; orig: string; rep: string }> = [];
+    for (let index = 0; index < directRows.length; index += 1) {
+      const row = directRows[index];
+      const picked = directory.find((d) => d.id === row.driverId);
+      const prefix = directRows.length > 1 ? `${index + 1}번째 행: ` : '';
+      if (!picked) {
+        notify(`${prefix}기사를 선택해 주세요.`);
+        return;
+      }
+      const orig = normalizeCar(row.orig);
+      const rep = normalizeCar(row.replace);
+      if (!orig) {
+        notify(`${prefix}원차 번호를 입력해 주세요.`);
+        return;
+      }
+      if (!rep) {
+        notify(`${prefix}대차 차량번호를 입력해 주세요.`);
+        return;
+      }
+      prepared.push({ picked, orig, rep });
+    }
     const memoText = memo.trim() || DEFAULT_MEMO;
     setDirectBusy(true);
+    let created = 0;
     try {
-      await store.createMaintenanceRequest({
-        driver_id: picked.id,
-        driver_name: picked.name,
-        car: orig,
-        category: DIRECT_CATEGORY,
-        note: memoText,
-        date: swapDate,
-        direct: true,
-        status: '점검 중',
-        replace_car: rep,
-        admin_note: memoText,
-        unread_for_driver: false,
-      });
+      for (const entry of prepared) {
+        await store.createMaintenanceRequest({
+          driver_id: entry.picked.id,
+          driver_name: entry.picked.name,
+          car: entry.orig,
+          category: DIRECT_CATEGORY,
+          note: memoText,
+          date: swapDate,
+          direct: true,
+          status: '점검 중',
+          replace_car: entry.rep,
+          admin_note: memoText,
+          unread_for_driver: false,
+        });
+        created += 1;
+      }
       await refresh();
-      notify(
-        `${picked.name}님 대차(${orig} → ${rep})를 ${shortLabel(swapDate)} 배차에 등록했어요.`,
-      );
-      setPickDriverId('');
-      setDirectOrig('');
-      setDirectReplace('');
+      if (prepared.length === 1) {
+        const one = prepared[0];
+        notify(
+          `${one.picked.name}님 대차(${one.orig} → ${one.rep})를 ${shortLabel(swapDate)} 배차에 등록했어요.`,
+        );
+      } else {
+        notify(`${created}건 대차를 ${shortLabel(swapDate)} 배차에 일괄 등록했어요.`);
+      }
+      setDirectRows([{ key: `dr-${directRowSeq.current++}`, driverId: '', orig: '', replace: '' }]);
     } catch (error) {
       notify(error instanceof Error ? error.message : '대차 등록에 실패했어요.');
+      await refresh();
     } finally {
       setDirectBusy(false);
     }
@@ -469,53 +506,80 @@ function DirectSwapCard() {
 
       <div className="swap-block">
         <h3 className="swap-block-title">방식 B · 기사·차량 직접 선택</h3>
-        <div className="form-row">
-          <label className="field-label" htmlFor="direct-pick-driver">
-            기사
-          </label>
-          <DriverSelect
-            id="direct-pick-driver"
-            drivers={directory}
-            value={pickDriverId}
-            onChange={pickDirectDriver}
-          />
-        </div>
-        <div className="form-2col">
-          <div className="form-row" style={{ marginBottom: 8 }}>
-            <label className="field-label" htmlFor="direct-orig">
-              원차 (정비)
-            </label>
-            <input
-              id="direct-orig"
-              className="field"
-              type="text"
-              inputMode="numeric"
-              placeholder="기사 선택 시 자동 입력"
-              value={directOrig}
-              onChange={(event) => setDirectOrig(event.target.value)}
-            />
+        {directRows.map((row, index) => (
+          <div className="direct-swap-row" key={row.key}>
+            <div className="form-row" style={{ marginBottom: 8 }}>
+              <label className="field-label" htmlFor={`direct-pick-driver-${row.key}`}>
+                기사
+              </label>
+              <div className="direct-row-head">
+                <DriverSelect
+                  id={`direct-pick-driver-${row.key}`}
+                  drivers={directory}
+                  value={row.driverId}
+                  onChange={(driverId) => pickDirectDriver(row.key, driverId)}
+                />
+                {directRows.length > 1 && (
+                  <button
+                    type="button"
+                    className="btn btn-fill btn-sm direct-row-remove"
+                    aria-label={`${index + 1}번째 대차 행 삭제`}
+                    onClick={() => removeDirectRow(row.key)}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="form-2col">
+              <div className="form-row" style={{ marginBottom: 8 }}>
+                <label className="field-label" htmlFor={`direct-orig-${row.key}`}>
+                  원차 (정비)
+                </label>
+                <input
+                  id={`direct-orig-${row.key}`}
+                  className="field"
+                  type="text"
+                  inputMode="numeric"
+                  value={row.orig}
+                  onChange={(event) => updateDirectRow(row.key, { orig: event.target.value })}
+                />
+              </div>
+              <div className="form-row" style={{ marginBottom: 8 }}>
+                <label className="field-label" htmlFor={`direct-replace-${row.key}`}>
+                  대차 차량
+                </label>
+                <input
+                  id={`direct-replace-${row.key}`}
+                  className="field"
+                  type="text"
+                  inputMode="numeric"
+                  value={row.replace}
+                  onChange={(event) => updateDirectRow(row.key, { replace: event.target.value })}
+                />
+              </div>
+            </div>
           </div>
-          <div className="form-row" style={{ marginBottom: 8 }}>
-            <label className="field-label" htmlFor="direct-replace">
-              대차 차량
-            </label>
-            <input
-              id="direct-replace"
-              className="field"
-              type="text"
-              inputMode="numeric"
-              value={directReplace}
-              onChange={(event) => setDirectReplace(event.target.value)}
-            />
-          </div>
-        </div>
+        ))}
+        <button
+          type="button"
+          className="btn btn-fill btn-block btn-sm"
+          disabled={directBusy || busy}
+          onClick={addDirectRow}
+        >
+          + 대차 추가
+        </button>
         <button
           type="button"
           className="btn btn-brand btn-block btn-sm"
           disabled={directBusy || busy}
           onClick={() => void registerDirect()}
         >
-          {directBusy ? '등록 중…' : `대차 등록 (${shortLabel(swapDate)})`}
+          {directBusy
+            ? '등록 중…'
+            : directRows.length > 1
+              ? `일괄 대차 등록 (${directRows.length}건)`
+              : `대차 등록 (${shortLabel(swapDate)})`}
         </button>
       </div>
     </section>

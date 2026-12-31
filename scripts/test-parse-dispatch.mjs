@@ -225,12 +225,13 @@ check('9-7 Edge Function: JSON 스키마·빈 결과 가드', fnSrc.includes('re
 check('9-8 supabaseStore: invoke·replaceDispatchDay 구현', storeSrc.includes("invoke('parse-dispatch-image'") && storeSrc.includes('replaceDispatchDay') && storeSrc.includes("from('dispatches').delete().eq('service_date'"));
 const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('9-9 기사 홈 다가오는 마감 일정 칸 삭제', !dispatchPageSrc.includes('다가오는 마감 일정'));
-check('9-10 서비스워커 캐시 v19', swSrc.includes("manibus-shell-v19"));
+check('9-10 서비스워커 캐시 v20', swSrc.includes("manibus-shell-v20"));
 
 const maintSrc = readFileSync(path.join(root, 'src/pages/admin/MaintenancePage.tsx'), 'utf8');
 check('9-17 관리자 정비 탭: 상단 소개 카드 제거·직접 대차 등록 유지', !maintSrc.includes('차량 정비 · 대차 관리') && maintSrc.includes('<DirectSwapCard />'));
 check('9-18 관리자 배차 탭: 전 노선 배차 현황이 수정 배차표보다 위', adminSrc.indexOf('전 노선 배차 현황') > 0 && adminSrc.indexOf('전 노선 배차 현황') < adminSrc.indexOf('<h2>수정 배차표</h2>'));
 check('9-19 직접 대차 등록 카드: 안내 문구·부제 제거, 입력칸·버튼 유지', !maintSrc.includes('카톡 공지 문구를 붙여넣고') && !maintSrc.includes('기사 요청 없이 관리자가 바로 등록') && maintSrc.includes('자동 분석') && maintSrc.includes('일괄 대차 등록'));
+check('9-20 방식 B 여러 행: + 대차 추가·행 삭제·일괄 등록', maintSrc.includes('+ 대차 추가') && maintSrc.includes('removeDirectRow') && maintSrc.includes('일괄 대차 등록 (${directRows.length}건)') && maintSrc.includes('directRows.map'));
 
 rmSync(tempDir, { recursive: true, force: true });
 

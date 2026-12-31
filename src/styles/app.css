@@ -3672,3 +3672,35 @@ html[data-theme='dark'] .parse-changes {
     gap: 6px;
   }
 }
+
+/* 방식 B 직접 대차 여러 행 */
+.direct-swap-row {
+  padding-top: 10px;
+  margin-top: 6px;
+  border-top: 1px dashed var(--fill);
+}
+.direct-swap-row:first-of-type {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: 0;
+}
+.direct-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.direct-row-head > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.direct-row-remove {
+  flex-shrink: 0;
+  width: 38px;
+  min-height: 38px;
+  padding: 0;
+  font-size: 18px;
+  line-height: 1;
+}
+.swap-block .btn-block + .btn-block {
+  margin-top: 8px;
+}
