@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { AmendedDispatchModal } from '../../components/AmendedDispatchModal';
 import { DispatchBoard, visibleNoteText } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { useApp } from '../../context/AppContext';
@@ -16,7 +15,7 @@ import { buildDayAlarms, departureAlarmTitle } from '../../lib/alarmSchedule';
 import { findActiveReplacement, replacementCars } from '../../lib/directSwap';
 import { noticeContent, noticeMeta, noticeSummary, pickImportantNotice } from '../../lib/notice';
 import { loadTurnaroundFlags, resolveDriverTurnaround } from '../../lib/turnaround';
-import { ROUTE_NAMES, type AmendedDispatch, type MyDay } from '../../types';
+import { ROUTE_NAMES, type MyDay } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
 
@@ -37,7 +36,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       ? profile.route
       : '9500번';
   const [routeFilter, setRouteFilter] = useState<string>(myRoute);
-  const [zoomSheet, setZoomSheet] = useState<AmendedDispatch | null>(null);
 
   // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 종료 후 다음 날로 자동 전환
   useEffect(() => {
@@ -91,9 +89,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const showNextBadge = Boolean(
     autoDisplay.autoAdvanced && cur && cur.key === autoDisplay.key && cur.key !== today,
   );
-  // 관리자가 올린 최신 수정 배차표 이미지
-  const latestAmended = snapshot.amendedDispatches?.[0] ?? null;
-
   const myMaintenance = snapshot.maintenance.filter(
     (m) => m.driver_id === profile.id || m.driver_name === profile.name,
   );
@@ -205,34 +200,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         </section>
       ) : (
         <>
-      {latestAmended && (
-        <section className="card amended-card">
-          <div className="section-head">
-            <h2>수정 배차표</h2>
-            <span className="count">
-              {shortLabel(latestAmended.date)}
-              {latestAmended.memo ? ` · ${latestAmended.memo}` : ''}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="amended-photo-btn"
-            onClick={() => setZoomSheet(latestAmended)}
-            aria-label={`${shortLabel(latestAmended.date)} 수정 배차표 크게 보기`}
-          >
-            <img
-              src={latestAmended.images[0]}
-              alt={`${shortLabel(latestAmended.date)} 수정 배차표`}
-              className="amended-photo"
-            />
-            {latestAmended.images.length > 1 && (
-              <span className="amended-count-badge">+{latestAmended.images.length - 1}장</span>
-            )}
-          </button>
-          <p className="caption">탭하면 크게 볼 수 있어요.</p>
-        </section>
-      )}
-
       {cur ? (
         <section className="card card-hero">
           <div className="hero-top">
@@ -434,7 +401,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         )}
       </section>
 
-      <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
         </>
       )}
     </>
