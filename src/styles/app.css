@@ -196,6 +196,20 @@ svg.glyph {
   color: var(--text);
   flex-shrink: 0;
 }
+.icon-btn:disabled {
+  opacity: 0.6;
+}
+.icon-btn.is-refreshing .glyph {
+  animation: icon-spin 0.9s linear infinite;
+}
+@keyframes icon-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
 
 /* 초기 비밀번호 안내 배너 */
 .pw-notice {

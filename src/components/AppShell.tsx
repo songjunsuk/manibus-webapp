@@ -24,6 +24,33 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
   const { theme, label: themeLabel, cycleTheme } = useTheme();
   const wakeLock = useWakeLock();
   const [profileOpen, setProfileOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+
+  // 홈 화면 바로가기(PWA standalone)에는 브라우저 새로고침 버튼이 없어서 헤더에서 바로 새로고침한다.
+  // 서비스워커 업데이트를 한 번 확인한 뒤 페이지를 다시 불러온다 (로그인 세션은 그대로 유지).
+  const handleRefresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      if ('serviceWorker' in navigator) {
+        const registration = await Promise.race([
+          navigator.serviceWorker.getRegistration(),
+          new Promise<undefined>((resolve) =>
+            window.setTimeout(() => resolve(undefined), 1500),
+          ),
+        ]);
+        if (registration) {
+          await Promise.race([
+            registration.update().catch(() => undefined),
+            new Promise<void>((resolve) => window.setTimeout(resolve, 2500)),
+          ]);
+        }
+      }
+    } catch {
+      // 서비스워커 갱신을 확인하지 못해도 새로고침은 계속한다.
+    }
+    window.location.reload();
+  };
 
   return (
     <>
@@ -55,6 +82,16 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
               title={`테마: ${themeLabel} (누르면 자동 → 주간 → 야간 → 자동)`}
             >
               <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn${refreshing ? ' is-refreshing' : ''}`}
+              onClick={() => void handleRefresh()}
+              aria-label="새로고침"
+              title="새로고침"
+              disabled={refreshing}
+            >
+              <Icon name="rotate" />
             </button>
             <button
               type="button"
