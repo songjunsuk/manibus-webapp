@@ -20,7 +20,8 @@
     "test:direction": "node scripts/test-route-direction.mjs",
     "test:stop-lanes": "node scripts/test-stop-lanes.mjs",
     "test:pass-through-voice": "node scripts/test-pass-through-voice.mjs",
-    "test:oncoming": "node scripts/test-oncoming.mjs"
+    "test:oncoming": "node scripts/test-oncoming.mjs",
+    "test:bis": "node scripts/test-bis.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

@@ -41,6 +41,8 @@ export interface OncomingBus {
   aheadM: number;
   /** 교행 차량의 추정 좌표 */
   point: GeoPoint;
+  /** 위치 출처: bis = 실시간 BIS(GPS), estimated = 배차 시간표 기준 추정 */
+  source: 'bis' | 'estimated';
 }
 
 /** 노선 하나의 운행 중 차량 그룹 (교행 안내는 전 노선을 함께 검색한다) */
@@ -49,8 +51,8 @@ export interface OncomingRouteGroup {
   route: string;
   upStops: RouteStop[];
   downStops: RouteStop[];
-  /** 그 노선의 현재 운행 중 차량 (collectActiveBuses 결과) */
-  buses: ActiveBus[];
+  /** 그 노선의 현재 운행 중 차량 (collectActiveBuses 추정 또는 실시간 BIS — source 가 'bis' 면 실시간) */
+  buses: (ActiveBus & { source?: 'bis' | 'estimated' })[];
 }
 
 /** 차량번호 비교용 정규화 — 공백·끝의 '호'를 뗀다. ("4560호" → "4560") */
@@ -334,6 +336,7 @@ export function findOncomingBus(query: OncomingQuery): OncomingBus | null {
           distanceM,
           aheadM,
           point,
+          source: (bus as { source?: string }).source === 'bis' ? 'bis' : 'estimated',
         };
       }
     });

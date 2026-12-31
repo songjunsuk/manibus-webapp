@@ -714,6 +714,17 @@ html[data-theme='dark'] .link-btn {
   background: var(--green-bg);
   color: var(--green);
 }
+/* 실시간 BIS(GPS) 뱃지 — 에메랄드 */
+.tag-live {
+  background: #d1fae5;
+  color: #047857;
+  border: 1px solid rgb(5 150 105 / 0.35);
+}
+html[data-theme='dark'] .tag-live {
+  background: rgb(5 150 105 / 0.28);
+  color: #6ee7b7;
+  border-color: rgb(110 231 183 / 0.45);
+}
 .tag-amber {
   background: var(--amber-bg);
   color: var(--amber);

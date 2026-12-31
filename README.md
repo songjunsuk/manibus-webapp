@@ -46,6 +46,7 @@ manibus-webapp/
 │  ├─ lib/
 │  │  ├─ supabase.ts            환경변수 있을 때만 Supabase 클라이언트 생성
 │  │  ├─ busApi.ts              노선/앞뒤차 어댑터(모의 ↔ 2단계 BIS/지도 API) + 네이버 URL
+│  │  ├─ bisClient.ts           실시간 BIS 클라이언트 — 중계 Worker 호출·8초 타임아웃·실패 시 null 폴백·정류장/차량번호 매핑
 │  │  ├─ notifications.ts       알림 권한 · Web Push 구독 · 로컬 알림
 │  │  ├─ geo.ts                 하버사인 거리 · 예상 시간
 │  │  ├─ date.ts / id.ts
@@ -63,6 +64,7 @@ manibus-webapp/
 │     ├─ LoginPage.tsx
 │     ├─ driver/                DriverApp, DispatchPage, RoutePage, RequestsPage, NoticesPage
 │     └─ admin/                 AdminApp, ApprovalsPage, MaintenancePage, DispatchAdminPage
+├─ workers/bis-relay/           실시간 BIS 중계 Cloudflare Worker (wrangler.toml · src/index.ts · README.md)
 ├─ supabase/
 │  ├─ schema.sql                테이블 8종 + 보조 함수 + RLS + Realtime + 기본 데이터
 │  ├─ cron.sql                  pg_cron + pg_net 매분 스케줄 예시
@@ -130,6 +132,7 @@ npm run preview      # http://localhost:4173 (HTTPS 아님 → 일부 브라우�
 | `npm run test:turn-camera` | 회전·갈림길·단속카메라 2단계 음성 멘트 · 6초 쿨다운 · 미니앱 반영 테스트 |
 | `npm run test:pass-through-voice` | 실정차 정류장 2단계 음성 안내 · 미정차 구간 침묵 · 다음 정류장 멘트 제거 테스트 |
 | `npm run test:stop-lanes` | 9500번 정류장 차로 표기(서울 22곳만 · 인천 16곳 미표시) · 차로 음성 멘트 테스트 |
+| `npm run test:bis` | 실시간 BIS 중계 Worker(health·CORS·15초 캐시·파싱·타임아웃·구 경로 폴백) · 클라이언트(차량번호 정규화·정류장 매핑·폴백·교행) 테스트 |
 
 ---
 
@@ -243,9 +246,33 @@ supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=ma
 
 ---
 
+## ⑤ 실시간 BIS(버스 위치) 연동 (선택 · 중계 Worker)
+
+공공데이터포털 **국토교통부(TAGO) 버스위치정보**를 Cloudflare Workers 무료 중계 서버(`workers/bis-relay/`)를 거쳐 받아,
+정류장 차량 배지와 교행 1km 감지를 **실시간 GPS 위치(`실시간 BIS` 에메랄드 뱃지)** 로 표시합니다.
+
+- 공공데이터 키(`DATA_GO_KR_BIS_KEY`)는 Worker Secret에만 보관하고, 웹앱·브라우저에는 넣지 않습니다.
+- 중계 서버 주소가 없거나 응답이 실패·8초 타임아웃되면 웹앱은 기존 **시간표 추정(`추정` 뱃지)** 으로 자동 폴백합니다(현재 기본 상태).
+- 같은 노선 요청은 Worker가 15초 캐시해 공공데이터 일일 트래픽(개발계정 10,000건)을 보호합니다.
+
+배포(3줄):
+
+```bash
+cd workers/bis-relay
+npx wrangler secret put DATA_GO_KR_BIS_KEY   # 공공데이터포털 인증키(디코딩 키) 입력
+npx wrangler deploy                          # https://manibus-bis-relay.<계정>.workers.dev 주소 확인
+```
+
+배포 후 주소 연결(둘 중 하나): 빌드 환경변수 `VITE_BIS_RELAY_URL` 또는 브라우저
+`localStorage.setItem('manibus.bisRelayUrl', 'https://manibus-bis-relay.<계정>.workers.dev')`.
+자세한 엔드포인트·응답 예시는 [`workers/bis-relay/README.md`](workers/bis-relay/README.md) 참고.
+
+---
+
 ## ④ 로드맵
 
 ### 2단계 — 실시간 데이터 연동
+- **실시간 BIS 중계 Worker(`workers/bis-relay/`) + `src/lib/bisClient.ts` 준비 완료** — Cloudflare 계정에 배포하고 `VITE_BIS_RELAY_URL` 을 넣으면 바로 실시간 모드로 전환(그 전까지는 시간표 추정 그대로)
 - `src/lib/busApi.ts` 의 `busApi` 를 `createRealBusApi({ bisServiceKey, kakaoRestKey, tmapAppKey })` 로 교체
   - **공공데이터포털 TAGO 버스위치정보(BIS)**: 노선별 실시간 버스 위치·도착 예정 정보
   - **카카오모빌리티 / 티맵 API**: 정밀 노선 형상·구간별 교통 소요시간 → 앞뒤차 간격·정류장 혼잡도 계산

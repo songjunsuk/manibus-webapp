@@ -1,0 +1,15 @@
+{
+  "name": "manibus-bis-relay",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "마니버스 9500·1000·1400·1500번 실시간 BIS(버스위치정보) 중계 Cloudflare Worker",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "secret": "wrangler secret put DATA_GO_KR_BIS_KEY"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

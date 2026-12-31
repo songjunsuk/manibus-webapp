@@ -12,6 +12,18 @@ import {
   type ActiveBus,
 } from '../../lib/activeBuses';
 import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
+import {
+  BIS_LIVE_SOURCE_NOTICE,
+  BIS_POLL_INTERVAL_MS,
+  BIS_RELAY_URL_KEY,
+  fetchLiveBusLocations,
+  getBisRelayUrl,
+  liveBusesToActive,
+  mapBusesToNodes,
+  type LiveActiveBus,
+  type LiveBusSnapshot,
+  type MappedLiveBus,
+} from '../../lib/bisClient';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import {
@@ -100,6 +112,9 @@ function emptyVoiceLog(): VoiceLog {
   };
 }
 
+/** 정류장 배지·교행 감지에 쓰는 운행 차량 — source 'bis' 면 실시간 BIS(GPS) 위치 */
+type DisplayBus = ActiveBus & { source?: 'bis' | 'estimated' };
+
 interface StopRow {
   node: RouteStop;
   /** 전체 노드(실정차 + 미정차·경유) 속 인덱스 — 차량 배지 위치 */
@@ -127,6 +142,9 @@ export function RoutePage() {
   const [turnsOn, setTurnsOn] = useState<boolean>(() => loadTurnsEnabled());
   const [camerasOn, setCamerasOn] = useState<boolean>(() => loadCamerasEnabled());
   const [oncomingOn, setOncomingOn] = useState<boolean>(() => loadOncomingEnabled());
+  // 실시간 BIS(GPS) 중계 서버 — 주소가 설정된 경우에만 20초 주기로 폴링한다(미설정·오류 시 시간표 추정 폴백)
+  const [bisRelayUrl, setBisRelayUrl] = useState<string>(() => getBisRelayUrl());
+  const [liveSnapshot, setLiveSnapshot] = useState<LiveBusSnapshot | null>(null);
   const speechSupported = isSpeechSupported();
   // 사전 생성 턴바이트턴 경로 · 고정식 단속카메라 JSON (정적 파일, 1회 로드)
   const [navRoute, setNavRoute] = useState<NavRouteData | null>(null);
@@ -162,6 +180,53 @@ export function RoutePage() {
       window.removeEventListener('focus', onVisible);
     };
   }, []);
+
+  // 중계 서버 주소는 빌드 환경변수(VITE_BIS_RELAY_URL) 우선, 없으면 localStorage('manibus.bisRelayUrl').
+  // 다른 탭·설정 화면에서 주소를 바꾸거나 창에 포커스가 돌아오면 다시 읽는다.
+  useEffect(() => {
+    const refresh = () => setBisRelayUrl(getBisRelayUrl());
+    const onStorage = (event: StorageEvent) => {
+      if (!event.key || event.key === BIS_RELAY_URL_KEY) refresh();
+    };
+    window.addEventListener('storage', onStorage);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+
+  // 실시간 BIS 폴링 — 중계 서버 URL이 있을 때만 20초 주기, 탭이 숨겨지면(document.hidden) 요청을 쉰다.
+  // 응답이 없거나 오류·타임아웃이면 liveSnapshot 을 비워 기존 시간표 추정으로 끊김 없이 폴백한다.
+  useEffect(() => {
+    if (!bisRelayUrl) {
+      setLiveSnapshot(null);
+      return;
+    }
+    let cancelled = false;
+    let timer: number | null = null;
+    const poll = async () => {
+      if (document.hidden) return;
+      const snap = await fetchLiveBusLocations(route);
+      if (cancelled) return;
+      if (snap && snap.route === route) setLiveSnapshot(snap);
+      else setLiveSnapshot(null);
+    };
+    setLiveSnapshot(null);
+    void poll();
+    timer = window.setInterval(() => {
+      void poll();
+    }, BIS_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void poll();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [route, bisRelayUrl]);
 
   const data = ROUTES[route];
   const orderedNodes: RouteStop[] = direction === 'up' ? data.upStops : data.downStops;
@@ -237,16 +302,31 @@ export function RoutePage() {
   const prevTrips = useMemo(() => collectRouteTrips(prevDay, route), [prevDay, route]);
 
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const activeBuses = useMemo<ActiveBus[]>(
+  // 실시간 BIS 스냅샷(현재 노선)을 정류장 노드에 매핑하고 오늘 배차표(기사님·순번)와 결합
+  const isLiveBis = Boolean(liveSnapshot && liveSnapshot.route === route);
+  const liveMapped = useMemo<MappedLiveBus[]>(
+    () =>
+      isLiveBis && liveSnapshot
+        ? mapBusesToNodes(liveSnapshot.buses, data.upStops, data.downStops)
+        : [],
+    [isLiveBis, liveSnapshot, data],
+  );
+  const liveActiveBuses = useMemo<LiveActiveBus[]>(
+    () => liveBusesToActive(liveMapped, todayTrips, prevTrips, data.upStops, data.downStops),
+    [liveMapped, todayTrips, prevTrips, data],
+  );
+  // 실시간 BIS 응답이 유효하면 GPS 위치, 아니면 기존 시간표 기준 추정(100% 동일 폴백)
+  const estimatedBuses = useMemo<ActiveBus[]>(
     () => collectActiveBuses(todayTrips, nowMinutes, data.upStops, data.downStops, prevTrips),
     [todayTrips, nowMinutes, prevTrips, data],
   );
+  const activeBuses: DisplayBus[] = isLiveBis ? liveActiveBuses : estimatedBuses;
 
   const upBusCount = activeBuses.filter((bus) => bus.direction === 'up').length;
   const downBusCount = activeBuses.filter((bus) => bus.direction === 'down').length;
   // 차량 배지는 실정차 정류장과 미정차·경유 노드 모두에 개별로 붙는다(전체 노드 인덱스 기준).
   const busesByNode = useMemo(() => {
-    const map = new Map<number, ActiveBus[]>();
+    const map = new Map<number, DisplayBus[]>();
     activeBuses.forEach((bus) => {
       if (bus.direction !== direction) return;
       const list = map.get(bus.nodeIndex) ?? [];
@@ -255,6 +335,14 @@ export function RoutePage() {
     });
     return map;
   }, [activeBuses, direction]);
+
+  const busBadgeTitle = (bus: DisplayBus) => {
+    if (bus.source === 'bis') {
+      const who = [bus.driver, bus.seq ? `${bus.seq}번` : '', bus.label].filter(Boolean).join(' · ');
+      return `실시간 BIS(GPS)${who ? ` · ${who}` : ''} · ${bus.direction === 'up' ? '상행' : '하행'}`;
+    }
+    return `${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`;
+  };
 
   // GPS 내비는 실정차(stops: true) 정류장의 실제 좌표만 따라 이동합니다.
   // lane: 9500번 실정차 정류장의 중앙차선/가변차선 구분 (미확인·다른 노선은 null)
@@ -338,10 +426,14 @@ export function RoutePage() {
           route: rn,
           upStops: rd.upStops,
           downStops: rd.downStops,
-          buses: collectActiveBuses(tripsToday, nowMinutes, rd.upStops, rd.downStops, tripsPrev),
+          // 내 노선이 실시간 BIS 모드면 그 노선만 실시간 GPS 위치로 교행을 판정한다(나머지 노선은 시간표 추정)
+          buses:
+            rn === route && isLiveBis
+              ? liveActiveBuses
+              : collectActiveBuses(tripsToday, nowMinutes, rd.upStops, rd.downStops, tripsPrev),
         };
       }),
-    [todayDay, prevDay, nowMinutes, route, todayTrips, prevTrips],
+    [todayDay, prevDay, nowMinutes, route, todayTrips, prevTrips, isLiveBis, liveActiveBuses],
   );
 
   const oncomingBus = useMemo<OncomingBus | null>(() => {
@@ -704,7 +796,17 @@ export function RoutePage() {
                   </div>
                 </div>
                 <div className="nav-current-line">현재 {stopLabel(currentStop) || '-'}</div>
-                {oncomingBus && (
+                {oncomingBus && oncomingBus.source === 'bis' ? (
+                  <div
+                    className="nav-oncoming-chip"
+                    role="status"
+                    aria-live="polite"
+                    title="실시간 BIS(GPS) 위치 기준"
+                  >
+                    <span className="nav-oncoming-text">{oncomingChipText(oncomingBus)}</span>
+                    <span className="tag tag-live nav-oncoming-badge">실시간 BIS</span>
+                  </div>
+                ) : oncomingBus ? (
                   <div
                     className="nav-oncoming-chip"
                     role="status"
@@ -714,7 +816,7 @@ export function RoutePage() {
                     <span className="nav-oncoming-text">{oncomingChipText(oncomingBus)}</span>
                     <span className="tag tag-neutral nav-oncoming-badge">추정</span>
                   </div>
-                )}
+                ) : null}
                 {(cameraInfo || turnInfo) && (
                   <div className="nav-guide-card" role="status" aria-live="polite">
                     {cameraInfo && (
@@ -920,9 +1022,13 @@ export function RoutePage() {
           </div>
         )}
 
-        {/* 운행 차량 위치 추정 출처 */}
+        {/* 운행 차량 위치 출처 — 실시간 BIS(GPS) 또는 시간표 추정 */}
         <div className="bus-source-row">
-          <span className="tag tag-neutral bus-source-chip">{BUS_SOURCE_NOTICE}</span>
+          {isLiveBis ? (
+            <span className="tag tag-live bus-source-chip">🚌 {BIS_LIVE_SOURCE_NOTICE}</span>
+          ) : (
+            <span className="tag tag-neutral bus-source-chip">{BUS_SOURCE_NOTICE}</span>
+          )}
         </div>
         <div
           className={`bus-status${activeBuses.length === 0 ? ' empty' : ''}`}
@@ -980,9 +1086,10 @@ export function RoutePage() {
                         <span
                           key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
                           className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
-                          title={`${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`}
+                          title={busBadgeTitle(bus)}
                         >
-                          🚌 {bus.car} · {bus.seq}번
+                          🚌 {bus.car}
+                          {bus.seq ? ` · ${bus.seq}번` : bus.driver ? ` · ${bus.driver}` : ''}
                         </span>
                       ))}
                     </div>
@@ -1023,9 +1130,10 @@ export function RoutePage() {
                       <span
                         key={`${bus.shift}-${bus.seq}-${bus.car}-${bus.label}`}
                         className={`tag bus-badge${isOwnBus(bus, profile?.name, myCar) ? ' mine' : ''}`}
-                        title={`${bus.driver} · ${bus.label} ${formatClockMinutes(bus.start)}~${formatClockMinutes(bus.end)} · ${bus.direction === 'up' ? '상행' : '하행'}`}
+                        title={busBadgeTitle(bus)}
                       >
-                        🚌 {bus.car} · {bus.seq}번
+                        🚌 {bus.car}
+                        {bus.seq ? ` · ${bus.seq}번` : bus.driver ? ` · ${bus.driver}` : ''}
                       </span>
                     ))}
                   </div>
@@ -1043,8 +1151,10 @@ export function RoutePage() {
 
         <p className="caption">
           정류장을 누르면 네이버 지도에서 해당 정류장 검색이 열립니다. · 정류장 목록·좌표는{' '}
-          <strong>{ROUTE_SOURCE_LABEL}</strong> 기준입니다. · 운행 중 차량 배지는 오늘 배차표의 회차
-          출발~종료 시각으로 위치를 추정한 것이며 실시간 BIS 연동 전입니다.
+          <strong>{ROUTE_SOURCE_LABEL}</strong> 기준입니다. ·{' '}
+          {isLiveBis
+            ? '운행 중 차량 배지는 실시간 BIS(GPS) 위치를 20초마다 갱신해 표시합니다.'
+            : '운행 중 차량 배지는 오늘 배차표의 회차 출발~종료 시각으로 위치를 추정한 것이며 실시간 BIS 연동 전입니다.'}
         </p>
       </section>
 
