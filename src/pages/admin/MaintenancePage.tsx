@@ -128,7 +128,8 @@ function DirectSwapCard() {
   const unconfirmedCount = rows.length - confirmedCount;
 
   const analyze = () => {
-    const parsed = parseDirectSwapText(pasteText, { drivers: directory, knownCars });
+    const dayRows = snapshot?.dispatch.byDate?.[swapDate] ?? [];
+    const parsed = parseDirectSwapText(pasteText, { drivers: directory, knownCars, dayRows });
     if (parsed.length === 0) {
       setRows([]);
       notify('대차 문구를 찾지 못했어요. 예: 9500/권현태기사 85호 정비 16호 대차');
@@ -299,12 +300,7 @@ function DirectSwapCard() {
     <section className="card">
       <div className="section-head">
         <h2>직접 대차 등록</h2>
-        <span className="count">기사 요청 없이 관리자가 바로 등록</span>
       </div>
-      <p className="caption" style={{ marginTop: 0 }}>
-        카톡 공지 문구를 붙여넣고 <b>자동 분석</b>을 누르면 기사별 원차 → 대차를 정리해 드려요.
-        등록하면 해당 기사님 배차 카드에 대차가 바로 표시됩니다.
-      </p>
 
       <div className="form-row">
         <label className="field-label">대차 적용 날짜</label>

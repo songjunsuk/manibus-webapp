@@ -104,6 +104,32 @@ const parsedSwapFirst = parseDirectSwapText('85호 정비 16호 대차 @(마니�
 check('2-4 대차 문구가 기사 멘션보다 먼저 나와도 짝지음', parsedSwapFirst.length === 1 && parsedSwapFirst[0].driverName === '권현태' && parsedSwapFirst[0].origCar === '4585호' && parsedSwapFirst[0].replaceCar === '4516호', JSON.stringify(parsedSwapFirst[0]));
 check('2-5 빈 문구·무관한 문구는 0건', parseDirectSwapText('', { drivers: directory, knownCars }).length === 0 && parseDirectSwapText('안녕하세요 오늘도 안전운행 부탁드립니다', { drivers: directory, knownCars }).length === 0);
 
+// ── 2-6. 기사 이름 없이 차량번호만 → 그 날짜 배차표에서 기사 자동 매칭 ──
+const dayRows1230 = SEED_DISPATCH.byDate['2026-12-30'];
+const parsedCarOnly = parseDirectSwapText('85호 정비 16호 대차', { drivers: directory, knownCars, dayRows: dayRows1230 });
+check(
+  '2-6 이름 없이 차량번호만(85호 정비 16호 대차) → 12/30 4585호 오전·오후 기사 2명 자동 매칭',
+  parsedCarOnly.length === 2 &&
+    parsedCarOnly.some((r) => r.driverName === '석성근' && r.driverRoute === '9500번' && r.driverMatched) &&
+    parsedCarOnly.some((r) => r.driverName === '권현태' && r.driverRoute === '9500번' && r.driverMatched) &&
+    parsedCarOnly.every((r) => r.origCar === '4585호' && r.replaceCar === '4516호' && r.confirmed),
+  JSON.stringify(parsedCarOnly.map((r) => [r.driverName, r.driverRoute, r.origCar, r.replaceCar, r.confirmed])),
+);
+const parsedCarArrow = parseDirectSwapText('4585호 → 4516호', { drivers: directory, knownCars, dayRows: dayRows1230 });
+check('2-7 화살표 문구(4585호 → 4516호)도 차량번호만으로 자동 매칭', parsedCarArrow.length === 2 && parsedCarArrow.every((r) => r.origCar === '4585호' && r.replaceCar === '4516호' && r.confirmed));
+const parsedCarNoDay = parseDirectSwapText('85호 정비 16호 대차', { drivers: directory, knownCars });
+check(
+  '2-8 그 날짜 배차표에 없고 고정차 후보가 여럿(4명)이면 추정하지 않고 미확인',
+  parsedCarNoDay.length === 1 && parsedCarNoDay[0].driverMatched === false && parsedCarNoDay[0].confirmed === false && parsedCarNoDay[0].reason.includes('미확인'),
+  JSON.stringify(parsedCarNoDay[0]),
+);
+const parsedCarDayOnlyOne = parseDirectSwapText('85호 정비 16호 대차', {
+  drivers: directory,
+  knownCars,
+  dayRows: dayRows1230.filter((r) => r.shift === '오전'),
+});
+check('2-9 배차표에 그 차량 운행 행이 한 명뿐이면 그 기사만 매칭', parsedCarDayOnlyOne.length === 1 && parsedCarDayOnlyOne[0].driverName === '석성근' && parsedCarDayOnlyOne[0].confirmed);
+
 // ── 3. 2자리 끝번호 자동 매칭 · 후보가 여럿이면 미확인 ───────────
 check('3-1 85호 → 4585호 (유일)', resolveCarToken('85호', knownCars).car === '4585호');
 check('3-2 16호 → 4516호 (유일)', resolveCarToken('16호', knownCars).car === '4516호');

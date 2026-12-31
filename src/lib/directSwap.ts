@@ -1,4 +1,4 @@
-import type { DispatchData, MaintenanceRequest } from '../types';
+import type { DispatchData, DispatchRow, MaintenanceRequest } from '../types';
 import { toDateKey } from './date';
 
 /**
@@ -308,10 +308,11 @@ function buildRow(
  */
 export function parseDirectSwapText(
   text: string,
-  ctx: { drivers?: SwapDriver[]; knownCars?: string[] } = {},
+  ctx: { drivers?: SwapDriver[]; knownCars?: string[]; dayRows?: DispatchRow[] } = {},
 ): DirectSwapRow[] {
   const drivers = ctx.drivers ?? [];
   const knownCars = ctx.knownCars ?? [];
+  const dayRows = ctx.dayRows ?? [];
   const rows: DirectSwapRow[] = [];
   if (!text || !text.trim()) return rows;
   const src = text.replace(/\r\n?/g, '\n');
@@ -324,6 +325,39 @@ export function parseDirectSwapText(
   const pushRow = (driver: ParsedDriver, swap: ParsedSwap) => {
     seq += 1;
     rows.push(buildRow(seq, driver, swap, drivers, knownCars));
+  };
+
+  // 기사 이름 없이 차량번호만 적힌 문구 → 그 날짜 배차표에서 원차 차량을 운행하는 기사를 찾는다.
+  const pushSwapWithoutDriver = (swap: ParsedSwap) => {
+    const origRaw = normalizeCar(swap.origRaw);
+    if (origRaw) {
+      const resolved = resolveCarToken(origRaw, knownCars);
+      if (resolved.ok) {
+        // 1) 선택한 날짜의 배차표에서 실제 운행 행(오전·오후) 중 원차 차량과 같은 기사
+        const seen = new Set<string>();
+        const dayMatches = dayRows.filter((row) => {
+          if (row.shift !== '오전' && row.shift !== '오후') return false;
+          if (normalizeCar(row.car) !== resolved.car) return false;
+          const key = `${row.route}|${row.driver}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        if (dayMatches.length > 0) {
+          dayMatches.forEach((row) => pushRow({ name: row.driver, route: row.route }, swap));
+          return;
+        }
+        // 2) 배차표에 없으면 기사 디렉터리의 고정차로 후보를 찾는다 (한 명일 때만 확정)
+        const dirMatches = drivers.filter((d) => normalizeCar(d.fixed_car) === resolved.car);
+        const uniqueNames = Array.from(new Set(dirMatches.map((d) => d.name)));
+        if (uniqueNames.length === 1) {
+          pushRow({ name: dirMatches[0].name, route: dirMatches[0].route ?? '' }, swap);
+          return;
+        }
+      }
+    }
+    // 그 밖에는 추정하지 않고 기존처럼 기사 미확인 행으로 남긴다.
+    pushRow({ name: '', route: '' }, swap);
   };
 
   while ((match = re.exec(src)) !== null) {
@@ -353,7 +387,7 @@ export function parseDirectSwapText(
   // 대차 문구 없이 남은 기사도 미확인 행으로 보여 준다 (대차 차량만 채우면 등록 가능)
   pendingDrivers.forEach((driver) => pushRow(driver, { origRaw: '', replaceRaw: '' }));
   if (pendingSwap) {
-    pushRow({ name: '', route: '' }, pendingSwap);
+    pushSwapWithoutDriver(pendingSwap);
   }
   return rows;
 }
