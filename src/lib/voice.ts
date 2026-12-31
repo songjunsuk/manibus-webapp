@@ -2,6 +2,11 @@
  * 실시간 GPS 내비 음성 안내 (Web Speech API · ko-KR).
  * - 팝업·토스트·브라우저 Notification·진동·도착 배너는 쓰지 않고 음성만 재생한다.
  * - window.speechSynthesis 를 지원하지 않는 환경에서는 오류 없이 조용히 건너뛴다.
+ * - 거리 안내는 2단계만 쓴다:
+ *   · 갈림길·IC·분기점·진출입 램프: 1km(550~1,100m) → 잠시 후(≤180m)
+ *   · 일반 회전·정류장·단속카메라: 300m(180~380m) → 잠시 후(≤120m)
+ * - 직전 발화 후 6초(MIN_VOICE_GAP_MS) 동안은 같은 우선순위 이하 안내를 건너뛰고(지연하지 않음),
+ *   카메라·갈림길 '잠시 후' 같은 안전 직결 고우선순위 안내만 통과시킨다.
  */
 
 import { haversineMeters } from './geo';
@@ -9,10 +14,30 @@ import type { GeoPoint, StopLane } from '../types';
 
 const VOICE_STORAGE_KEY = 'manibus.navVoice';
 
-export type VoiceStage = '1km' | '500' | '300' | 'soon';
+export type VoiceStage = '1km' | '300' | 'soon';
 
-/** 갈림길·IC·분기점·진출입 램프 1km 전 안내 상한 거리 (m) */
+/** 갈림길·IC·분기점·진출입 램프 1km 전 안내 구간 (m) */
+export const FORK_ANNOUNCE_MIN_M = 550;
 export const FORK_ANNOUNCE_MAX_M = 1100;
+/** 갈림길 '잠시 후' 안내 상한 거리 (m) */
+export const FORK_SOON_MAX_M = 180;
+/** 일반 회전·정류장·단속카메라 300m 전 안내 구간 (m) */
+export const STAGE_300_MIN_M = 180;
+export const STAGE_300_MAX_M = 380;
+/** 일반 회전·정류장·단속카메라 '잠시 후' 안내 상한 거리 (m) */
+export const SOON_MAX_M = 120;
+
+/** 직전 발화 후 최소 음성 간격 (ms) */
+export const MIN_VOICE_GAP_MS = 6000;
+
+/** 우선순위: 높을수록 중요. 0=시작 멘트, 1=정류장·교행, 2=회전·갈림길 1km, 3=안전 직결(카메라·갈림길 잠시 후·종점 도착) */
+export const VOICE_PRIORITY_START = 0;
+export const VOICE_PRIORITY_NORMAL = 1;
+export const VOICE_PRIORITY_HIGH = 2;
+export const VOICE_PRIORITY_SAFETY = 3;
+
+/** 음성 안내 종류 */
+export type VoiceKind = 'camera' | 'fork' | 'turn' | 'stop' | 'oncoming' | 'arrival' | 'start';
 
 /** 정류장 차로 낱말 (음성용) — null 이면 차로 안내 없음 */
 export function stopLaneWord(lane: StopLane | null | undefined): string | null {
@@ -22,27 +47,34 @@ export function stopLaneWord(lane: StopLane | null | undefined): string | null {
 }
 
 /**
- * 거리 구간 (직선거리, m)
- * - 500m 전: 350m < d <= 550m
- * - 300m 전: 160m < d <= 350m
- * - 잠시 후 : d <= 150m
- * - fork=true(갈림길·IC·분기점·진출입 램프)만 1km 전 추가: 550m < d <= 1,100m
- * ※ 일반 교차로 회전은 500m부터, 갈림길·램프는 1km → 500m → 300m → 잠시 후 4단계.
+ * 거리 구간 (m) — 2단계.
+ * - fork=true(갈림길·IC·분기점·진출입 램프): 550m <= d <= 1,100m → '1km', d <= 180m → 'soon'
+ * - 일반 회전·정류장·단속카메라: 180m <= d <= 380m → '300', d <= 120m → 'soon'
+ * 그 밖의 거리(1km 전 이전, 1km와 300m 사이, 300m와 잠시 후 사이)는 null.
  */
 export function stageForDistance(distanceM: number, fork = false): VoiceStage | null {
   if (!Number.isFinite(distanceM) || distanceM < 0) return null;
-  if (distanceM <= 150) return 'soon';
-  if (distanceM > 160 && distanceM <= 350) return '300';
-  if (distanceM > 350 && distanceM <= 550) return '500';
-  if (fork && distanceM > 550 && distanceM <= FORK_ANNOUNCE_MAX_M) return '1km';
+  if (fork) {
+    if (distanceM <= FORK_SOON_MAX_M) return 'soon';
+    if (distanceM >= FORK_ANNOUNCE_MIN_M && distanceM <= FORK_ANNOUNCE_MAX_M) return '1km';
+    return null;
+  }
+  if (distanceM <= SOON_MAX_M) return 'soon';
+  if (distanceM >= STAGE_300_MIN_M && distanceM <= STAGE_300_MAX_M) return '300';
   return null;
 }
 
+/** 거리 단계별 짧은 앞말 — "1킬로 전" / "300미터 전" / "잠시 후" */
+export function stagePrefix(stage: VoiceStage): string {
+  if (stage === '1km') return '1킬로 전';
+  if (stage === '300') return '300미터 전';
+  return '잠시 후';
+}
+
 /**
- * 3단계 안내 멘트.
- * - 실정차 정류장: "{이름} 500미터 전입니다." / "300미터 전입니다." / "잠시 후 {이름} 정류장입니다."
- *   lane 이 center/curb 이면 차로를 덧붙인다:
- *   "{이름}, 중앙차선 500미터 전입니다." / "잠시 후 {이름}, 가변차선 정류장입니다."
+ * 2단계 안내 멘트.
+ * - 실정차 정류장: "300미터 전, 논현역 중앙차선." / "잠시 후, 논현역 중앙차선."
+ *   차로가 확인되지 않은 정류장은 "300미터 전, 계산역." / "잠시 후, 계산역."
  * - 미정차·경유 지점용 waypoint 문구는 과거 문자열 호환용으로만 남겨 둔다.
  *   실시간 내비(planStopVoice)는 미정차·경유 구간을 아예 안내하지 않는다.
  */
@@ -52,31 +84,12 @@ export function stageAnnouncement(
   stage: VoiceStage,
   lane?: StopLane | null,
 ): string {
-  const laneWord = kind === 'stop' ? stopLaneWord(lane) : null;
-  if (stage === '500') {
-    return laneWord ? `${name}, ${laneWord} 500미터 전입니다.` : `${name} 500미터 전입니다.`;
-  }
-  if (stage === '300') {
-    return laneWord ? `${name}, ${laneWord} 300미터 전입니다.` : `${name} 300미터 전입니다.`;
-  }
   if (kind === 'stop') {
-    return laneWord
-      ? `잠시 후 ${name}, ${laneWord} 정류장입니다.`
-      : `잠시 후 ${name} 정류장입니다.`;
+    const laneWord = stopLaneWord(lane);
+    return `${stagePrefix(stage)}, ${name}${laneWord ? ` ${laneWord}` : ''}.`;
   }
-  return `잠시 후 ${name} 구간을 통과합니다.`;
-}
-
-/** 다음 정류장 안내 멘트 — 차로가 확인된 정류장이면 차로를 덧붙인다 */
-export function nextStopAnnouncement(
-  name: string,
-  lane?: StopLane | null,
-): string {
-  const base = cleanStopName(name);
-  const laneWord = stopLaneWord(lane);
-  return laneWord
-    ? `다음 정류장은 ${base}, ${laneWord}입니다.`
-    : `다음 정류장은 ${base}입니다.`;
+  if (stage === 'soon') return `잠시 후 ${name} 구간을 통과합니다.`;
+  return `${stagePrefix(stage)} ${name}입니다.`;
 }
 
 /** 실시간 내비 음성 안내에 쓰는 노드 한 개 (실정차 + 미정차·경유 노드 포함) */
@@ -98,19 +111,16 @@ export function isVoiceStop(stop: NavVoiceStop): boolean {
 
 /** 실시간 내비 정류장 음성 안내 중복 방지 기록 */
 export interface StopVoiceLog {
-  /** 마지막으로 "다음 정류장은 …"을 읽은 실정차 정류장 인덱스 */
-  nextAnnouncedActual: number | null;
-  /** 노드별로 이미 읽은 단계 (500 / 300 / soon) */
+  /** 노드별로 이미 읽은 단계 ('300' / 'soon') */
   stages: Map<number, Set<VoiceStage>>;
   /** 노드별 직전 직선거리(m) — 가까워질 때만 발화하기 위한 기록 */
   lastDist: Map<number, number>;
-  /** '잠시 후'/도착을 안내한 실정차 정류장 인덱스 */
+  /** '잠시 후'를 안내한 실정차 정류장 인덱스 */
   arrived: Set<number>;
 }
 
 export function createStopVoiceLog(): StopVoiceLog {
   return {
-    nextAnnouncedActual: null,
     stages: new Map<number, Set<VoiceStage>>(),
     lastDist: new Map<number, number>(),
     arrived: new Set<number>(),
@@ -121,24 +131,20 @@ export interface StopVoicePlanInput {
   position: GeoPoint;
   /** 현재 기준 실정차 정류장 인덱스 (실정차 목록 기준) */
   anchorActual: number;
-  /** 다음 실정차 정류장 인덱스 (실정차 목록 기준). 없으면 null */
-  nextIndex: number | null;
 }
 
 export interface StopVoicePlan {
-  /** 3단계 거리 안내 멘트 — 실정차 정류장만 */
+  /** 2단계 거리 안내 멘트 — 실정차 정류장만 */
   stageMessages: string[];
-  /** "다음 정류장은 …" 멘트 — 실정차 정류장 기준 */
-  nextMessage: string | null;
-  /** 이번 틱에 '잠시 후' 단계로 도착 처리된 실정차 정류장이 있는지 */
+  /** 이번 틱에 '잠시 후' 단계(도착 처리)에 닿은 실정차 정류장이 있는지 */
   arrivedNow: boolean;
 }
 
 /**
  * 실시간 내비 정류장 음성 안내 한 틱 계산 (순수 함수).
  * - 미정차(경유)·가상 노드(`isPassThrough === true` 또는 `isStop === false`)는
- *   500m · 300m · 잠시 후 안내를 모두 건너뛴다(거리 기록도 하지 않는다).
- * - "다음 정류장" 안내 타깃은 실정차 정류장 목록에서만 고른다.
+ *   300m · 잠시 후 안내를 모두 건너뛴다(거리 기록도 하지 않는다).
+ * - 별도의 "다음 정류장은 …" 멘트는 두지 않는다(출발 직후 중복 안내 방지).
  */
 export function planStopVoice(
   stops: NavVoiceStop[],
@@ -180,21 +186,7 @@ export function planStopVoice(
     );
   });
 
-  let nextMessage: string | null = null;
-  const nextIndex = input.nextIndex;
-  if (
-    nextIndex !== null &&
-    nextIndex >= 0 &&
-    nextIndex < actualStops.length &&
-    log.nextAnnouncedActual !== nextIndex &&
-    !log.arrived.has(nextIndex)
-  ) {
-    log.nextAnnouncedActual = nextIndex;
-    const nextStop = actualStops[nextIndex];
-    nextMessage = nextStopAnnouncement(nextStop.name, nextStop.lane ?? null);
-  }
-
-  return { stageMessages, nextMessage, arrivedNow };
+  return { stageMessages, arrivedNow };
 }
 
 /** 정류장·지점 이름에서 "(미정차)"·"(가상)" 꼬리말을 뗀 표시 이름 */
@@ -205,6 +197,106 @@ export function cleanVoiceName(name: string): string {
 /** 음성 안내용 정류장 이름 — "(미정차)"·"(가상)"에 더해 중앙차로 꼬리말 "(중)"도 뗀다 */
 export function cleanStopName(name: string): string {
   return cleanVoiceName(name).replace(/\s*\(중\)\s*$/, '');
+}
+
+/** 안내 종류·단계별 우선순위 — 높을수록 중요 */
+export function voicePriority(kind: VoiceKind, stage?: VoiceStage | null): number {
+  if (kind === 'start') return VOICE_PRIORITY_START;
+  if (kind === 'camera') return VOICE_PRIORITY_SAFETY;
+  if (kind === 'fork' && stage === 'soon') return VOICE_PRIORITY_SAFETY;
+  if (kind === 'arrival') return VOICE_PRIORITY_SAFETY;
+  if (kind === 'stop' || kind === 'oncoming') return VOICE_PRIORITY_NORMAL;
+  // 일반 회전(300m·잠시 후), 갈림길 1km
+  return VOICE_PRIORITY_HIGH;
+}
+
+/** 6초 쿨다운 중에도 통과하는 안전 직결 고우선순위 안내인가 */
+export function voiceBypassesCooldown(kind: VoiceKind, stage?: VoiceStage | null): boolean {
+  if (kind === 'camera') return true;
+  if (kind === 'fork' && stage === 'soon') return true;
+  if (kind === 'arrival') return true;
+  return false;
+}
+
+/** 음성으로 읽을 후보 한 개 */
+export interface VoiceUtterance {
+  kind: VoiceKind;
+  stage?: VoiceStage | null;
+  text: string;
+  priority: number;
+  /** true 이면 6초 쿨다운 중에도 통과 (카메라·갈림길 잠시 후·종점 도착) */
+  bypass: boolean;
+}
+
+/** 종류·단계에서 우선순위와 쿨다운 통과 여부를 채운 후보를 만든다 */
+export function voiceUtterance(
+  kind: VoiceKind,
+  text: string,
+  stage: VoiceStage | null = null,
+): VoiceUtterance {
+  return {
+    kind,
+    stage,
+    text,
+    priority: voicePriority(kind, stage),
+    bypass: voiceBypassesCooldown(kind, stage),
+  };
+}
+
+/** 6초 쿨다운 상태 — 마지막으로 실제 발화한 시각과 그때의 최고 우선순위 */
+export interface VoiceCooldownState {
+  /** 마지막 발화 시각(ms). 0 이면 아직 발화 없음 */
+  lastSpokenAt: number;
+  /** 마지막 발화의 최고 우선순위. 없으면 -1 */
+  lastPriority: number;
+}
+
+export function createVoiceCooldownState(): VoiceCooldownState {
+  return { lastSpokenAt: 0, lastPriority: -1 };
+}
+
+export interface VoiceQueueResult {
+  /** 이번 틱에 실제로 읽을 후보 */
+  speak: VoiceUtterance[];
+  /** 쿨다운으로 건너뛴 후보(지연하지 않고 버린다) */
+  skipped: VoiceUtterance[];
+}
+
+/**
+ * 6초 쿨다운 필터 (순수 함수).
+ * - 직전 발화 시각으로부터 MIN_VOICE_GAP_MS(6초) 이내에는:
+ *   · 같은 우선순위 이하(priority <= 직전 발화 우선순위) 안내를 건너뛴다 — 쌓아 두지 않고 버린다.
+ *   · 단, bypass 안내(카메라·갈림길 잠시 후·종점 도착)는 쿨다운 중에도 통과한다.
+ * - 쿨다운 밖이거나 아직 발화가 없으면 첫 후보는 통과하고, 통과할 때마다 시각·우선순위를 갱신한다.
+ * - 한 틱에 여러 후보가 있어도 통과한 첫 후보의 시각으로 쿨다운이 시작되므로,
+ *   같은 틱의 뒤 후보는 더 높은 우선순위이거나 bypass 일 때만 함께 읽힌다.
+ */
+export function filterVoiceQueue(
+  items: VoiceUtterance[],
+  state: VoiceCooldownState,
+  now: number,
+): VoiceQueueResult {
+  const speak: VoiceUtterance[] = [];
+  const skipped: VoiceUtterance[] = [];
+  let lastAt = state.lastSpokenAt;
+  let lastPrio = state.lastPriority;
+  items.forEach((item) => {
+    const inCooldown = lastAt > 0 && now - lastAt < MIN_VOICE_GAP_MS;
+    if (!inCooldown) {
+      speak.push(item);
+      lastAt = now;
+      lastPrio = item.priority;
+      return;
+    }
+    if (item.bypass === true || item.priority > lastPrio) {
+      speak.push(item);
+      lastAt = now;
+      if (item.priority > lastPrio) lastPrio = item.priority;
+    } else {
+      skipped.push(item);
+    }
+  });
+  return { speak, skipped };
 }
 
 export function isSpeechSupported(): boolean {

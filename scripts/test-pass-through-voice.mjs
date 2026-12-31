@@ -86,25 +86,23 @@ const syn = [
     });
     const atLast = currentIndex === actual.length - 1 && nearest <= ARRIVE_M;
     const nextIndex = atLast ? null : nearest <= ARRIVE_M ? currentIndex + 1 : currentIndex;
-    const plan = planStopVoice(syn, { position: pos, anchorActual: currentIndex, nextIndex }, log);
-    if (plan.nextMessage) messages.push(plan.nextMessage);
+    const plan = planStopVoice(syn, { position: pos, anchorActual: currentIndex }, log);
     messages.push(...plan.stageMessages);
     if (i === 0) {
-      check('2-1 정류장 A(중앙차선) 150m 이내 → "잠시 후" 안내', plan.stageMessages.some((m) => m === '잠시 후 정류장A, 중앙차선 정류장입니다.'), plan.stageMessages.join(' / '));
-      check('2-2 다음 정류장 안내는 실정차 정류장 B(가변차선)', plan.nextMessage === '다음 정류장은 정류장B, 가변차선입니다.', plan.nextMessage || '');
+      check('2-1 정류장 A(중앙차선) 120m 이내 → "잠시 후, 정류장A 중앙차선." 안내', plan.stageMessages.some((m) => m === '잠시 후, 정류장A 중앙차선.'), plan.stageMessages.join(' / '));
+      check('2-2 "다음 정류장은 …" 별도 멘트 없음(planStopVoice 는 stageMessages 만 반환)', Object.keys(plan).sort().join(',') === 'arrivedNow,stageMessages' && plan.nextMessage === undefined, Object.keys(plan).join(','));
     }
     void dA;
   }
   check(
-    '2-3 미정차 구간(P1·P2)은 500m·300m·잠시 후·다음 정류장·도착 음성 없음',
+    '2-3 미정차 구간(P1·P2)은 300m·잠시 후·도착 음성 없음',
     messages.every((m) => !/미정차|구간을 통과/.test(m)),
     messages.join(' | '),
   );
   check(
-    '2-4 실정차 정류장 B 3단계 안내 모두 발화 (500m·300m·잠시 후)',
-    messages.includes('정류장B, 가변차선 500미터 전입니다.') &&
-      messages.includes('정류장B, 가변차선 300미터 전입니다.') &&
-      messages.includes('잠시 후 정류장B, 가변차선 정류장입니다.'),
+    '2-4 실정차 정류장 B 2단계 안내 모두 발화 (300m → 잠시 후)',
+    messages.includes('300미터 전, 정류장B 가변차선.') &&
+      messages.includes('잠시 후, 정류장B 가변차선.'),
     messages.filter((m) => m.includes('정류장B')).join(' | '),
   );
   check(
@@ -113,8 +111,8 @@ const syn = [
     messages.join(' | '),
   );
   check(
-    '2-6 전체 발화 = A 잠시 후 1 + 다음 정류장 B 1 + B 3단계 3 = 5개',
-    messages.length === 5,
+    '2-6 전체 발화 = A 잠시 후 1 + B 2단계 2 = 3개 (500m·다음 정류장 멘트 없음)',
+    messages.length === 3,
     `${messages.length}: ${messages.join(' | ')}`,
   );
 }
@@ -153,8 +151,7 @@ const syn = [
       });
       const atLast = currentIndex === actual.length - 1 && nearest <= ARRIVE_M;
       const nextIndex = atLast ? null : nearest <= ARRIVE_M ? currentIndex + 1 : currentIndex;
-      const plan = planStopVoice(voiceStops, { position: pos, anchorActual: currentIndex, nextIndex }, log);
-      if (plan.nextMessage) messages.push(plan.nextMessage);
+      const plan = planStopVoice(voiceStops, { position: pos, anchorActual: currentIndex }, log);
       messages.push(...plan.stageMessages);
     }
   }
@@ -166,41 +163,34 @@ const syn = [
     passNameHits.slice(0, 5).join(' | ') || `전체 ${messages.length}건`,
   );
 
-  const stageNames = new Set();
-  const nextNames = new Set();
+  const stage300Names = new Set();
+  const soonNames = new Set();
   messages.forEach((m) => {
-    const nextM = m.match(/^다음 정류장은 (.+?)(?:, (?:중앙차선|가변차선))?입니다\.$/);
-    if (nextM) { nextNames.add(nextM[1]); return; }
-    const st = m.match(/^잠시 후 (.+?)(?:, (?:중앙차선|가변차선))? 정류장입니다\.$/);
-    if (st) { stageNames.add(st[1]); return; }
-    const d500 = m.match(/^(.+?)(?:, (?:중앙차선|가변차선))? (?:500|300)미터 전입니다\.$/);
-    if (d500) stageNames.add(d500[1]);
+    const st300 = m.match(/^300미터 전, (.+?)(?: (?:중앙차선|가변차선))?\.$/);
+    if (st300) { stage300Names.add(st300[1]); return; }
+    const stSoon = m.match(/^잠시 후, (.+?)(?: (?:중앙차선|가변차선))?\.$/);
+    if (stSoon) soonNames.add(stSoon[1]);
   });
-  const unknownStage = [...stageNames].filter((n) => !realNames.has(n));
-  const unknownNext = [...nextNames].filter((n) => !realNames.has(n));
+  const unknownStage = [...stage300Names, ...soonNames].filter((n) => !realNames.has(n));
   check(
     '3-2 발화된 정류장 이름은 전부 실정차 정류장(21곳)',
-    unknownStage.length === 0 && unknownNext.length === 0 && actual.length === 21,
-    `stage=${stageNames.size} next=${nextNames.size} unknown=${[...unknownStage, ...unknownNext].join(',') || 'none'}`,
+    unknownStage.length === 0 && actual.length === 21,
+    `300=${stage300Names.size} soon=${soonNames.size} unknown=${unknownStage.join(',') || 'none'}`,
   );
   check(
-    '3-3 실정차 21곳 모두 500m·300m·잠시 후 3단계 안내 완료',
-    stageNames.size === 21 &&
-      actual.every((s) => {
-        const base = cleanStopName(s.name).replace(/\s*\(중\)\s*$/, '');
-        return messages.some((m) => m.startsWith(`잠시 후 ${base}`) && m.includes('정류장입니다.'));
-      }),
-    [...realNames].filter((n) => ![...stageNames].some((x) => n.replace(/\s*\(중\)\s*$/, '') === x)).join(', ') || 'all',
+    '3-3 실정차 21곳 모두 "잠시 후" 안내 완료 · 출발지 제외 20곳 "300미터 전" 안내',
+    soonNames.size === 21 && stage300Names.size === 20 && messages.every((m) => /^(300미터 전|잠시 후), .+\.$/.test(m)) && messages.every((m) => !/500/.test(m)),
+    `300=${stage300Names.size} soon=${soonNames.size} total=${messages.length}`,
   );
   check(
-    '3-4 "다음 정류장" 안내는 실정차 정류장만 대상 (21곳 중 20곳 = 출발지 제외)',
-    nextNames.size === 20,
-    `next=${nextNames.size}`,
+    '3-4 "다음 정류장은 …" 멘트 0건 (중복 안내 제거)',
+    messages.every((m) => !m.includes('다음 정류장은')),
+    `${messages.length}건`,
   );
   const laneKept =
-    messages.some((m) => /, 중앙차선 (?:500|300)미터 전입니다\.$/.test(m) || /^잠시 후 .+, 중앙차선 정류장입니다\.$/.test(m)) &&
-    messages.some((m) => /, 가변차선 (?:500|300)미터 전입니다\.$/.test(m) || /^잠시 후 .+, 가변차선 정류장입니다\.$/.test(m));
-  check('3-5 실정차 정류장 중앙차선/가변차선 괄호 음성 유지', laneKept);
+    messages.some((m) => /^300미터 전, .+,? ?(?:중앙차선|가변차선)\.$/.test(m) || /^300미터 전, .+ (?:중앙차선|가변차선)\.$/.test(m)) &&
+    messages.some((m) => /^잠시 후, .+ (?:중앙차선|가변차선)\.$/.test(m));
+  check('3-5 실정차 정류장 중앙차선/가변차선 음성 유지', laneKept, messages.filter((m) => /(중앙차선|가변차선)/.test(m)).slice(0, 3).join(' | '));
   check(
     '3-6 모든 멘트 중복 없음',
     new Set(messages).size === messages.length,
@@ -218,13 +208,21 @@ try {
       /if \(allStops\[ai\] && isVoiceStop\(allStops\[ai\]\)\) actualNodeIndexes\.push\(ai\);|if \(isVoiceStop\(allStops\[ai\]\)\) actualNodeIndexes\.push\(ai\);/.test(html),
   );
   check(
-    '4-2 미니앱 내비 음성에서 waypoint 통과 안내 호출 제거',
-    !/stageAnnouncement\(nm, 'waypoint', stage\)/.test(html) && /stageAnnouncement\(nm, 'stop', stage, getStopLane/.test(html),
+    '4-2 미니앱 내비 음성에서 waypoint 통과 안내 호출 제거 · 2단계 정류장 멘트',
+    !/stageAnnouncement\(nm, 'waypoint', stage\)/.test(html) && /stageAnnouncement\(nm, 'stop', stage, getStopLane/.test(html) &&
+      /return stagePrefix\(stage\) \+ ', ' \+ name \+ \(laneWord \? ' ' \+ laneWord : ''\) \+ '\.';/.test(html),
+  );
+  check(
+    '4-2b 미니앱에서 "다음 정류장은" 별도 멘트·nextMessage 제거',
+    !/nextStopAnnouncement/.test(html) && !/nextMessage/.test(html) && !/nextAnnouncedActual/.test(html),
   );
   check(
     '4-3 미니앱 턴바이트턴·단속카메라·화면 미정차 칸·상하행 전환 로직 유지',
     /function collectGuideTriggers\(/.test(html) &&
-      /guideQueue/.test(html) &&
+      /var items = \[\];/.test(html) &&
+      /if \(gk === 0\)/.test(html) === false &&
+      /voiceItem\(gk, gtrig\[gt\]\.text, gtrig\[gt\]\.stage\)/.test(html) &&
+      /filterVoiceQueue\(items, \{ lastSpokenAt: log\.lastSpokenAt, lastPriority: log\.lastPriority \}, nowMs\)/.test(html) &&
       /nonStopCount/.test(html) &&
       /nav-dir-seg/.test(html) &&
       /class: 'tag tag-neutral', text: isVirtual \? '가상' : '미정차'/.test(html),

@@ -139,8 +139,8 @@ const baseQuery = {
     `${ONCOMING_MIN_M}~${ONCOMING_MAX_M}`,
   );
   check(
-    '1-4 음성 멘트: "전방 약 1킬로미터, 반대편에서 4560호 홍길동 기사님이 마주 옵니다."',
-    res && oncomingVoiceText(res) === '전방 약 1킬로미터, 반대편에서 4560호 홍길동 기사님이 마주 옵니다.',
+    '1-4 같은 노선 음성 멘트(간결): "전방 1킬로, 반대편 4560호 홍길동 기사님."',
+    res && oncomingVoiceText(res) === '전방 1킬로, 반대편 4560호 홍길동 기사님.',
     res ? oncomingVoiceText(res) : '',
   );
   check(
@@ -154,7 +154,7 @@ const baseQuery = {
   check(
     '1-6 기사님 중복 없음 (이미 "기사님"이면 그대로)',
     oncomingVoiceText({ car: '4560호', driver: '홍길동 기사님' }) ===
-      '전방 약 1킬로미터, 반대편에서 4560호 홍길동 기사님이 마주 옵니다.',
+      '전방 1킬로, 반대편 4560호 홍길동 기사님.',
     oncomingVoiceText({ car: '4560호', driver: '홍길동 기사님' }),
   );
   check(
@@ -238,7 +238,7 @@ const baseQuery = {
   const first = buildOncomingAnnouncement(res, dayKey, announced);
   check(
     '1-18 첫 감지 시 안내 1회 (키 = 날짜|차량번호|회차)',
-    first !== null && first.text.includes('4560호 홍길동 기사님이 마주 옵니다.') &&
+    first !== null && first.text === '전방 1킬로, 반대편 4560호 홍길동 기사님.' &&
       first.key === `${dayKey}|4560|${oncomingTripKey(aheadBus)}`,
     first ? first.key : 'null',
   );
@@ -271,6 +271,56 @@ const baseQuery = {
   check('1-24 교행 토글 기본 ON · localStorage 저장', def === true && afterOff === false && afterOn === true, `${def}/${afterOff}/${afterOn}`);
 }
 
+// ── 1b. 전 노선 교행 감지: 다른 노선(9500 운행 중 1500번) + 같은 방향 타 노선 제외 ──
+{
+  const myGroups = (otherBuses, otherDir = 'down') => ([
+    { route: '9500번', upStops, downStops, buses: [] },
+    { route: '1500번', upStops, downStops, buses: otherBuses },
+  ]);
+  // 다른 노선(1500번) 마주 오는 차량: down 방향(북→남) legFrac 0.3 → 37.507 (약 778m 앞), 내 상행(남→북)과 dot ≈ -1
+  const otherOpposite = makeBus({ direction: 'down', legFrac: 0.3 });
+  const qCross = { route: '9500번', direction: 'up', position: myPos, routes: myGroups([otherOpposite]), myPolyline: testPolyline, myName: '송준석', myCar: '4559호' };
+  const rOpp = findOncomingBus(qCross);
+  check(
+    '1b-1 9500번 운행 중 다른 노선 1500번 마주 오는 차량 감지 (노선번호 포함)',
+    rOpp !== null && rOpp.route === '1500번' && rOpp.sameRoute === false && rOpp.car === '4560호' && rOpp.driver === '홍길동' &&
+      rOpp.distanceM > 700 && rOpp.distanceM <= 900 && rOpp.aheadM > 0,
+    rOpp ? `${rOpp.route} ${rOpp.car} ${rOpp.driver} d=${Math.round(rOpp.distanceM)}m ahead=${Math.round(rOpp.aheadM)}m` : 'null',
+  );
+  check(
+    '1b-2 다른 노선 음성 멘트: \"전방 1킬로, 1500번 4560호 홍길동 기사님.\"',
+    rOpp && oncomingVoiceText(rOpp) === '전방 1킬로, 1500번 4560호 홍길동 기사님.',
+    rOpp ? oncomingVoiceText(rOpp) : '',
+  );
+  check(
+    '1b-3 다른 노선 인라인 칩: \"🤝 전방 약 0.8km · 1500번 4560호 홍길동 기사님\"',
+    rOpp && oncomingChipText(rOpp) === '🤝 전방 약 0.8km · 1500번 4560호 홍길동 기사님',
+    rOpp ? oncomingChipText(rOpp) : '',
+  );
+  // 같은 노선 그룹만 넘기면(전 노선 확장 전) 1500번은 잡히지 않는다 → 전 노선 검색이 필요함을 확인
+  const onlyMine = findOncomingBus({ route: '9500번', direction: 'up', position: myPos, routes: [myGroups([otherOpposite])[0]], myPolyline: testPolyline, myName: '송준석', myCar: '4559호' });
+  check('1b-4 내 노선(9500번) 그룹만 검색하면 1500번 차량은 누락 (전 노선 검색 필요)', onlyMine === null, onlyMine ? `${onlyMine.route} ${onlyMine.car}` : 'null');
+
+  // 타 노선 같은 방향 나란히 가는 차량: 1500번 up 방향(남→북) legFrac 0.7 → 37.507 앞쪽이지만 내 상행과 같은 방향(dot ≈ +1) → 제외
+  const otherSameDir = makeBus({ car: '4602호', driver: '같은방향', direction: 'up', legFrac: 0.7 });
+  const rSame = findOncomingBus({ ...qCross, routes: myGroups([otherSameDir], 'up') });
+  check('1b-5 타 노선 같은 방향 나란히 가는 차량은 방향 벡터(dot ≥ 0.2)로 제외', rSame === null, rSame ? `${rSame.route} ${rSame.car} ${rSame.driver}` : 'null');
+  // 같은 기하라도 내가 하행(북→남)이면 1500번 up(남→북) 차량이 마주 오는 차량 → 감지
+  const qDown = { route: '9500번', direction: 'down', position: { lat: 37.51, lng: 127.0 }, routes: [
+    { route: '9500번', upStops, downStops, buses: [] },
+    { route: '1500번', upStops, downStops, buses: [makeBus({ direction: 'up', legFrac: 0.3 })] },
+  ], myPolyline: [[37.51, 127.0], [37.505, 127.0], [37.5, 127.0]], myName: '송준석', myCar: '4559호' };
+  const rDown = findOncomingBus(qDown);
+  check('1b-6 내가 하행이면 타 노선 상행(마주 오는) 차량 감지', rDown !== null && rDown.route === '1500번' && rDown.sameRoute === false, rDown ? `${rDown.route} ${rDown.car} d=${Math.round(rDown.distanceM)}m` : 'null');
+
+  // 타 노선이라도 내 차량(본인 이름·차량번호)은 제외
+  const rOwn = findOncomingBus({ ...qCross, routes: myGroups([makeBus({ direction: 'down', legFrac: 0.3, driver: '송준석' })]) });
+  check('1b-7 타 노선이라도 본인 이름·차량번호는 제외', rOwn === null);
+  // 타 노선이라도 이미 지나간 뒤쪽 차량은 제외
+  const behindCross = findOncomingBus({ ...qCross, position: { lat: 37.505, lng: 127.0 }, routes: myGroups([makeBus({ direction: 'down', legFrac: 0.9 })]) });
+  check('1b-8 타 노선이라도 내 진행 방향 뒤쪽(이미 지나간) 차량은 제외', behindCross === null);
+}
+
 // ── 2. 4개 노선 실제 배차표·경로 데이터 교행 감지·음성 멘트 ─────────
 function polyLength(poly) {
   let sum = 0;
@@ -296,7 +346,7 @@ function polyPointAt(poly, dist) {
 }
 
 const ROUTE_LIST = ['9500번', '1000번', '1400번', '1500번'];
-const VOICE_RE = /^전방 약 1킬로미터, 반대편에서 \d+호 .+ 기사님이 마주 옵니다\.$/;
+const VOICE_RE = /^전방 1킬로, 반대편 \d+호 [가-힣]+ 기사님\.$/;
 
 function findRealScenario(routeName, meDir) {
   const r = ROUTES[routeName];
@@ -386,6 +436,63 @@ check(
   ROUTE_LIST.map((n) => `${n}:${ROUTES[n].upStops.length}/${ROUTES[n].downStops.length}`).join(' '),
 );
 
+// ── 2b. 실제 데이터: 9500번 운행 중 1500번(다른 노선) 교행 감지 + 같은 방향 타 노선 제외 ──
+{
+  const day = SEED_DISPATCH.dates.find((d) => d.key === dayKey);
+  const nav9500Up = JSON.parse(readFileSync(path.join(root, 'public', 'routes-nav', '9500-up.json'), 'utf8'));
+  const poly = nav9500Up.polyline;
+  const mm = 5 * 60 + 20; // 2026-12-31 05:20 — 9500번 상행·1500번 교행 시나리오
+  const groups = ROUTE_LIST.map((rn) => ({
+    route: rn,
+    upStops: ROUTES[rn].upStops,
+    downStops: ROUTES[rn].downStops,
+    buses: collectActiveBuses(collectRouteTrips(day, rn), mm, ROUTES[rn].upStops, ROUTES[rn].downStops, []),
+  }));
+  const g1500 = groups.find((g) => g.route === '1500번');
+  let scenario = null;
+  for (const bus of g1500.buses) {
+    const st = bus.direction === 'up' ? g1500.upStops : g1500.downStops;
+    const point = pointAlongStops(st, bus.legFrac);
+    if (!point) continue;
+    const snap = snapToPolyline(poly, point);
+    if (!snap || snap.offsetM > 300 || snap.distanceM < 600) continue;
+    scenario = { bus, snap };
+    break;
+  }
+  check('2b-1 2026-12-31 05:20 실제 1500번 운행 차량이 9500번 상행 경로 300m 이내에 있음', scenario !== null, scenario ? `${scenario.bus.car} ${scenario.bus.driver} offset=${Math.round(scenario.snap.offsetM)}m` : 'none');
+  if (scenario) {
+    const myPos = polyPointAt(poly, scenario.snap.distanceM - 500);
+    const res = findOncomingBus({ route: '9500번', direction: 'up', position: myPos, routes: groups, myPolyline: poly, myName: '테스트기사', myCar: '' });
+    const other1500 = res && res.route === '1500번';
+    check(
+      '2b-2 9500번 운행 중 1500번 교행 감지 (다른 노선 · sameRoute=false)',
+      Boolean(other1500) && res.sameRoute === false && res.distanceM > 50 && res.distanceM <= 1100 && res.aheadM > 0,
+      res ? `${res.route} ${res.car} ${res.driver} d=${Math.round(res.distanceM)}m ahead=${Math.round(res.aheadM)}m dir=${res.direction}` : 'null',
+    );
+    check(
+      '2b-3 1500번 교행 멘트: "전방 1킬로, 1500번 ○○○○호 ○○○ 기사님."',
+      Boolean(other1500) && new RegExp(`^전방 1킬로, 1500번 \\d+호 .+ 기사님\\.$`).test(oncomingVoiceText(res)) &&
+        oncomingVoiceText(res) === `전방 1킬로, 1500번 ${res.car} ${res.driver} 기사님.` && !oncomingVoiceText(res).includes('반대편'),
+      res ? oncomingVoiceText(res) : '',
+    );
+    check(
+      '2b-4 1500번 교행 칩: "🤝 전방 약 N.Nkm · 1500번 ○○○○호 ○○○ 기사님"',
+      Boolean(other1500) && new RegExp(`^🤝 전방 약 \\d+\\.\\d+km · 1500번 ${res.car} ${res.driver} 기사님$`).test(oncomingChipText(res)),
+      res ? oncomingChipText(res) : '',
+    );
+    // 같은 방향으로 나란히 달리는 타 노선 차량은 방향 벡터로 제외 — 1500번 차량의 진행 방향을 내 상행과 같은 북쪽(up)으로 바꾸면 사라진다
+    const sameDirGroups = groups.map((g) => g.route !== '1500번' ? g : {
+      ...g,
+      buses: g.buses.map((b) => ({ ...b, direction: 'up', legFrac: 1 - b.legFrac })),
+    });
+    const sameDirRes = findOncomingBus({ route: '9500번', direction: 'up', position: myPos, routes: sameDirGroups, myPolyline: poly, myName: '테스트기사', myCar: '' });
+    check('2b-5 타 노선 같은 방향 나란히 가는 차량은 제외 (방향 벡터 dot ≥ 0.2)', sameDirRes === null || sameDirRes.route !== '1500번' || sameDirRes.sameRoute === true, sameDirRes ? `${sameDirRes.route} ${sameDirRes.car}` : 'null');
+    // 내 노선 그룹만 넘기면 1500번은 잡히지 않는다
+    const mineOnly = findOncomingBus({ route: '9500번', direction: 'up', position: myPos, routes: [groups[0]], myPolyline: poly, myName: '테스트기사', myCar: '' });
+    check('2b-6 9500번 그룹만 검색하면 1500번 누락(전 노선 검색 효과 확인)', mineOnly === null || mineOnly.route === '9500번', mineOnly ? `${mineOnly.route} ${mineOnly.car}` : 'null');
+  }
+}
+
 // ── 3. 웹앱 UI · 우선순위 · 중복 방지 배선 (RoutePage.tsx) ──────────
 try {
   const page = readFileSync(path.join(root, 'src', 'pages', 'driver', 'RoutePage.tsx'), 'utf8');
@@ -393,18 +500,31 @@ try {
   check(
     '3-1 실시간 내비 중 · 교행 토글 ON일 때만 계산 (내비 꺼짐·토글 OFF 제외)',
     /if \(!oncomingOn \|\| progress\.mode !== 'gps' \|\| !progress\.position\) return null;/.test(page) &&
-      /findOncomingBus\(\{/.test(page) && /buses: activeBuses/.test(page),
+      /findOncomingBus\(\{/.test(page) && /routes: oncomingRouteGroups/.test(page),
   );
   check(
-    '3-2 음성 우선순위: 단속카메라 → 회전 → 교행 → 정류장',
-    /\n\s*\.\.\.cameraMessages,\n\s*\.\.\.turnMessages,\n\s*\.\.\.oncomingMessages,\n\s*\.\.\.stopMessages,/.test(page),
+    '3-1b 전 노선(9500·1000·1400·1500) 운행 중 차량 그룹을 만들어 교행 검색에 전달',
+    /ROUTE_NAMES\.map\(\(rn\) => \{/.test(page) &&
+      /collectActiveBuses\(tripsToday, nowMinutes, rd\.upStops, rd\.downStops, tripsPrev\)/.test(page) &&
+      /const oncomingRouteGroups = useMemo<OncomingRouteGroup\[\]>/.test(page) &&
+      /\n\s*route,\n\s*direction,\n\s*position: progress\.position,\n\s*routes: oncomingRouteGroups,/.test(page),
+  );
+  check(
+    '3-2 음성 우선순위: 단속카메라 → 회전 → 교행 → 정류장 (후보를 순서대로 모아 6초 쿨다운 필터)',
+    /guidance\.forEach\(\(t\) => \{\s*\n\s*const kind = t\.kind === 'camera' \? 'camera' : t\.fork \? 'fork' : 'turn';\s*\n\s*items\.push\(voiceUtterance\(kind, t\.text, t\.stage\)\);\s*\n\s*\}\);\s*\n\s*if \(oncomingNote\) items\.push\(voiceUtterance\('oncoming', oncomingNote\.text\)\);\s*\n\s*stopPlan\.stageMessages\.forEach\(\(text\) => items\.push\(voiceUtterance\('stop', text\)\)\);/.test(page) &&
+      /const \{ speak \} = filterVoiceQueue\(\s*\n?\s*items,\s*\n?\s*\{ lastSpokenAt: log\.lastSpokenAt, lastPriority: log\.lastPriority \},\s*\n?\s*nowMs,\s*\n?\s*\);/.test(page) &&
+      /log\.lastSpokenAt = nowMs;/.test(page) && /log\.lastPriority = spoken\.reduce/.test(page),
   );
   check(
     '3-3 교행 안내 중복 방지 Set (날짜|차량번호|회차) · 내비 시작·방향 전환 시 초기화',
     /oncoming: Set<string>/.test(page) && /oncoming: new Set<string>\(\)/.test(page) &&
       /buildOncomingAnnouncement\(oncomingBus, todayKeyStr, log\.oncoming\)/.test(page) &&
-      /if \(oncomingNote && queue\.includes\(oncomingNote\.text\)\) log\.oncoming\.add\(oncomingNote\.key\);/.test(page) &&
+      /if \(oncomingNote\) log\.oncoming\.add\(oncomingNote\.key\);/.test(page) &&
       /const resetVoiceLog = \(\) => \{\s*voiceRef\.current = emptyVoiceLog\(\);/.test(page),
+  );
+  check(
+    '3-3b 6초 쿨다운 상태(lastSpokenAt·lastPriority) 초기화·내비 시작 멘트 반영',
+    /lastSpokenAt: 0,\s*\n\s*lastPriority: -1,/.test(page) && /log\.lastSpokenAt = Date\.now\(\);/.test(page) && /voicePriority\('start'\)/.test(page) && /voiceUtterance\('arrival', arrivalText\)/.test(page),
   );
   check(
     '3-4 교행 토글 🤝 교행 추가 (기본 ON · localStorage 저장)',
@@ -421,6 +541,11 @@ try {
     '3-6 내비 카드 밖(정류장 안내) 토글 4칸 배치 CSS',
     /\.nav-toggle-row \{\s*display: grid;\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/.test(css),
   );
+  check(
+    '3-7 웹앱 음성 2단계·6초 쿨다운 (voice.ts) · 다음 정류장 중복 멘트 제거',
+    /export const MIN_VOICE_GAP_MS = 6000;/.test(readFileSync(path.join(root, 'src', 'lib', 'voice.ts'), 'utf-8')) &&
+      /planStopVoice\(voiceStops, \{ position, anchorActual \}, log\)/.test(page) && !/nextMessage/.test(page),
+  );
 } catch (e) {
   check('3-0 RoutePage.tsx 검사', false, String(e));
 }
@@ -429,27 +554,35 @@ try {
 try {
   const html = readFileSync(path.join(root, '..', 'mini-apps', 'manibus-app', 'index.html'), 'utf8');
   check(
-    '4-1 미니앱 교행 감지 함수 (배차표 추정 collectActiveBuses 재사용 · 4개 노선 공통 ROUTES[routeName])',
-    /function findOncomingBus\(activeBuses, direction, position, routeName, myNameStr, myCarStr\)/.test(html) &&
-      /var r = ROUTES\[routeName\];/.test(html) &&
-      /var activeBuses = collectActiveBuses\(/.test(html) &&
-      /var oncomingBus = currentOncomingBus\(activeBuses\);/.test(html) &&
-      /function currentOncomingBus\(activeBuses\)/.test(html),
+    '4-1 미니앱 교행 감지 함수 (전 노선 그룹 검색 · 4개 노선 공통 ROUTES 키 순회)',
+    /function findOncomingBus\(groups, direction, position, routeName, myNameStr, myCarStr\)/.test(html) &&
+      /var myGroup = null;/.test(html) &&
+      /var oncomingGroups = Object\.keys\(ROUTES\)\.map\(function\(rn\)/.test(html) &&
+      /var oncomingBus = currentOncomingBus\(oncomingGroups\);/.test(html) &&
+      /function currentOncomingBus\(groups\)/.test(html) &&
+      /return findOncomingBus\(groups, state\.routeDir, nav\.position, state\.selectedRoute, myName\(\), myCurrentCar\(\)\);/.test(html),
   );
   check(
-    '4-2 미니앱: 실시간 GPS 내비 중 · 교행 토글 ON일 때만 · 내 방향 기준 앞쪽만',
+    '4-2 미니앱: 실시간 GPS 내비 중 · 교행 토글 ON일 때만 · 전 노선 방향 벡터(dot < 0.2)로 마주 오는 차량만',
     /if \(!state\.navOncoming \|\| nav\.mode !== 'gps' \|\| !nav\.position\) return null;/.test(html) &&
+      /var ONCOMING_CROSS_MAX_DOT = 0\.2;/.test(html) &&
+      /if \(sameRoute && bus\.direction === direction\) return;/.test(html) &&
+      /var otherHeading = oncomingHeadingAlongStops\(otherStops, bus\.legFrac\);/.test(html) &&
+      /var dot = myHeading\[0\] \* otherHeading\[0\] \+ myHeading\[1\] \* otherHeading\[1\];/.test(html) &&
+      /if \(!\(dot < ONCOMING_CROSS_MAX_DOT\)\) return;/.test(html) &&
       /var aheadM = theirSnap\.distanceM - mySnap\.distanceM;\s*\n\s*if \(!\(aheadM > 0\)\) return;/.test(html) &&
-      /if \(bus\.direction === direction\) return;/.test(html) &&
       /if \(oncomingIsOwnBus\(bus, myNameStr, myCarStr\)\) return;/.test(html),
   );
   check(
-    '4-3 미니앱 음성 멘트·칩·우선순위·중복 방지(날짜|차량번호|회차)',
-    /'전방 약 1킬로미터, 반대편에서 ' \+ car \+ ' ' \+ who \+ ' 마주 옵니다\.'/.test(html) &&
-      /'🤝 전방 약 ' \+ km \+ 'km · ' \+ who/.test(html) &&
-      /guideQueue\.concat\(oncomingQueue, stopQueue\)\.slice\(0, 3\)/.test(html) &&
+    '4-3 미니앱 음성 멘트(같은 노선/다른 노선 노선번호 포함)·칩·우선순위·중복 방지(날짜|차량번호|회차)',
+    /if \(bus\.sameRoute === false\) \{/.test(html) &&
+      /return '전방 1킬로, ' \+ whoOther \+ '\.';/.test(html) &&
+      /return '전방 1킬로, 반대편 ' \+ who \+ '\.';/.test(html) &&
+      /if \(bus\.sameRoute === false && bus\.route\) parts\.push\(String\(bus\.route\)\.trim\(\)\);/.test(html) &&
+      /return '🤝 전방 약 ' \+ km \+ 'km · ' \+ who;/.test(html) &&
+      /log\.oncoming\[okey\] = true;/.test(html) &&
       /oncoming: \{\}/.test(html) &&
-      /if \(oncomingKeyToMark && oncomingText && queue\.indexOf\(oncomingText\) !== -1\) log\.oncoming\[oncomingKeyToMark\] = true;/.test(html),
+      /if \(state\.navOncoming && oncomingBus\) \{/.test(html),
   );
   check(
     '4-4 미니앱 교행 토글 🤝 교행 (기본 ON · mb_nav_oncoming) + 인라인 칩(추정 뱃지)',
@@ -465,6 +598,14 @@ try {
     ['9500', '1000', '1400', '1500'].every((k) => html.includes(`"${k}번":{"number":"${k}"`)) &&
       ['9500', '1000', '1400', '1500'].every((k) => html.includes(`"${k}":{"up":{"date"`)) &&
       /guideDataFor\(routeName, direction\)/.test(html),
+  );
+  check(
+    '4-6 미니앱 6초 쿨다운·우선순위(카메라·갈림길 잠시 후 bypass) 반영 + 교행·회전·정류장 순서 유지',
+    /MIN_VOICE_GAP_MS = 6000/.test(html) && /function filterVoiceQueue\(items, state, now\)/.test(html) &&
+      /function voiceBypassCooldown\(kind, stage\) \{\s*\n\s*return kind === 'camera' \|\| \(kind === 'fork' && stage === 'soon'\) \|\| kind === 'arrival';/.test(html) &&
+      /items\.push\(voiceItem\(gk, gtrig\[gt\]\.text, gtrig\[gt\]\.stage\)\);/.test(html) &&
+      /items\.push\(voiceItem\('oncoming', oncomingVoiceText\(oncomingBus\), null\)\);/.test(html) &&
+      /for \(var si = 0; si < stopItems\.length; si\+\+\) items\.push\(stopItems\[si\]\);/.test(html),
   );
 } catch (e) {
   check('4-0 미니앱 파일 검사', false, String(e));

@@ -219,33 +219,33 @@ check(
   `${onNonStop.length}대 ` + onNonStop.map((b) => `${b.car}:${b.direction}:node${b.nodeIndex}:${(b.direction === 'up' ? up9500 : down9500)[b.nodeIndex].name}`).join(' | '),
 );
 check(
-  '5-5 음성 3단계 거리 구간: 500m(350<d<=550) → 300m(160<d<=350) → 잠시 후(d<=150), 밖은 null',
-  stageForDistance(550) === '500' &&
-    stageForDistance(351) === '500' &&
-    stageForDistance(350) === '300' &&
-    stageForDistance(161) === '300' &&
-    stageForDistance(150) === 'soon' &&
+  '5-5 음성 2단계 거리 구간: 300m(180~380m) → 잠시 후(≤120m), 500m 없음, 밖은 null',
+  stageForDistance(380) === '300' &&
+    stageForDistance(300) === '300' &&
+    stageForDistance(180) === '300' &&
+    stageForDistance(179) === null &&
+    stageForDistance(120) === 'soon' &&
     stageForDistance(0) === 'soon' &&
-    stageForDistance(551) === null &&
-    stageForDistance(155) === null,
-  [550, 351, 350, 161, 150, 0, 551, 155].map((d) => `${d}:${stageForDistance(d)}`).join(' '),
+    stageForDistance(121) === null &&
+    stageForDistance(500) === null &&
+    stageForDistance(550) === null &&
+    stageForDistance(1100, true) === '1km' &&
+    stageForDistance(550, true) === '1km' &&
+    stageForDistance(180, true) === 'soon',
+  [380, 300, 180, 179, 120, 121, 500, 550].map((d) => `${d}:${stageForDistance(d)}`).join(' '),
 );
 const allLines = [
-  stageAnnouncement('계산역', 'stop', '500'),
   stageAnnouncement('계산역', 'stop', '300'),
   stageAnnouncement('계산역', 'stop', 'soon'),
-  stageAnnouncement('고촌IC', 'waypoint', '500'),
   stageAnnouncement('고촌IC', 'waypoint', '300'),
   stageAnnouncement('고촌IC', 'waypoint', 'soon'),
 ];
 check(
-  '5-6 음성 멘트: 실정차 정류장 / 미정차 구간 통과, 좌·우회전 추측 없음',
-  allLines[0] === '계산역 500미터 전입니다.' &&
-    allLines[1] === '계산역 300미터 전입니다.' &&
-    allLines[2] === '잠시 후 계산역 정류장입니다.' &&
-    allLines[3] === '고촌IC 500미터 전입니다.' &&
-    allLines[4] === '고촌IC 300미터 전입니다.' &&
-    allLines[5] === '잠시 후 고촌IC 구간을 통과합니다.' &&
+  '5-6 음성 멘트: 실정차 정류장 2단계 짧은 문구 / 미정차 구간 통과, 좌·우회전 추측 없음',
+  allLines[0] === '300미터 전, 계산역.' &&
+    allLines[1] === '잠시 후, 계산역.' &&
+    allLines[2] === '300미터 전 고촌IC입니다.' &&
+    allLines[3] === '잠시 후 고촌IC 구간을 통과합니다.' &&
     !/좌회전|우회전/.test(allLines.join(' ')) &&
     cleanVoiceName('고촌IC(미정차)') === '고촌IC',
   allLines.join(' / '),

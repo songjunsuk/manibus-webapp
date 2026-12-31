@@ -18,14 +18,18 @@ import {
   cancelSpeech,
   cleanStopName,
   createStopVoiceLog,
+  filterVoiceQueue,
   isSpeechSupported,
   loadVoiceEnabled,
   planStopVoice,
   saveVoiceEnabled,
   speakKorean,
   stopLaneWord,
+  voicePriority,
+  voiceUtterance,
   type NavVoiceStop,
   type StopVoiceLog,
+  type VoiceUtterance,
 } from '../../lib/voice';
 import {
   buildOncomingAnnouncement,
@@ -35,6 +39,7 @@ import {
   oncomingChipText,
   saveOncomingEnabled,
   type OncomingBus,
+  type OncomingRouteGroup,
 } from '../../lib/oncoming';
 import { formatStopWithLane, getStopLane } from '../../data/stopLanes';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
@@ -78,6 +83,10 @@ interface VoiceLog extends StopVoiceLog {
   finished: boolean;
   /** 반대편 교행 안내: 이미 안내한 (날짜|차량번호|회차) 키 */
   oncoming: Set<string>;
+  /** 직전에 실제로 발화한 시각(ms) — 6초 쿨다운 기준 */
+  lastSpokenAt: number;
+  /** 직전에 발화한 항목의 최고 우선순위 */
+  lastPriority: number;
 }
 
 function emptyVoiceLog(): VoiceLog {
@@ -86,6 +95,8 @@ function emptyVoiceLog(): VoiceLog {
     announced: new Set<string>(),
     finished: false,
     oncoming: new Set<string>(),
+    lastSpokenAt: 0,
+    lastPriority: -1,
   };
 }
 
@@ -313,17 +324,33 @@ export function RoutePage() {
   const cameraInfo = camerasOn ? nextCameraInfo(cameraData, progress.routeDistanceM) : null;
   const sourceNote = NAV_SOURCE_NOTE(cameraData?.dataDate ?? null);
 
-  // ===== 반대편 교행 차량 (실시간 GPS 내비 중 · 4개 노선 공통) =====
-  // 같은 노선의 반대 방향 차량을 배차표 기준 추정 위치로 계산해 내 앞쪽 1km 이내일 때만 고른다.
+  // ===== 반대편 교행 차량 (실시간 GPS 내비 중 · 우리 회사 4개 노선 전체) =====
+  // 내 노선뿐 아니라 9500·1000·1400·1500번 전 노선의 운행 중 차량을 배차표 기준 추정 위치로 계산해,
+  // 내 진행 방향 기준 앞쪽 1km 이내에서 마주 오는 차량(같은 노선은 반대 방향, 다른 노선은 방향 벡터 반대)을 고른다.
   // 본인 차량·본인 이름은 제외하고, 토글 OFF 이면 계산하지 않는다.
+  const oncomingRouteGroups = useMemo<OncomingRouteGroup[]>(
+    () =>
+      ROUTE_NAMES.map((rn) => {
+        const rd = ROUTES[rn];
+        const tripsToday = rn === route ? todayTrips : collectRouteTrips(todayDay, rn);
+        const tripsPrev = rn === route ? prevTrips : collectRouteTrips(prevDay, rn);
+        return {
+          route: rn,
+          upStops: rd.upStops,
+          downStops: rd.downStops,
+          buses: collectActiveBuses(tripsToday, nowMinutes, rd.upStops, rd.downStops, tripsPrev),
+        };
+      }),
+    [todayDay, prevDay, nowMinutes, route, todayTrips, prevTrips],
+  );
+
   const oncomingBus = useMemo<OncomingBus | null>(() => {
     if (!oncomingOn || progress.mode !== 'gps' || !progress.position) return null;
     return findOncomingBus({
+      route,
       direction,
       position: progress.position,
-      buses: activeBuses,
-      upStops: data.upStops,
-      downStops: data.downStops,
+      routes: oncomingRouteGroups,
       myPolyline: navRoute?.polyline ?? null,
       myName: profile?.name ?? '',
       myCar,
@@ -332,9 +359,9 @@ export function RoutePage() {
     oncomingOn,
     progress.mode,
     progress.position,
+    route,
     direction,
-    activeBuses,
-    data,
+    oncomingRouteGroups,
     navRoute,
     profile?.name,
     myCar,
@@ -410,6 +437,9 @@ export function RoutePage() {
         `${route} ${direction === 'up' ? '상행' : '하행'} 실시간 안내를 시작합니다.`,
         true,
       );
+      const log = voiceRef.current;
+      log.lastSpokenAt = Date.now();
+      log.lastPriority = voicePriority('start');
     }
   }, [restartGpsPending, direction, route, voiceOn, startGps]);
 
@@ -485,6 +515,9 @@ export function RoutePage() {
         `${route} ${direction === 'up' ? '상행' : '하행'} 실시간 안내를 시작합니다.`,
         true,
       );
+      const log = voiceRef.current;
+      log.lastSpokenAt = Date.now();
+      log.lastPriority = voicePriority('start');
     }
   };
 
@@ -525,8 +558,11 @@ export function RoutePage() {
   // 화면을 떠나면 진행 중인 음성 안내를 멈춘다.
   useEffect(() => () => cancelSpeech(), []);
 
-  // ===== 실시간 내비 음성 안내 (3단계 거리: 500m → 300m → 잠시 후 · 각 실정차 정류장·단계당 1회) =====
-  // 미정차·경유 구간은 안내하지 않는다 (planStopVoice 가 실정차 정류장만 계산).
+  // ===== 실시간 내비 음성 안내 (2단계 거리 · 6초 쿨다운) =====
+  // - 갈림길 1km → 잠시 후 / 일반 회전·정류장·단속카메라 300m → 잠시 후, 각 단계당 1회.
+  // - 미정차·경유 구간은 안내하지 않는다 (planStopVoice 가 실정차 정류장만 계산).
+  // - 직전 발화 후 6초 동안은 같은 우선순위 이하 안내를 건너뛰고(지연하지 않음),
+  //   카메라·갈림길 '잠시 후' 같은 안전 직결 고우선순위만 통과한다.
   useEffect(() => {
     if (!voiceOn || !speechSupported) return;
     if (progress.mode !== 'gps' || !progress.position) return;
@@ -543,30 +579,27 @@ export function RoutePage() {
         log.arrived.add(anchorActual);
         log.finished = true;
         const laneWord = stopLaneWord(currentStop.lane);
-        speakKorean(
-          `종점 ${cleanStopName(currentStop.name)}${laneWord ? `, ${laneWord}` : ''}에 도착했습니다. 안내를 종료합니다.`,
-          true,
+        const arrivalText = `종점 ${cleanStopName(currentStop.name)}${laneWord ? `, ${laneWord}` : ''}에 도착했습니다. 안내를 종료합니다.`;
+        const nowMs = Date.now();
+        const arrivalRes = filterVoiceQueue(
+          [voiceUtterance('arrival', arrivalText)],
+          { lastSpokenAt: log.lastSpokenAt, lastPriority: log.lastPriority },
+          nowMs,
         );
+        if (arrivalRes.speak.length > 0) {
+          log.lastSpokenAt = nowMs;
+          log.lastPriority = arrivalRes.speak[0].priority;
+          speakKorean(arrivalText, true);
+        }
       }
       return;
     }
 
-    // 2) 3단계 거리 안내 + 3) 다음 정류장 안내 — 실정차 정류장만.
-    //    미정차·경유 구간(isPassThrough)은 500m·300m·잠시 후·다음 정류장·도착 안내를 모두 건너뛴다.
-    const stopPlan = planStopVoice(
-      voiceStops,
-      {
-        position,
-        anchorActual,
-        nextIndex: progress.nextIndex,
-      },
-      log,
-    );
-    const stageMessages = stopPlan.stageMessages;
-    const arrivedNow = stopPlan.arrivedNow;
-    const nextMessage = stopPlan.nextMessage;
+    // 2) 2단계 거리 안내 — 실정차 정류장만 (300m → 잠시 후).
+    //    미정차·경유 구간(isPassThrough)은 planStopVoice 가 걸러 어떤 음성도 내지 않는다.
+    const stopPlan = planStopVoice(voiceStops, { position, anchorActual }, log);
 
-    // 4) 사전 생성 경로의 회전·분기 안내 + 고정식 단속카메라 안내 (500m → 300m → 잠시 후)
+    // 3) 사전 생성 경로의 회전·분기 안내 + 고정식 단속카메라 안내 (2단계)
     const guidance = collectGuidanceTriggers({
       route: navRoute,
       cameras: cameraData,
@@ -576,27 +609,35 @@ export function RoutePage() {
       announced: log.announced,
     });
     guidance.forEach((t) => log.announced.add(t.key));
-    const cameraMessages = guidance.filter((t) => t.kind === 'camera').map((t) => t.text);
-    const turnMessages = guidance.filter((t) => t.kind === 'turn').map((t) => t.text);
 
-    // 5) 반대편 교행 차량 안내 (토글 ON · 내 앞쪽 1km 이내 · 한 번 만날 때 1회)
-    //    우선순위: 단속카메라 → 회전 → 교행 → 정류장(도착 안내 포함)
+    // 4) 반대편 교행 차량 안내 (토글 ON · 내 앞쪽 1km 이내 · 한 번 만날 때 1회)
     const oncomingNote = oncomingOn
       ? buildOncomingAnnouncement(oncomingBus, todayKeyStr, log.oncoming)
       : null;
-    const oncomingMessages = oncomingNote ? [oncomingNote.text] : [];
-    const stopMessages = arrivedNow
-      ? [...stageMessages, ...(nextMessage ? [nextMessage] : [])]
-      : [...(nextMessage ? [nextMessage] : []), ...stageMessages];
-    const queue = [
-      ...cameraMessages,
-      ...turnMessages,
-      ...oncomingMessages,
-      ...stopMessages,
-    ].slice(0, 3);
-    // 실제로 음성 큐에 들어간 경우에만 안내 완료로 기록한다 (한 번 만날 때 딱 1번)
-    if (oncomingNote && queue.includes(oncomingNote.text)) log.oncoming.add(oncomingNote.key);
-    queue.forEach((text, i) => speakKorean(text, i === 0));
+    // 이번 틱에 안내 후보로 삼았으면 쿨다운으로 건너뛰더라도 다시 안내하지 않는다(지연 발화 방지)
+    if (oncomingNote) log.oncoming.add(oncomingNote.key);
+
+    // 5) 우선순위 순서(카메라 → 회전 → 교행 → 정류장)로 후보를 모아 6초 쿨다운을 적용한다.
+    const items: VoiceUtterance[] = [];
+    guidance.forEach((t) => {
+      const kind = t.kind === 'camera' ? 'camera' : t.fork ? 'fork' : 'turn';
+      items.push(voiceUtterance(kind, t.text, t.stage));
+    });
+    if (oncomingNote) items.push(voiceUtterance('oncoming', oncomingNote.text));
+    stopPlan.stageMessages.forEach((text) => items.push(voiceUtterance('stop', text)));
+
+    const nowMs = Date.now();
+    const { speak } = filterVoiceQueue(
+      items,
+      { lastSpokenAt: log.lastSpokenAt, lastPriority: log.lastPriority },
+      nowMs,
+    );
+    const spoken = speak.slice(0, 3);
+    if (spoken.length > 0) {
+      log.lastSpokenAt = nowMs;
+      log.lastPriority = spoken.reduce((max, item) => Math.max(max, item.priority), -1);
+      spoken.forEach((item, i) => speakKorean(item.text, i === 0));
+    }
   }, [
     progress,
     voiceOn,

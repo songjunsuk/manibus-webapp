@@ -63,12 +63,14 @@ check('1-1 매핑에 9500번 실정차 정류장 외 ID 없음', mappedIds.every
 const center = realStops9500.filter((s) => getStopLane('9500번', s.id) === 'center');
 const curb = realStops9500.filter((s) => getStopLane('9500번', s.id) === 'curb');
 const unconfirmed = realStops9500.filter((s) => getStopLane('9500번', s.id) === null);
-check('1-2 9500번 집계: 중앙차선 12 · 가변차선 26 · 미확인(null) 6',
-  center.length === 12 && curb.length === 26 && unconfirmed.length === 6,
+check('1-2 9500번 집계: 중앙차선 12 · 가변차선 10 · 미표시(null, 인천 포함) 22',
+  center.length === 12 && curb.length === 10 && unconfirmed.length === 22,
   `center=${center.length} curb=${curb.length} null=${unconfirmed.length}`);
-check('1-3 미확인 6곳 = 계산역·계산주공아파트/안산초등학교·임학지하차도앞사거리',
-  unconfirmed.map((s) => s.id).sort().join(',') === ['41288', '41287', '41431', '41426', '41423', '41425'].sort().join(','),
-  unconfirmed.map((s) => `${s.id} ${s.name}`).join(' / '));
+const expectedIncheon = ['40209', '40368', '40525', '40604', '41044', '41095', '41429', '41201', '41199', '41428', '41093', '41050', '40622', '40524', '40361', '40234'];
+const expectedUnshownEast = ['41288', '41287', '41431', '41426', '41423', '41425'];
+check('1-3 미표시 22곳 = 인천 구간 16곳 + 계산역·계산주공아파트/안산초등학교·임학지하차도앞사거리 6곳',
+  unconfirmed.map((s) => s.id).sort().join(',') === [...expectedIncheon, ...expectedUnshownEast].sort().join(','),
+  `null=${unconfirmed.length} (인천 ${unconfirmed.filter((s) => expectedIncheon.includes(s.id)).length} + 동쪽 ${unconfirmed.filter((s) => expectedUnshownEast.includes(s.id)).length})`);
 
 // 서울 중앙차로(서울시 공식 중앙차로 정류소 목록에 있는 ARS 번호) ↔ TAGO 정류소 번호
 const expectedCenter = {
@@ -119,12 +121,9 @@ for (const [id, name] of Object.entries(expectedCurbSeoul)) {
 }
 check('1-5 서울 강남대로 가로변 10곳 = 가변차선', curbSeoulOk);
 
-const expectedCurbIncheon = [
-  '40209', '40368', '40525', '40604', '41044', '41095', '41429', '41201',
-  '41199', '41428', '41093', '41050', '40622', '40524', '40361', '40234',
-];
-check('1-6 인천 가로변 버스전용차로 16곳 = 가변차선',
-  expectedCurbIncheon.every((id) => getStopLane('9500번', id) === 'curb') && curb.length === 26);
+check('1-6 인천 구간 16곳은 표기 없음(null) — 화면·음성 모두 정류장 이름만 (서울만 가변차선 표시)',
+  expectedIncheon.every((id) => getStopLane('9500번', id) === null) && curb.length === 10,
+  expectedIncheon.map((id) => `${id}:${getStopLane('9500번', id)}`).join(' '));
 
 // ── 2. 다른 노선은 표기하지 않음(null) ──
 let othersNull = true;
@@ -153,28 +152,39 @@ check('3-5 9500번 상행 26번 신논현역.우신빌딩 → 가변차선 표�
 check('3-6 9500번 하행 2번 말죽거리공원사거리(중) → 중앙차선 표시(중복 없음)',
   formatStopWithLane(r9500.downStops.find((s) => s.id === '31005').name, getStopLane('9500번', '31005')) === '말죽거리공원사거리(중앙차선)');
 
-// ── 4. 음성 안내 ──
-check('4-1 중앙차선 500m', stageAnnouncement('논현역', 'stop', '500', 'center') === '논현역, 중앙차선 500미터 전입니다.',
-  stageAnnouncement('논현역', 'stop', '500', 'center'));
-check('4-2 중앙차선 300m', stageAnnouncement('논현역', 'stop', '300', 'center') === '논현역, 중앙차선 300미터 전입니다.');
-check('4-3 중앙차선 잠시 후', stageAnnouncement('논현역', 'stop', 'soon', 'center') === '잠시 후 논현역, 중앙차선 정류장입니다.',
+// ── 4. 음성 안내 (2단계 · 짧은 멘트 · 인천 구간은 이름만) ──
+check('4-1 중앙차선 300m — "300미터 전, 논현역 중앙차선."',
+  stageAnnouncement('논현역', 'stop', '300', 'center') === '300미터 전, 논현역 중앙차선.',
+  stageAnnouncement('논현역', 'stop', '300', 'center'));
+check('4-2 중앙차선 잠시 후 — "잠시 후, 논현역 중앙차선."',
+  stageAnnouncement('논현역', 'stop', 'soon', 'center') === '잠시 후, 논현역 중앙차선.',
   stageAnnouncement('논현역', 'stop', 'soon', 'center'));
-check('4-4 가변차선 500m', stageAnnouncement('부평역', 'stop', '500', 'curb') === '부평역, 가변차선 500미터 전입니다.');
-check('4-5 가변차선 300m', stageAnnouncement('부평역', 'stop', '300', 'curb') === '부평역, 가변차선 300미터 전입니다.');
-check('4-6 가변차선 잠시 후', stageAnnouncement('부평역', 'stop', 'soon', 'curb') === '잠시 후 부평역, 가변차선 정류장입니다.');
-check('4-7 null 정류장은 기존 멘트 그대로',
-  stageAnnouncement('계산역', 'stop', '500', null) === '계산역 500미터 전입니다.' &&
-    stageAnnouncement('계산역', 'stop', 'soon', null) === '잠시 후 계산역 정류장입니다.');
-check('4-8 미정차·경유 지점은 차로 없이 기존 멘트 그대로',
+check('4-3 가변차선 300m — "300미터 전, 부평역 가변차선."',
+  stageAnnouncement('부평역', 'stop', '300', 'curb') === '300미터 전, 부평역 가변차선.');
+check('4-4 가변차선 잠시 후 — "잠시 후, 부평역 가변차선."',
+  stageAnnouncement('부평역', 'stop', 'soon', 'curb') === '잠시 후, 부평역 가변차선.');
+check('4-5 차로 미표시 300m — "300미터 전, 계산역."',
+  stageAnnouncement('계산역', 'stop', '300', null) === '300미터 전, 계산역.');
+check('4-6 차로 미표시 잠시 후 — "잠시 후, 계산역."',
+  stageAnnouncement('계산역', 'stop', 'soon', null) === '잠시 후, 계산역.');
+check('4-7 미정차·경유 지점 waypoint 문구 호환 유지',
   stageAnnouncement('고촌IC', 'waypoint', 'soon', 'center') === '잠시 후 고촌IC 구간을 통과합니다.' &&
-    stageAnnouncement('고촌IC', 'waypoint', '500', 'center') === '고촌IC 500미터 전입니다.');
-check('4-9 다음 정류장 안내(중앙차선) — "(중)" 꼬리말은 읽지 않음',
-  nextStopAnnouncement('논현역(중)', 'center') === '다음 정류장은 논현역, 중앙차선입니다.',
-  nextStopAnnouncement('논현역(중)', 'center'));
-check('4-10 다음 정류장 안내(가변차선)', nextStopAnnouncement('부평역', 'curb') === '다음 정류장은 부평역, 가변차선입니다.');
-check('4-11 다음 정류장 안내(null)는 기존과 같은 이름만', nextStopAnnouncement('계산역', null) === '다음 정류장은 계산역입니다.');
+    stageAnnouncement('고촌IC', 'waypoint', '300', 'center') === '300미터 전 고촌IC입니다.');
+check('4-8 "다음 정류장은 …" 별도 멘트 제거 (nextStopAnnouncement 없음)', nextStopAnnouncement === undefined);
+check('4-9 500m 단계 없음 — stageAnnouncement(…, "500") 은 2단계 문구를 만들지 않는다',
+  /^잠시 후, /.test(stageAnnouncement('논현역', 'stop', '500', 'center')) && !/500/.test(stageAnnouncement('논현역', 'stop', '500', 'center')),
+  stageAnnouncement('논현역', 'stop', '500', 'center'));
 check('4-12 cleanStopName: "(중)"·"(가상)"·"(미정차)" 제거', cleanStopName('고속터미널(중)') === '고속터미널' && cleanStopName('합정역(가상)') === '합정역' && cleanStopName('고촌IC(미정차)') === '고촌IC' && cleanStopName('계산역') === '계산역');
 check('4-13 stopLaneWord', stopLaneWord('center') === '중앙차선' && stopLaneWord('curb') === '가변차선' && stopLaneWord(null) === null);
+check('4-14 인천 16곳은 화면(괄호)·음성 모두 이름만 — 부평역(가변차선)·계산삼거리(가변차선) 아님',
+  expectedIncheon.every((id) => {
+    const st = realStops9500.find((x) => x.id === id);
+    return st && formatStopWithLane(st.name, getStopLane('9500번', id)) === st.name;
+  }),
+  realStops9500.filter((x) => expectedIncheon.includes(x.id)).slice(0, 4).map((x) => formatStopWithLane(x.name, getStopLane('9500번', x.id))).join(' / '));
+check('4-15 서울 22곳만 괄호 표시 — 중앙차선 12곳 "(중앙차선)", 가변차선 10곳 "(가변차선)"',
+  center.every((st) => formatStopWithLane(st.name, getStopLane('9500번', st.id)).endsWith('(중앙차선)')) &&
+    curb.every((st) => formatStopWithLane(st.name, getStopLane('9500번', st.id)).endsWith('(가변차선)')));
 
 // ── 5. 피클 미니앱(index.html) 동일 매핑·로직 ──
 try {
@@ -188,10 +198,14 @@ try {
     const sortObj = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, Object.fromEntries(Object.keys(o[k]).sort().map((k2) => [k2, o[k][k2]]))]));
     check('5-2 미니앱 STOP_LANES = 웹앱 STOP_LANES (9500번만)', JSON.stringify(sortObj(mini)) === JSON.stringify(sortObj(STOP_LANES)));
   }
-  check('5-3 미니앱에 formatStopWithLane·stopLaneWord·nextStopAnnouncement·cleanStopName 존재',
+  check('5-3 미니앱에 formatStopWithLane·stopLaneWord·cleanStopName 존재 · nextStopAnnouncement 없음',
     /function formatStopWithLane\(/.test(html) && /function stopLaneWord\(/.test(html) &&
-      /function nextStopAnnouncement\(/.test(html) && /function cleanStopName\(/.test(html));
-  check('5-4 미니앱 음성 멘트에 차로 낱말(중앙차선/가변차선) 결합', html.includes("+ ', ' + laneWord + ' 500미터 전입니다.") && html.includes("+ ', ' + laneWord + ' 정류장입니다.") && html.includes("'다음 정류장은 ' + base + ', ' + laneWord + '입니다.'"));
+      /function cleanStopName\(/.test(html) && !/function nextStopAnnouncement\(/.test(html));
+  check('5-4 미니앱 음성 멘트에 차로 낱말(중앙차선/가변차선) 결합 — 2단계 짧은 문구',
+    html.includes("return stagePrefix(stage) + ', ' + name + (laneWord ? ' ' + laneWord : '') + '.';") && !/500미터/.test(html));
+  check('5-5 미니앱 STOP_LANES도 서울만 22곳(중앙차선 12·가변차선 10), 인천 16곳 없음',
+    Object.keys(JSON.parse(m[1])['9500번']).length === 22 &&
+      expectedIncheon.every((id) => !(id in JSON.parse(m[1])['9500번'])));
 } catch (e) {
   check('5-0 미니앱 파일 검사', false, String(e));
 }

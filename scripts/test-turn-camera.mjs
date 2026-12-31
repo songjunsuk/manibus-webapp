@@ -44,6 +44,13 @@ const {
   cleanRoadName,
   isForkManeuver,
   forkVoiceText,
+  MIN_VOICE_GAP_MS,
+  voiceUtterance,
+  voicePriority,
+  voiceBypassesCooldown,
+  createVoiceCooldownState,
+  filterVoiceQueue,
+  stageAnnouncement,
 } = mod;
 
 const results = [];
@@ -154,18 +161,37 @@ for (const rn of ROUTES) {
 }
 check('2-1 모든 경로 총거리/직선거리 비율 1.00~1.20 (우회 없음)', ratioOk, ratioDetail.join(' '));
 
-// ── 3. 회전·분기 3단계 멘트 ────────────────────────────────────────
+// ── 3. 회전·분기 2단계 멘트 ────────────────────────────────────────
 const mRight = { lat: 0, lon: 0, distanceM: 1000, type: 10, instruction: '강남대로/41에서 우회전', streetName: '강남대로 / 41', exitNumber: null, exitName: null };
+const mBareRight = { lat: 0, lon: 0, distanceM: 1500, type: 10, instruction: '우회전', streetName: '', exitNumber: null, exitName: null };
 const mLeft = { lat: 0, lon: 0, distanceM: 2000, type: 15, instruction: '고속터미널에서 좌회전', streetName: '신반포로', exitNumber: null, exitName: null };
 const mExit = { lat: 0, lon: 0, distanceM: 3000, type: 20, instruction: '반포대교남단 출구로 진출', streetName: '', exitNumber: null, exitName: null };
 const mRamp = { lat: 0, lon: 0, distanceM: 4000, type: 23, instruction: '오른쪽으로 계속 진행하여 일산/김포방면 100 진입', streetName: '100 / 수도권제1순환고속도로', exitNumber: '100', exitName: '100' };
 check('3-1 cleanRoadName: 도로명만 남김', cleanRoadName('강남대로 / 41') === '강남대로' && cleanRoadName('120 / 경인고속도로') === '경인고속도로');
-check('3-2 우회전 3단계 멘트', maneuverVoiceText(mRight, '500') === '500미터 전방 강남대로 우회전입니다.' && maneuverVoiceText(mRight, '300') === '300미터 전방 강남대로 우회전입니다.' && maneuverVoiceText(mRight, 'soon') === '잠시 후 강남대로 우회전입니다.', [maneuverVoiceText(mRight, '500'), maneuverVoiceText(mRight, 'soon')].join(' / '));
-check('3-3 좌회전 3단계 멘트', maneuverVoiceText(mLeft, '500') === '500미터 전방 고속터미널 좌회전입니다.' && maneuverVoiceText(mLeft, 'soon') === '잠시 후 고속터미널 좌회전입니다.', maneuverBase(mLeft));
-check('3-4 출구 진출(갈림길) 3단계 멘트 — 이정표 기반 안내', maneuverVoiceText(mExit, '500') === '500미터 전방, 반포대교남단 출구로 진출하세요.' && maneuverVoiceText(mExit, 'soon') === '잠시 후, 반포대교남단 출구로 진출하세요.', maneuverVoiceText(mExit, '500'));
-check('3-5 분기 계속(고속도로 진입) 멘트 — 도로 이정표 포함', maneuverVoiceText(mRamp, '300') === '300미터 전방, 수도권제1순환고속도로, 오른쪽으로 계속 진행하여 일산, 김포 방면 100 진입하세요.', maneuverVoiceText(mRamp, '300'));
+check(
+  '3-2 우회전 2단계 멘트 — "300미터 전, 강남대로 우회전." / "잠시 후, 강남대로 우회전."',
+  maneuverVoiceText(mRight, '300') === '300미터 전, 강남대로 우회전.' && maneuverVoiceText(mRight, 'soon') === '잠시 후, 강남대로 우회전.',
+  [maneuverVoiceText(mRight, '300'), maneuverVoiceText(mRight, 'soon')].join(' / '),
+);
+check(
+  '3-3 도로명 없는 회전 — "300미터 전, 우회전." / "잠시 후, 우회전."',
+  maneuverVoiceText(mBareRight, '300') === '300미터 전, 우회전.' && maneuverVoiceText(mBareRight, 'soon') === '잠시 후, 우회전.',
+  [maneuverVoiceText(mBareRight, '300'), maneuverVoiceText(mBareRight, 'soon')].join(' / '),
+);
+check('3-4 좌회전 2단계 멘트', maneuverVoiceText(mLeft, '300') === '300미터 전, 고속터미널 좌회전.' && maneuverVoiceText(mLeft, 'soon') === '잠시 후, 고속터미널 좌회전.', maneuverBase(mLeft));
+check(
+  '3-5 출구 진출(갈림길) 2단계 멘트 — "1킬로 전, 반포대교남단 출구." / "잠시 후, 반포대교남단 출구."',
+  maneuverVoiceText(mExit, '1km') === '1킬로 전, 반포대교남단 출구.' && maneuverVoiceText(mExit, 'soon') === '잠시 후, 반포대교남단 출구.',
+  [maneuverVoiceText(mExit, '1km'), maneuverVoiceText(mExit, 'soon')].join(' / '),
+);
+check(
+  '3-5b 분기 계속(고속도로 진입) 멘트 — 1km는 방면 포함, 잠시 후는 도로명+번호만',
+  maneuverVoiceText(mRamp, '1km') === '1킬로 전, 수도권제1순환고속도로 일산 김포 방면 100 진입.' &&
+    maneuverVoiceText(mRamp, 'soon') === '잠시 후, 수도권제1순환고속도로 100 진입.',
+  [maneuverVoiceText(mRamp, '1km'), maneuverVoiceText(mRamp, 'soon')].join(' / '),
+);
 
-// ── 3b. 갈림길·IC·분기점·진출입 램프 1km 전 4단계 안내 ──────────
+// ── 3b. 갈림길·IC·분기점·진출입 램프 1km → 잠시 후 2단계 안내 ─────────
 const mForkExit = { lat: 0, lon: 0, distanceM: 3000, type: 20, instruction: '올림픽대로/김포공항 방면 88 출구로 진출', streetName: '88 / 올림픽대로', exitNumber: null, exitName: '88' };
 const mForkKeep = { lat: 0, lon: 0, distanceM: 4000, type: 24, instruction: '분기점에서 왼쪽으로 계속', streetName: '', exitNumber: null, exitName: null };
 const mRampEntry = { lat: 0, lon: 0, distanceM: 5000, type: 18, instruction: '램프구간 진입', streetName: '', exitNumber: null, exitName: null };
@@ -178,29 +204,33 @@ check(
     !isForkManeuver(mRight) && !isForkManeuver(mLeft) && !isForkManeuver({ ...mRight, type: 9, instruction: '오른편 경인로/46 방향' }),
 );
 check(
-  '3b-2 1km 전 멘트 예시 1: "1킬로미터 전방, 올림픽대로, 김포공항 방면 88 출구로 진출하세요."',
-  maneuverVoiceText(mForkExit, '1km') === '1킬로미터 전방, 올림픽대로, 김포공항 방면 88 출구로 진출하세요.',
+  '3b-2 갈림길 1km 멘트 예시: "1킬로 전, 올림픽대로 김포공항 방면 88 출구."',
+  maneuverVoiceText(mForkExit, '1km') === '1킬로 전, 올림픽대로 김포공항 방면 88 출구.',
   maneuverVoiceText(mForkExit, '1km'),
 );
 check(
-  '3b-3 1km 전 멘트 예시 2: "1킬로미터 전방, 분기점에서 왼쪽으로 계속 진행하세요."',
-  maneuverVoiceText(mForkKeep, '1km') === '1킬로미터 전방, 분기점에서 왼쪽으로 계속 진행하세요.',
-  maneuverVoiceText(mForkKeep, '1km'),
+  '3b-3 갈림길 잠시 후 멘트 예시: "잠시 후, 올림픽대로 88 출구." (방면 꼬리말 생략)',
+  maneuverVoiceText(mForkExit, 'soon') === '잠시 후, 올림픽대로 88 출구.',
+  maneuverVoiceText(mForkExit, 'soon'),
 );
 check(
-  '3b-4 램프 진입 1km 멘트 + 이정표 도로명 보충(경인고속도로)',
-  maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km') === '1킬로미터 전방, 경인고속도로, 직진하여 120 램프구간 진입하세요.',
-  maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km'),
+  '3b-4 분기 계속 1km 멘트: "1킬로 전, 왼쪽으로 계속." / 램프 진입: "1킬로 전, 경인고속도로 램프구간 진입."',
+  maneuverVoiceText(mForkKeep, '1km') === '1킬로 전, 왼쪽으로 계속.' &&
+    maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km') === '1킬로 전, 경인고속도로 램프구간 진입.',
+  [maneuverVoiceText(mForkKeep, '1km'), maneuverVoiceText({ ...mRamp, type: 17, instruction: '직진하여 120 램프구간 진입', streetName: '120 / 경인고속도로' }, '1km')].join(' / '),
 );
 check(
-  '3b-5 거리 구간: 일반 회전은 1km 없음(500m부터) · 갈림길은 1km(550<d<=1,100m) 추가',
-  stageForDistance(1000) === null && stageForDistance(600) === null && stageForDistance(550) === '500' &&
-    stageForDistance(1000, true) === '1km' && stageForDistance(600, true) === '1km' && stageForDistance(1100, true) === '1km' &&
-    stageForDistance(1101, true) === null && stageForDistance(550, true) === '500',
-  `regular1000=${stageForDistance(1000)} fork1000=${stageForDistance(1000, true)} fork1101=${stageForDistance(1101, true)}`,
+  '3b-5 거리 구간 2단계: 갈림길 1km(550~1,100m) → 잠시 후(≤180m), 일반 회전 300m(180~380m) → 잠시 후(≤120m)',
+  stageForDistance(1000) === null && stageForDistance(550) === null && stageForDistance(500) === null &&
+    stageForDistance(380) === '300' && stageForDistance(300) === '300' && stageForDistance(180) === '300' &&
+    stageForDistance(179) === null && stageForDistance(120) === 'soon' && stageForDistance(121) === null &&
+    stageForDistance(1100, true) === '1km' && stageForDistance(1000, true) === '1km' && stageForDistance(550, true) === '1km' &&
+    stageForDistance(1101) === null && stageForDistance(549, true) === null && stageForDistance(500, true) === null &&
+    stageForDistance(180, true) === 'soon' && stageForDistance(120, true) === 'soon' && stageForDistance(181, true) === null,
+  `reg300=${stageForDistance(300)} reg500=${stageForDistance(500)} reg120=${stageForDistance(120)} fork1000=${stageForDistance(1000, true)} fork180=${stageForDistance(180, true)} fork500=${stageForDistance(500, true)}`,
 );
 {
-  // 갈림길: 1km → 500m → 300m → 잠시 후 4단계가 한 번씩 발화된다
+  // 갈림길: 1km → 잠시 후 2단계만 발화된다 (500m·300m 단계 없음)
   const forkRoute = {
     route: '9500', direction: 'up', distanceM: 8000,
     polyline: [[37.5, 126.72], [37.51, 126.72]],
@@ -209,35 +239,36 @@ check(
   const forkCams = { route: '9500', direction: 'up', dataDate: '2026-10-20', cameras: [] };
   const seen = new Set();
   const stages = [];
-  for (const delta of [1000, 500, 300, 100]) {
+  for (const delta of [1050, 1000, 600, 500, 300, 200, 150, 100]) {
     const trig = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 3000 - delta, turnsOn: true, camerasOn: true, announced: seen });
     trig.forEach((t) => seen.add(t.key));
     stages.push(...trig.map((t) => `${t.stage}:${t.text}`));
   }
   check(
-    '3b-6 갈림길 4단계 발화: 1km → 500m → 300m → 잠시 후 (각 1회)',
-    stages.length === 4 &&
-      stages[0] === '1km:1킬로미터 전방, 올림픽대로, 김포공항 방면 88 출구로 진출하세요.' &&
-      stages[1].startsWith('500:500미터 전방, 올림픽대로, 김포공항 방면 88 출구로 진출하세요.') &&
-      stages[2].startsWith('300:300미터 전방, 올림픽대로, 김포공항 방면 88 출구로 진출하세요.') &&
-      stages[3].startsWith('soon:잠시 후, 올림픽대로, 김포공항 방면 88 출구로 진출하세요.'),
+    '3b-6 갈림길 2단계 발화: 1km → 잠시 후 (각 1회, 500m·300m 없음)',
+    stages.length === 2 &&
+      stages[0] === '1km:1킬로 전, 올림픽대로 김포공항 방면 88 출구.' &&
+      stages[1] === 'soon:잠시 후, 올림픽대로 88 출구.',
     stages.join(' | '),
   );
-  const again = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 3000 - 500, turnsOn: true, camerasOn: true, announced: seen });
+  const again = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 3000 - 1000, turnsOn: true, camerasOn: true, announced: seen });
   check('3b-7 같은 갈림길 단계는 두 번 발화하지 않음', again.length === 0, again.map((t) => t.key).join(' '));
   const turnAt1km = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 6000 - 1000, turnsOn: true, camerasOn: true, announced: new Set() });
   check('3b-8 일반 우회전은 1km 지점에서 발화하지 않음', turnAt1km.length === 0, turnAt1km.map((t) => `${t.kind}:${t.stage}:${t.text}`).join(' | '));
   const turnAt500 = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 6000 - 500, turnsOn: true, camerasOn: true, announced: new Set() });
+  check('3b-9 일반 우회전은 500m 지점에서도 발화하지 않음 (300m부터)', turnAt500.length === 0, turnAt500.map((t) => `${t.kind}:${t.stage}:${t.text}`).join(' | '));
+  const turnAt300 = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 6000 - 300, turnsOn: true, camerasOn: true, announced: new Set() });
   check(
-    '3b-9 일반 우회전은 500m 지점에서 기존 3단계 멘트로 발화',
-    turnAt500.length === 1 && turnAt500[0].stage === '500' && turnAt500[0].text === '500미터 전방 강남대로 우회전입니다.',
-    turnAt500.map((t) => t.text).join(' | '),
+    '3b-9b 일반 우회전은 300m 지점에서 "300미터 전, 강남대로 우회전." 발화',
+    turnAt300.length === 1 && turnAt300[0].kind === 'turn' && turnAt300[0].fork === false && turnAt300[0].stage === '300' &&
+      turnAt300[0].text === '300미터 전, 강남대로 우회전.',
+    turnAt300.map((t) => t.text).join(' | '),
   );
   const forkOff = collectGuidanceTriggers({ route: forkRoute, cameras: forkCams, progressM: 3000 - 1000, turnsOn: false, camerasOn: true, announced: new Set() });
   check('3b-10 회전안내 OFF면 갈림길 1km 안내도 없음', forkOff.length === 0, forkOff.map((t) => t.kind).join(','));
 }
 {
-  // 실제 8개 경로(4개 노선 상·하행)의 갈림길 매뉴버 전부 1km 멘트·이정표 포함 확인
+  // 실제 8개 경로(4개 노선 상·하행)의 갈림길 매뉴버 전부 1km·잠시 후 멘트 확인
   let forkCount = 0, regularCount = 0;
   const bad = [];
   for (const rn of ROUTES) {
@@ -246,15 +277,20 @@ check(
       r.maneuvers.filter(isVoiceManeuver).forEach((m) => {
         if (isForkManeuver(m)) {
           forkCount += 1;
-          const text = maneuverVoiceText(m, '1km');
-          if (!text.startsWith('1킬로미터 전방, ') || text.includes('/') || !/(하세요|입니다)\.$/.test(text)) bad.push(`${rn}-${dir}:${text}`);
+          const t1 = maneuverVoiceText(m, '1km');
+          const t2 = maneuverVoiceText(m, 'soon');
+          if (!t1.startsWith('1킬로 전, ') || !t1.endsWith('.') || t1.includes('/') || /하세요|입니다/.test(t1) || t1.length > 44) bad.push(`${rn}-${dir}:${t1}`);
+          if (!t2.startsWith('잠시 후, ') || !t2.endsWith('.') || t2.includes('/') || /하세요|입니다/.test(t2) || t2.length > 36) bad.push(`${rn}-${dir}:${t2}`);
         } else {
           regularCount += 1;
+          const t3 = maneuverVoiceText(m, '300');
+          const t4 = maneuverVoiceText(m, 'soon');
+          if (!t3.startsWith('300미터 전, ') || !t3.endsWith('.') || !t4.startsWith('잠시 후, ') || !t4.endsWith('.') || /하세요|입니다/.test(t3 + t4)) bad.push(`${rn}-${dir}:${t3}`);
         }
       });
     }
   }
-  check('3b-11 4개 노선 8개 경로 갈림길 매뉴버 모두 1km 멘트 정상(이정표 기반·슬래시 없음)', forkCount >= 20 && regularCount >= 10 && bad.length === 0, `fork=${forkCount} regular=${regularCount} bad=${bad.slice(0, 2).join(' | ') || 'none'}`);
+  check('3b-11 4개 노선 8개 경로 모든 회전·갈림길 멘트 2단계 정상(짧은 말투·슬래시 없음)', forkCount >= 20 && regularCount >= 10 && bad.length === 0, `fork=${forkCount} regular=${regularCount} bad=${bad.slice(0, 2).join(' | ') || 'none'}`);
 }
 
 // 사소한 maneuver 제외
@@ -268,17 +304,17 @@ check(
     isVoiceManeuver(mRight) === true,
 );
 
-// ── 4. 단속카메라 멘트 ─────────────────────────────────────────────
+// ── 4. 단속카메라 멘트 (300m → 잠시 후 2단계) ───────────────────────
 const camSignal = { id: 'T1', lat: 0, lon: 0, distanceM: 500, type: 'signal', label: '신호', speedLimit: 50 };
 const camSpeed = { id: 'T2', lat: 0, lon: 0, distanceM: 900, type: 'speed', label: '과속', speedLimit: null };
 const camCombo = { id: 'T3', lat: 0, lon: 0, distanceM: 1500, type: 'speed_signal', label: '과속·신호', speedLimit: 60 };
 const camSection = { id: 'T4', lat: 0, lon: 0, distanceM: 2500, type: 'section', label: '구간', speedLimit: 80 };
-check('4-1 신호 카메라 멘트 (제한속도 포함)', cameraVoiceText(camSignal, '500') === '500미터 전방 신호 단속카메라입니다. 제한속도 50입니다.' && cameraVoiceText(camSignal, '300') === '300미터 전방 신호 단속카메라입니다. 제한속도 50입니다.' && cameraVoiceText(camSignal, 'soon') === '잠시 후 신호 단속카메라입니다. 제한속도 50입니다.', cameraVoiceText(camSignal, '500'));
-check('4-2 제한속도 null이면 속도 문구 생략', cameraVoiceText(camSpeed, '500') === '500미터 전방 과속 단속카메라입니다.', cameraVoiceText(camSpeed, '500'));
+check('4-1 신호 카메라 2단계 멘트 (제한속도 포함 · 500m 단계 없음)', cameraVoiceText(camSignal, '300') === '300미터 전방 신호 단속카메라입니다. 제한속도 50입니다.' && cameraVoiceText(camSignal, 'soon') === '잠시 후 신호 단속카메라입니다. 제한속도 50입니다.' && !/500/.test(cameraVoiceText(camSignal, '500')), cameraVoiceText(camSignal, '300'));
+check('4-2 제한속도 null이면 속도 문구 생략', cameraVoiceText(camSpeed, '300') === '300미터 전방 과속 단속카메라입니다.' && cameraVoiceText(camSpeed, 'soon') === '잠시 후 과속 단속카메라입니다.', cameraVoiceText(camSpeed, '300'));
 check('4-3 과속·신호 / 구간 라벨', cameraKindLabel(camCombo) === '과속 신호' && cameraVoiceText(camSection, 'soon') === '잠시 후 구간 단속카메라입니다. 제한속도 80입니다.', cameraVoiceText(camSection, 'soon'));
-check('4-4 카메라·회전 공통 3단계 구간은 기존 stageForDistance', stageForDistance(500) === '500' && stageForDistance(300) === '300' && stageForDistance(100) === 'soon' && stageForDistance(600) === null);
+check('4-4 카메라·회전 공통 2단계 구간: 300m(180~380m) → 잠시 후(≤120m), 500m 없음', stageForDistance(280) === '300' && stageForDistance(200) === '300' && stageForDistance(100) === 'soon' && stageForDistance(500) === null && stageForDistance(400) === null);
 
-// ── 5. 우선순위(카메라 → 회전 → 정류장) + 중복 방지 ──────────────
+// ── 5. 우선순위(카메라 → 회전 → 정류장) + 중복 방지 + 6초 쿨다운 ──────
 const fakeRoute = {
   route: '9500',
   direction: 'up',
@@ -288,26 +324,79 @@ const fakeRoute = {
 };
 const fakeCams = { route: '9500', direction: 'up', dataDate: '2026-10-20', cameras: [camSignal, camSpeed] };
 const announced = new Set();
-const trig1 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 1000 - 500, turnsOn: true, camerasOn: true, announced });
+// progress 700m: camSpeed(900m, 200m 앞) 300m 단계 + mRight(1000m, 300m 앞) 300m 단계 — camSignal(500m)은 이미 지남
+const trig1 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 700, turnsOn: true, camerasOn: true, announced });
 const trig1Kinds = trig1.map((t) => `${t.kind}:${t.stage}`);
 check(
-  '5-1 500m 전방: 카메라가 회전보다 먼저 (카메라 → 회전)',
+  '5-1 300m 전방: 카메라가 회전보다 먼저 (카메라 → 회전)',
   trig1.some((t) => t.kind === 'camera') &&
     trig1.some((t) => t.kind === 'turn') &&
     trig1.findIndex((t) => t.kind === 'camera') < trig1.findIndex((t) => t.kind === 'turn'),
   trig1Kinds.join(' '),
 );
 trig1.forEach((t) => announced.add(t.key));
-const trig2 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 1000 - 500, turnsOn: true, camerasOn: true, announced });
+const trig2 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 700, turnsOn: true, camerasOn: true, announced });
 check('5-2 같은 위치에서 두 번째 호출은 중복 발화 없음', trig2.length === 0, JSON.stringify(trig2.map((t) => t.key)));
-const trig3 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 1000 - 300, turnsOn: true, camerasOn: true, announced });
-check('5-3 300m 단계는 새로 1회씩 발화', trig3.length === 2 && trig3.every((t) => t.stage === '300'), trig3.map((t) => `${t.kind}:${t.key}`).join(' '));
-const trig4 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 1000 - 300, turnsOn: true, camerasOn: false, announced: new Set() });
+const trig3 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 900, turnsOn: true, camerasOn: true, announced });
+check('5-3 잠시 후 단계는 새로 1회씩 발화 (카메라 camSpeed + 회전 mRight)', trig3.length === 2 && trig3.every((t) => t.stage === 'soon'), trig3.map((t) => `${t.kind}:${t.key}`).join(' '));
+const trig4 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 700, turnsOn: true, camerasOn: false, announced: new Set() });
 check('5-4 단속카메라 OFF면 카메라 안내 없음', trig4.every((t) => t.kind === 'turn') && trig4.length === 1, JSON.stringify(trig4.map((t) => t.kind)));
-const trig5 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 1000 - 300, turnsOn: false, camerasOn: true, announced: new Set() });
+const trig5 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 700, turnsOn: false, camerasOn: true, announced: new Set() });
 check('5-5 회전안내 OFF면 회전 안내 없음', trig5.every((t) => t.kind === 'camera') && trig5.length === 1, JSON.stringify(trig5.map((t) => t.kind)));
 const trig6 = collectGuidanceTriggers({ route: fakeRoute, cameras: fakeCams, progressM: 700, turnsOn: true, camerasOn: true, announced: new Set() });
 check('5-6 이미 지나간(현재 위치 뒤) 이벤트는 발화하지 않음', trig6.every((t) => t.distanceM >= 700), JSON.stringify(trig6.map((t) => `${t.kind}:${t.distanceM}`)));
+
+// ── 5b. 6초 쿨다운 필터 (MIN_VOICE_GAP_MS = 6000) ────────────────
+{
+  const V = (kind, text, stage = null) => voiceUtterance(kind, text, stage);
+  const state = createVoiceCooldownState();
+  const sto = V('stop', '300미터 전, 계산역.', '300');
+  const sto2 = V('stop', '300미터 전, 부평역.', '300');
+  const turn = V('turn', '300미터 전, 강남대로 우회전.', '300');
+  const cam = V('camera', '300미터 전방 신호 단속카메라입니다. 제한속도 50입니다.', '300');
+  const forkSoon = V('fork', '잠시 후, 올림픽대로 88 출구.', 'soon');
+  const fork1km = V('fork', '1킬로 전, 올림픽대로 김포공항 방면 88 출구.', '1km');
+
+  check('5b-1 MIN_VOICE_GAP_MS = 6000 · 우선순위(정류장 1 < 회전·갈림길 1km 2 < 카메라·갈림길 잠시 후 3)',
+    MIN_VOICE_GAP_MS === 6000 && sto.priority === 1 && turn.priority === 2 && fork1km.priority === 2 && cam.priority === 3 && forkSoon.priority === 3 && forkSoon.bypass === true && cam.bypass === true && turn.bypass === false && sto.bypass === false,
+    `gap=${MIN_VOICE_GAP_MS} prio=${sto.priority}/${turn.priority}/${cam.priority} bypass=${cam.bypass}/${forkSoon.bypass}`);
+
+  // 발화 이력 없음 → 첫 후보 통과, 같은 틱의 같은 우선순위 이하는 억제
+  const r0 = filterVoiceQueue([sto, sto2], state, 100000);
+  check('5b-2 발화 이력 없으면 첫 후보만 통과, 같은 틱 같은 우선순위 중복(정류장 2개)은 억제', r0.speak.length === 1 && r0.speak[0].text === sto.text && r0.skipped.length === 1, `${r0.speak.length}/${r0.skipped.length}`);
+
+  // 직전 발화 6초 이내: 같은 우선순위 이하(정류장) 스킵
+  const t0 = 200000;
+  const afterStop = { lastSpokenAt: t0, lastPriority: 1 };
+  const r1 = filterVoiceQueue([sto2], afterStop, t0 + 1000);
+  check('5b-3 직전 발화 후 6초 이내 같은 우선순위 이하(정류장 1 ≤ 1)는 건너뜀(지연 없음)', r1.speak.length === 0 && r1.skipped.length === 1, `speak=${r1.speak.length} skipped=${r1.skipped.length}`);
+  const r2 = filterVoiceQueue([sto2], afterStop, t0 + 5999);
+  check('5b-4 6초 직전(5,999ms)까지는 쿨다운', r2.speak.length === 0 && r2.skipped.length === 1, `speak=${r2.speak.length}`);
+  const r3 = filterVoiceQueue([sto2], afterStop, t0 + 6000);
+  check('5b-5 정확히 6초(6,000ms)가 지나면 다시 발화', r3.speak.length === 1 && r3.skipped.length === 0, `speak=${r3.speak.length}`);
+
+  // 낮은 우선순위가 쿨다운 중 들어오면 스킵, 높은 우선순위는 통과
+  const afterTurn = { lastSpokenAt: t0, lastPriority: 2 };
+  const r4 = filterVoiceQueue([sto2], afterTurn, t0 + 2000);
+  check('5b-6 회전(2) 직후 6초 이내 정류장(1)은 스킵', r4.speak.length === 0 && r4.skipped.length === 1, `speak=${r4.speak.length}`);
+  const r5 = filterVoiceQueue([sto2, turn], afterStop, t0 + 2000);
+  check('5b-7 정류장(1) 직후라도 더 높은 우선순위 회전(2)은 통과 — 같은 틱에서 정류장은 스킵, 회전만 발화', r5.speak.length === 1 && r5.speak[0].kind === 'turn' && r5.skipped.length === 1 && r5.skipped[0].kind === 'stop', `speak=${r5.speak.map((x) => x.kind).join(',')} skipped=${r5.skipped.map((x) => x.kind).join(',')}`);
+
+  // 안전 직결 고우선순위(카메라·갈림길 잠시 후)는 쿨다운 중에도 통과
+  const afterCam = { lastSpokenAt: t0, lastPriority: 3 };
+  const r6 = filterVoiceQueue([sto2, fork1km, cam], afterCam, t0 + 1000);
+  check('5b-8 카메라(3) 직후 6초 이내라도 카메라는 통과, 일반 회전(갈림길 1km·정류장)은 스킵', r6.speak.length === 1 && r6.speak[0].kind === 'camera' && r6.skipped.length === 2, `speak=${r6.speak.map((x) => x.kind).join(',')} skipped=${r6.skipped.map((x) => x.kind).join(',')}`);
+  const r7 = filterVoiceQueue([forkSoon, sto2], afterCam, t0 + 1000);
+  check('5b-9 같은 우선순위(3)라도 갈림길 "잠시 후"는 bypass 로 쿨다운 중에도 통과', r7.speak.length === 1 && r7.speak[0].kind === 'fork' && r7.speak[0].stage === 'soon' && r7.skipped.length === 1, `speak=${r7.speak.map((x) => `${x.kind}:${x.stage}`).join(',')}`);
+  const r8 = filterVoiceQueue([cam, sto2, forkSoon], createVoiceCooldownState(), t0);
+  check('5b-10 한 틱에 카메라+정류장+갈림길 잠시 후: 첫 통과 후에도 bypass 둘은 함께 통과, 정류장만 스킵', r8.speak.length === 2 && r8.speak.every((x) => x.bypass) && r8.skipped.length === 1 && r8.skipped[0].kind === 'stop', `speak=${r8.speak.map((x) => x.kind).join(',')} skipped=${r8.skipped.map((x) => x.kind).join(',')}`);
+
+  // 종점 도착은 고우선순위 bypass 로 쿨다운 중에도 통과
+  const arr = V('arrival', '종점 매헌시민의숲.양재꽃시장에 도착했습니다. 안내를 종료합니다.', 'soon');
+  const r9 = filterVoiceQueue([arr], { lastSpokenAt: t0, lastPriority: 3 }, t0 + 500);
+  check('5b-11 종점 도착 안내는 쿨다운 중에도 통과', arr.priority === 3 && arr.bypass === true && r9.speak.length === 1, `priority=${arr.priority} bypass=${arr.bypass}`);
+  check('5b-12 시작 멘트 우선순위 0 — 시작 직후 어떤 실제 안내(≥1)도 막지 않음', V('start', '9500번 상행 실시간 안내를 시작합니다.').priority === 0 && filterVoiceQueue([sto], { lastSpokenAt: t0, lastPriority: 0 }, t0 + 500).speak.length === 1);
+}
 
 // ── 6. 다음 회전/카메라 카드 정보 & 폴리라인 스냅 ────────────────
 const nt = nextTurnInfo(fakeRoute, 920);
@@ -319,26 +408,37 @@ check('6-3 폴리라인 스냅: 중간 지점 진행거리 약 1.11km, 이탈 0.
 const snapStart = snapToPolyline([[37.5, 126.72], [37.51, 126.72]], { lat: 37.495, lng: 126.72 });
 check('6-4 시작점보다 뒤면 진행거리 0', snapStart && snapStart.distanceM === 0, JSON.stringify(snapStart));
 
-// ── 7. 음성 볼륨·속도·음높이 + 미니앱 갈림길 1km 반영 확인 ──────
+// ── 7. 음성 볼륨·속도·음높이 + 미니앱 2단계·6초 쿨다운 반영 확인 ──────
 {
   const voiceSrc = readFileSync(path.join(root, 'src', 'lib', 'voice.ts'), 'utf-8');
+  const html = readFileSync(path.join(root, '..', 'mini-apps', 'manibus-app', 'index.html'), 'utf-8');
   check(
     '7-1 웹앱 모든 내비 음성: volume=1(최대) · rate=0.98 · pitch=1.02',
     /utterance\.volume = 1;/.test(voiceSrc) && /utterance\.rate = 0\.98;/.test(voiceSrc) && /utterance\.pitch = 1\.02;/.test(voiceSrc),
   );
-  const html = readFileSync(path.join(root, '..', 'mini-apps', 'manibus-app', 'index.html'), 'utf-8');
   check(
     '7-2 미니앱 내비 음성 volume=1 · rate=0.98 · pitch=1.02',
     /utter\.volume = 1;/.test(html) && /utter\.rate = 0\.98;/.test(html) && /utter\.pitch = 1\.02;/.test(html),
   );
   check(
-    '7-3 미니앱 갈림길 1km 4단계 안내: guideIsForkManeuver · guideForkVoiceText · GUIDE_FORK_MAX_M',
+    '7-3 미니앱 갈림길 2단계(1km → 잠시 후)·300m 2단계·6초 쿨다운 반영',
     /function guideIsForkManeuver\(m\)/.test(html) && /GUIDE_FORK_TYPES = \{ 18:1, 19:1, 20:1, 21:1, 23:1, 24:1 \}/.test(html) &&
-      /function guideForkVoiceText\(m, stage\)/.test(html) && /GUIDE_FORK_MAX_M = 1100/.test(html) &&
-      /if \(fork && d > 550 && d <= GUIDE_FORK_MAX_M\) return '1km';/.test(html) &&
-      /if \(dm < -25 \|\| dm > \(fm \? GUIDE_FORK_MAX_M : 560\)\) continue;/.test(html) &&
-      /var prefix = stage === '1km' \? '1킬로미터 전방'/.test(html) &&
+      /GUIDE_FORK_MIN_M = 550/.test(html) && /GUIDE_FORK_MAX_M = 1100/.test(html) && /GUIDE_FORK_SOON_M = 180/.test(html) &&
+      /GUIDE_300_MIN_M = 180/.test(html) && /GUIDE_300_MAX_M = 380/.test(html) && /GUIDE_SOON_MAX_M = 120/.test(html) &&
+      /if \(d >= GUIDE_FORK_MIN_M && d <= GUIDE_FORK_MAX_M\) return '1km';/.test(html) &&
+      /if \(d >= GUIDE_300_MIN_M && d <= GUIDE_300_MAX_M\) return '300';/.test(html) &&
+      /if \(dm < -25 \|\| dm > \(fm \? GUIDE_FORK_MAX_M : GUIDE_300_MAX_M\)\) continue;/.test(html) &&
+      /if \(dc < -25 \|\| dc > GUIDE_300_MAX_M\) continue;/.test(html) &&
+      /function guideForkVoiceText\(m, stage\)/.test(html) &&
+      /var prefix = soon \? '잠시 후' : stage === '1km' \? '1킬로 전' : '300미터 전';/.test(html) &&
+      /MIN_VOICE_GAP_MS = 6000/.test(html) && /function filterVoiceQueue\(items, state, now\)/.test(html) &&
+      /var inCooldown = lastAt > 0 && now - lastAt < MIN_VOICE_GAP_MS;/.test(html) &&
+      /if \(item\.bypass === true \|\| item\.priority > lastPrio\)/.test(html) &&
       /if \(state\.navTurns && guide\.m\)/.test(html),
+  );
+  check(
+    '7-4 미니앱에 500m 단계·"다음 정류장은" 멘트 제거',
+    !/500미터/.test(html) && !/500미터 전방/.test(html) && !/function nextStopAnnouncement\(/.test(html) && !/다음 정류장은 /.test(html) && !/stage === '500'/.test(html) && !/'500'/.test(html),
   );
 }
 

@@ -1,8 +1,15 @@
-import { FORK_ANNOUNCE_MAX_M, stageForDistance, type VoiceStage } from './voice';
+import {
+  FORK_ANNOUNCE_MAX_M,
+  STAGE_300_MAX_M,
+  stageForDistance,
+  stagePrefix,
+  type VoiceStage,
+} from './voice';
 
 /**
  * 사전 생성 턴바이턴(Valhalla·OSM) · 고정식 단속카메라(경찰청 표준데이터) 음성 안내 계산.
- * - 정적 JSON(public/routes-nav, public/cameras)을 읽어 500m → 300m → 잠시 후 3단계 문구를 만든다.
+ * - 정적 JSON(public/routes-nav, public/cameras)을 읽어 2단계 문구를 만든다:
+ *   갈림길·IC·분기점·진출입 램프 1km → 잠시 후 / 일반 회전·단속카메라 300m → 잠시 후.
  * - 화면/알림 없이 음성 문구와 다음 안내 카드용 데이터만 계산한다(순수 함수).
  */
 
@@ -142,7 +149,7 @@ const FORK_MANEUVER_TYPES = new Set([18, 19, 20, 21, 23, 24]);
 const FORK_INSTRUCTION_RE = /방면|출구|분기점|진출|JC|IC|램프/;
 
 /**
- * 갈림길(fork/ramp) 판별 — 갈림길·IC·분기점·진출입 램프는 1km 전부터 4단계로 안내한다.
+ * 갈림길(fork/ramp) 판별 — 갈림길·IC·분기점·진출입 램프는 1km(550~1,100m) → 잠시 후(≤180m) 2단계로 안내한다.
  * - type 18·19·20·21(램프·진출), 23·24(계속·분기)
  * - 또는 instruction 에 방면·출구·분기점·진출·JC·IC·램프 포함
  */
@@ -152,49 +159,88 @@ export function isForkManeuver(m: NavManeuver): boolean {
   return FORK_INSTRUCTION_RE.test(String(m.instruction || ''));
 }
 
-/** 갈림길 안내문을 이정표 기반 자연스러운 말투로 바꾼다 (":…출구로 진출하세요.") */
-function forkCommandText(m: NavManeuver): string {
+/** 지시문을 음성용으로 정리: "방면" 띄어쓰기, 도로번호 슬래시, 쪽 번호, 출구 표기 */
+function normalizeInstruction(m: NavManeuver): string {
   let s = String(m.instruction || '').trim().replace(/\s+/g, ' ');
-  // \"김포방면\" → \"김포 방면\"
+  // "김포방면" → "김포 방면"
   s = s.replace(/([^\s])(방면)/g, '$1 $2');
-  // 도로명·번호 슬래시: \"88/올림픽대로\" → \"88 올림픽대로\", \"김포대로/48\" → \"김포대로 48\", \"올림픽대로/김포공항\" → \"올림픽대로, 김포공항\"
+  // 도로명·번호 슬래시: "88/올림픽대로" → "88 올림픽대로", "김포대로/48" → "김포대로 48", "올림픽대로/김포공항" → "올림픽대로, 김포공항"
   s = s
     .replace(/(\d[A-Za-z]?)\s*\/\s*/g, '$1 ')
     .replace(/([가-힣A-Za-z]+)\s*\/\s*(\d[A-Za-z]?)/g, '$1 $2')
     .replace(/\s*\/\s*/g, ', ');
-  // ending → 자연스러운 안내 명령문
-  if (/계속 진행$/.test(s)) s = `${s}하세요.`;
-  else if (/계속$/.test(s)) s = `${s} 진행하세요.`;
-  else if (/따라 진행$/.test(s)) s = `${s}하세요.`;
-  else if (/진출$/.test(s) || /진입$/.test(s) || /진행$/.test(s)) s = `${s}하세요.`;
-  else s = `${s}입니다.`;
+  // "120쪽 4출구" 같은 쪽 번호 제거 · "4출구" → "4 출구"
+  s = s.replace(/\d+[A-Za-z]?\s*쪽\s*/g, '');
+  s = s.replace(/(\d+[A-Za-z]?)\s*출구/g, '$1 출구');
   return s;
 }
 
-/** 이정표(도로명·방면·출구·분기점) 기반 갈림길 음성 멘트 (1km → 500m → 300m → 잠시 후) */
-export function forkVoiceText(m: NavManeuver, stage: VoiceStage): string {
-  const prefix =
-    stage === '1km'
-      ? '1킬로미터 전방'
-      : stage === '500'
-        ? '500미터 전방'
-        : stage === '300'
-          ? '300미터 전방'
-          : '잠시 후';
-  const command = forkCommandText(m);
-  // 문구에 도로명이 없으면 이정표(streetName)의 도로명을 앞에 덧붙인다.
+/** 출구로 빠지는 갈림길 문구 끝 ("…출구로 진출", "…출구로 오른쪽으로 계속 진행") */
+const FORK_EXIT_END_RE = /출구로\s*(?:진출|(?:왼쪽|오른쪽)으로\s*계속\s*진행)$/;
+/** 갈림길 동작을 나타내는 낱말 (아니면 일반 회전문으로 본다) */
+const FORK_VERB_RE = /출구|진출|진입|계속|따라\s*진행|분기점|램프/;
+
+/**
+ * 갈림길 안내문을 짧은 명사구로 다듬는다.
+ * - 예) "올림픽대로/김포공항 방면 88 출구로 진출" →
+ *   1km: "올림픽대로 김포공항 방면 88 출구" · 잠시 후: "올림픽대로 88 출구"
+ */
+function forkShortPhrase(m: NavManeuver, soon: boolean): string {
+  const ins = normalizeInstruction(m);
   const road = cleanRoadName(m.streetName || '');
-  const ins = String(m.instruction || '');
-  const landmark = road && !ins.includes(road) ? `${road}, ` : '';
-  return `${prefix}, ${landmark}${command}`;
+  const joinRoad = (core: string): string => {
+    const body = core.replace(/,\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!body) return road;
+    if (road && !body.includes(road)) return `${road} ${body}`;
+    return body;
+  };
+
+  if (FORK_EXIT_END_RE.test(ins)) {
+    const body = ins.replace(FORK_EXIT_END_RE, '출구');
+    if (!soon) return joinRoad(body);
+    // 잠시 후에는 출구 번호 중심으로 짧게: "[도로명] [방향] 88 출구"
+    const exitNo = ins.match(/(\d+[A-Za-z]?)\s*출구/);
+    if (exitNo) {
+      const dir = ins.match(/(왼쪽|오른쪽)\s+(?=\d+[A-Za-z]?\s*출구)/);
+      return [road, dir ? dir[1] : '', `${exitNo[1]} 출구`].filter(Boolean).join(' ');
+    }
+    // 출구 번호가 없으면 "… 방면" 꼬리말을 떼고 도로명·출구 이름만 남긴다
+    const stripped = body.replace(/^.*?방면\s+/, '');
+    return joinRoad(stripped);
+  }
+
+  // 갈림길 문구가 아닌 일반 회전문(예: "부평IC사거리에서 우회전")은 기본 문구를 쓴다
+  if (!FORK_VERB_RE.test(ins)) return maneuverBase(m);
+
+  let core = ins;
+  core = core.replace(/\s*따라\s*진행$/, '');
+  core = core.replace(/^(?:왼쪽|오른쪽)으로\s*계속\s*진행하여\s*/, '');
+  core = core.replace(/^직진하여\s+/, '');
+  core = core.replace(/\s*계속\s*진행$/, ' 계속');
+  core = core.replace(/^분기점에서\s+(왼쪽|오른쪽)으로\s*계속$/, '$1으로 계속');
+  // 도로명·램프 앞 노선 번호("120 경인고속도로", "88 올림픽대로", "120 램프구간") 제거
+  core = core.replace(/^\d+[A-Za-z]?\s+(?!출구)(?=[가-힣])/, '');
+  core = core.replace(/\d+[A-Za-z]?\s+(?=램프)/, '');
+  core = core.replace(/,\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  if (soon) core = core.replace(/^.*?방면\s+/, '');
+  // "반포대로 31"·"장제로 53"(도로명 뒤 노선 번호) → 도로명만
+  if (/[가-힣]\s+\d+[A-Za-z]?$/.test(core)) core = core.replace(/\s+\d+[A-Za-z]?$/, '');
+  if (/^\d+[A-Za-z]?$/.test(core)) core = `${core}번 도로`;
+  return joinRoad(core);
 }
 
+/** 갈림길·IC·분기점·진출입 램프 2단계 멘트: "1킬로 전, 올림픽대로 김포공항 방면 88 출구." / "잠시 후, 올림픽대로 88 출구." */
+export function forkVoiceText(m: NavManeuver, stage: VoiceStage): string {
+  const soon = stage === 'soon';
+  const prefix = soon ? '잠시 후' : stage === '1km' ? '1킬로 전' : '300미터 전';
+  return `${prefix}, ${forkShortPhrase(m, soon)}.`;
+}
+
+/** 일반 회전 2단계 멘트: "300미터 전, 우회전." / "잠시 후, 우회전." (도로명 있으면 짧게 앞에) */
 export function maneuverVoiceText(m: NavManeuver, stage: VoiceStage): string {
   if (isForkManeuver(m)) return forkVoiceText(m, stage);
   const base = maneuverBase(m);
-  if (stage === '500') return `500미터 전방 ${base}입니다.`;
-  if (stage === '300') return `300미터 전방 ${base}입니다.`;
-  return `잠시 후 ${base}입니다.`;
+  return `${stagePrefix(stage)}, ${base}.`;
 }
 
 export function cameraKindLabel(cam: CameraItem): string {
@@ -218,7 +264,6 @@ export function cameraVoiceText(cam: CameraItem, stage: VoiceStage): string {
   const label = cameraKindLabel(cam);
   const speed =
     cam.speedLimit && cam.speedLimit > 0 ? ` 제한속도 ${cam.speedLimit}입니다.` : '';
-  if (stage === '500') return `500미터 전방 ${label} 단속카메라입니다.${speed}`;
   if (stage === '300') return `300미터 전방 ${label} 단속카메라입니다.${speed}`;
   return `잠시 후 ${label} 단속카메라입니다.${speed}`;
 }
@@ -280,13 +325,15 @@ export function snapToPolyline(
 export interface GuidanceTrigger {
   key: string;
   kind: 'camera' | 'turn';
+  /** 갈림길·IC·분기점·진출입 램프 여부 (turn 일 때만 의미 있음) */
+  fork: boolean;
   stage: VoiceStage;
   distanceM: number;
   text: string;
 }
 
 /**
- * 현재 진행 거리 기준으로 아직 안내하지 않은 3단계 음성 안내를 모은다.
+ * 현재 진행 거리 기준으로 아직 안내하지 않은 2단계 음성 안내를 모은다.
  * 우선순위: 단속카메라 → 회전(분기·출구). (정류장은 호출부에서 그 뒤에 붙인다)
  */
 export function collectGuidanceTriggers(params: {
@@ -304,7 +351,7 @@ export function collectGuidanceTriggers(params: {
   if (camerasOn && cameras) {
     cameras.cameras.forEach((cam, index) => {
       const delta = cam.distanceM - progressM;
-      if (delta < -25 || delta > 560) return;
+      if (delta < -25 || delta > STAGE_300_MAX_M) return;
       const stage = stageForDistance(Math.max(0, delta));
       if (!stage) return;
       const key = `camera:${cam.id || index}:${cam.distanceM}:${stage}`;
@@ -312,6 +359,7 @@ export function collectGuidanceTriggers(params: {
       triggers.push({
         key,
         kind: 'camera',
+        fork: false,
         stage,
         distanceM: cam.distanceM,
         text: cameraVoiceText(cam, stage),
@@ -324,8 +372,8 @@ export function collectGuidanceTriggers(params: {
       if (!isVoiceManeuver(m)) return;
       const fork = isForkManeuver(m);
       const delta = m.distanceM - progressM;
-      // 갈림길·IC·분기점·진출입 램프는 1km 전(최대 1,100m)부터, 일반 회전은 500m부터
-      if (delta < -25 || delta > (fork ? FORK_ANNOUNCE_MAX_M : 560)) return;
+      // 갈림길·IC·분기점·진출입 램프는 1km 전(최대 1,100m)부터, 일반 회전은 300m 전(최대 380m)부터
+      if (delta < -25 || delta > (fork ? FORK_ANNOUNCE_MAX_M : STAGE_300_MAX_M)) return;
       const stage = stageForDistance(Math.max(0, delta), fork);
       if (!stage) return;
       const key = `turn:${index}:${m.distanceM}:${stage}`;
@@ -333,6 +381,7 @@ export function collectGuidanceTriggers(params: {
       triggers.push({
         key,
         kind: 'turn',
+        fork,
         stage,
         distanceM: m.distanceM,
         text: maneuverVoiceText(m, stage),
