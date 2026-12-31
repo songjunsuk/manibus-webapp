@@ -100,7 +100,8 @@ export function PersonalNoticeAdminCard() {
         category: normalizePersonalCategory(chip),
         title: title.trim(),
         body: body.trim(),
-        created_by: profile?.name ? `관리자 ${profile.name}` : '관리자',
+        created_by:
+          profile?.name && profile.name !== '관리자' ? `관리자 ${profile.name}` : '관리자',
       });
       await refresh();
       notify(

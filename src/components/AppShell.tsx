@@ -20,11 +20,15 @@ interface AppShellProps {
 }
 
 export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: AppShellProps) {
-  const { profile, signOut, storeMode } = useApp();
+  const { signOut, storeMode } = useApp();
   const { theme, label: themeLabel, cycleTheme } = useTheme();
   const wakeLock = useWakeLock();
   const [profileOpen, setProfileOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  // '노선 · 이름' 부제를 두 줄로 나눈다: 첫째 줄 노선(예: 9500번 광역), 둘째 줄 이름(예: 송준석 기사님)
+  const subtitleParts = subtitle.split(' · ');
+  const subtitleLine1 = subtitleParts[0] ?? subtitle;
+  const subtitleLine2 = subtitleParts.slice(1).join(' · ');
 
   // 홈 화면 바로가기(PWA standalone)에는 브라우저 새로고침 버튼이 없어서 헤더에서 바로 새로고침한다.
   // 서비스워커 업데이트를 한 번 확인한 뒤 페이지를 다시 불러온다 (로그인 세션은 그대로 유지).
@@ -69,7 +73,14 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
             </div>
             <div className="brand-text">
               <h1>마니버스</h1>
-              <p>{subtitle}</p>
+              {subtitleLine2 ? (
+                <div className="brand-sub-two">
+                  <p className="brand-line1">{subtitleLine1}</p>
+                  <p className="brand-line2">{subtitleLine2}</p>
+                </div>
+              ) : (
+                <p>{subtitle}</p>
+              )}
             </div>
           </div>
 
@@ -97,8 +108,8 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
               type="button"
               className="icon-btn"
               onClick={() => setProfileOpen(true)}
-              aria-label="내 정보·비밀번호 변경"
-              title="내 정보·비밀번호 변경"
+              aria-label="내 정보"
+              title="내 정보"
             >
               <Icon name="user" />
             </button>
@@ -145,20 +156,6 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
             </span>
           </button>
         </div>
-
-        {profile && !profile.password_changed && (
-          <div className="pw-notice" role="note">
-            <Icon name="shield" size={18} />
-            <span>보안을 위해 본인 비밀번호로 변경을 권장합니다 (초기 비밀번호 0000 사용 중)</span>
-            <button
-              type="button"
-              className="btn btn-fill btn-sm"
-              onClick={() => setProfileOpen(true)}
-            >
-              변경
-            </button>
-          </div>
-        )}
 
         <main className="app-content">
           {children}

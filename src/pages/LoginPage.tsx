@@ -150,8 +150,7 @@ export function LoginPage() {
             <span className="tag tag-green">실서비스 모드</span>
           </div>
           <p className="caption" style={{ marginTop: 0 }}>
-            이름과 비밀번호로 로그인합니다. 초기 비밀번호는 0000이며, 첫 로그인 후 내 정보에서
-            비밀번호를 변경하세요.
+            이름과 비밀번호로 로그인합니다. 초기 비밀번호는 0000입니다.
           </p>
         </section>
       )}

@@ -140,6 +140,16 @@ for (const [file, label] of [
   check(`3-9 ${label}: 기록 목록 더보기/접기 적용`, src.includes('ShowMore') || (src.includes('LIST_PREVIEW_COUNT') && src.includes('ShowMoreButton')));
 }
 
+
+// ── 4. 비밀번호 변경 칸 제거 · 헤더 두 줄 ────────────────
+const profileModal = readFileSync(path.join(root, 'src/components/ProfileModal.tsx'), 'utf8');
+check('4-1 내 정보: 비밀번호 변경 입력칸·보안 안내 제거', !profileModal.includes('현재 비밀번호') && !profileModal.includes('비밀번호 변경') && !profileModal.includes('pw-warning') && profileModal.includes('내 정보'));
+const appShell = readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
+check('4-2 헤더: 보안 변경 배너 제거', !appShell.includes('보안을 위해 본인 비밀번호') && !appShell.includes('pw-notice'));
+check('4-3 헤더: 노선·이름 두 줄(brand-sub-two) 분리', appShell.includes('brand-sub-two') && appShell.includes("subtitle.split(' · ')") && appShell.includes('brand-line1') && appShell.includes('brand-line2'));
+const loginPage = readFileSync(path.join(root, 'src/pages/LoginPage.tsx'), 'utf8');
+check('4-4 로그인 화면: 비밀번호 변경 안내 문구 제거', !loginPage.includes('비밀번호를 변경하세요') && !loginPage.includes('내 정보에서'));
+
 rmSync(tempDir, { recursive: true, force: true });
 
 results.forEach((line) => console.log(line));
