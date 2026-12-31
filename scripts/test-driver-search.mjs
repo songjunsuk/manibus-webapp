@@ -99,7 +99,7 @@ const maint = readFileSync(path.join(root, 'src/pages/admin/MaintenancePage.tsx'
 check('4-6 직접 대차: 기사 검색 선택 사용 · select 없음', maint.includes('<DriverSearchSelect') && !maint.includes('<select'));
 
 const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('4-7 sw 캐시 manibus-shell-v17', sw.includes("const CACHE_NAME = 'manibus-shell-v17'"));
+check('4-7 sw 캐시 manibus-shell-v18', sw.includes("const CACHE_NAME = 'manibus-shell-v18'"));
 
 const dispatchPage = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('4-8 기사 배너 배지 "개별 공지" 통일', dispatchPage.includes('>\n                개별 공지\n              </div>') && !dispatchPage.includes('개별 공지 · {notice.category}') && !dispatchPage.includes('[{notice.category}]'));

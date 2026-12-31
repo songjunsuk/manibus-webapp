@@ -37,17 +37,6 @@ export function MaintenancePage() {
 
   return (
     <>
-      <section className="card">
-        <div className="section-head">
-          <h2>차량 정비 · 대차 관리</h2>
-          <span className="count">{snapshot.maintenance.length}건</span>
-        </div>
-        <p className="caption" style={{ margin: 0 }}>
-          대차 차량번호를 적고 반영하면 해당 기사님의 배차 카드가 원차 → 대차로 바뀌고, 정비
-          완료를 누르면 기사님 홈 상단에 완료 알림 배너가 뜹니다.
-        </p>
-      </section>
-
       <DirectSwapCard />
 
       {snapshot.maintenance.length === 0 ? (
