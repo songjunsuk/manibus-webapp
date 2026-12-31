@@ -88,8 +88,20 @@ function mergeSeedNotices(): void {
                 (norm(item.body) !== '' && norm(item.body) === norm(seed.body)),
             ),
         );
+        // 이미 저장된 시드 공지에도 새 summary(요점)가 있으면 채워 넣는다.
+        let summaryBackfilled = false;
+        const backfilled = stored.map((item) => {
+          const seed = SEED_NOTICES.find((s) => s.id === item.id);
+          if (seed && seed.summary && !item.summary) {
+            summaryBackfilled = true;
+            return { ...item, summary: seed.summary };
+          }
+          return item;
+        });
         if (missing.length > 0) {
-          writeJSON(K.notices, [...missing, ...stored]);
+          writeJSON(K.notices, [...missing, ...backfilled]);
+        } else if (summaryBackfilled) {
+          writeJSON(K.notices, backfilled);
         }
       }
     }

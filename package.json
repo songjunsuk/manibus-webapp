@@ -14,7 +14,10 @@
     "test:holidays": "node scripts/test-holidays.mjs",
     "test:turn-camera": "node scripts/test-turn-camera.mjs",
     "test:turnaround": "node scripts/test-turnaround.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:alarm": "node scripts/test-alarm-schedule.mjs",
+    "test:notice": "node scripts/test-notice-summary.mjs",
+    "test:direction": "node scripts/test-route-direction.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

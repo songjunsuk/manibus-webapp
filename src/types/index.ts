@@ -150,9 +150,12 @@ export interface MaintenanceRequest {
 
 export interface Notice {
   id: string;
+  /** 공지 날짜 (예: 12/31) */
   date: string;
   title: string;
   body: string;
+  /** 홈 상단 중요 공지 요약 바에 보여 줄 1~2줄 요점 (없으면 본문 첫 줄을 자동 축약) */
+  summary?: string;
   created_at?: string | null;
   /** 공지 구분 (선택 · 예: '안전/공지', '공지') — 없으면 표시하지 않는다 */
   category?: string;

@@ -10,10 +10,10 @@ import {
   parseTrip,
   resolveAutoDisplayDate,
   shortLabel,
-  subtractMinutes,
   toDateKey,
 } from '../../lib/date';
-import { noticeContent, noticeMeta } from '../../lib/notice';
+import { buildDayAlarms, departureAlarmTitle } from '../../lib/alarmSchedule';
+import { noticeContent, noticeMeta, noticeSummary, pickImportantNotice } from '../../lib/notice';
 import { loadTurnaroundFlags, resolveDriverTurnaround } from '../../lib/turnaround';
 import { ROUTE_NAMES, type AmendedDispatch, type MyDay } from '../../types';
 
@@ -129,6 +129,12 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   ];
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
   const heroNote = visibleNoteText(cur?.note);
+  // 홈 알람 카드: 그 날짜 회차들의 부평 출발 · 양재 출발 10분 전 시각
+  const dayAlarms = buildDayAlarms(cur, dayBoard, profile.name, alarm.leadMinutes);
+  const alarmTitle = departureAlarmTitle(cur?.route ?? myRoute, alarm.leadMinutes);
+  // 히어로 카드 바로 아래 컴팩트 중요 공지 요약 바 (최신 안전/중요/긴급 공지 → 없으면 최신 공지)
+  const importantNotice = pickImportantNotice(snapshot.notices);
+  const importantSummary = importantNotice ? noticeSummary(importantNotice) : '';
   // 9500번 양재꽃시장 회차 후: 시간 기준(양재 도착 이후) 또는 GPS 회차지 통과 플래그로 양재 출발 시각 전환
   const turnaroundFlags = loadTurnaroundFlags();
   const turnaround = resolveDriverTurnaround(cur, dayBoard, profile.name, now, turnaroundFlags);
@@ -284,15 +290,15 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             <div className="hero-alarm-info">
               <Icon name="bell" size={18} />
               <span>
-                {cur.firstStart
-                  ? `출발 ${alarm.leadMinutes}분 전 알람 (${subtractMinutes(cur.firstStart, alarm.leadMinutes)})`
-                  : `출발 ${alarm.leadMinutes}분 전 자동 알람`}
+                {dayAlarms.length > 0
+                  ? `${alarmTitle} (${dayAlarms.map((a) => a.alarmTime).join(' · ')})`
+                  : `${alarmTitle} 자동 알람`}
               </span>
             </div>
             <button
               type="button"
               className="switch"
-              aria-label="출발 10분 전 알람 전환"
+              aria-label={`${alarmTitle} 전환`}
               aria-pressed={alarm.enabled}
               onClick={() => void setAlarmEnabled(!alarm.enabled)}
             >
@@ -303,8 +309,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           </div>
           <p className="hero-alarm-note">
             {alarm.enabled
-              ? '알람 켜짐 · 앱이 열려 있으면 시간에 맞춰 알림 (백그라운드 푸시는 서버 연동 시 동작)'
-              : '알람을 켜면 출발 10분 전에 알려드려요.'}
+              ? `알람 켜짐 · 앱이 열려 있으면 ${cur.route === '9500번' ? '부평·양재' : '기점·회차지'} 출발 ${alarm.leadMinutes}분 전에 맞춰 알림 (백그라운드 푸시는 서버 연동 시 동작)`
+              : `알람을 켜면 ${cur.route === '9500번' ? '부평·양재' : '기점·회차지'} 출발 ${alarm.leadMinutes}분 전에 알려드려요.`}
           </p>
         </section>
       ) : (
@@ -313,6 +319,26 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             등록된 배차표가 아직 없어요. 배차표가 올라오면 날짜별로 여기에 표시됩니다.
           </p>
         </section>
+      )}
+
+      {importantNotice && (
+        <button
+          type="button"
+          className="notice-summary-bar"
+          onClick={onOpenNotices}
+          aria-label={`중요 공지 요약: ${importantSummary} — 공지 전체 보기`}
+        >
+          <span className="notice-summary-icon">
+            <Icon name="megaphone" size={18} />
+          </span>
+          <span className="notice-summary-body">
+            <span className="notice-summary-meta">{noticeMeta(importantNotice)}</span>
+            <span className="notice-summary-text">{importantSummary}</span>
+          </span>
+          <span className="notice-summary-arrow">
+            <Icon name="chevron-right" size={16} />
+          </span>
+        </button>
       )}
 
       <section className="card">
@@ -345,27 +371,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         )}
       </section>
 
-      <section className="card">
-        <div className="section-head">
-          <h2>최근 공지</h2>
-          <button type="button" className="link-btn" onClick={onOpenNotices}>
-            전체 보기
-          </button>
-        </div>
-        {snapshot.notices.length === 0 ? (
-          <p className="empty-msg">등록된 공지가 없어요.</p>
-        ) : (
-          snapshot.notices.slice(0, 3).map((notice) => (
-            <div className="list-row" key={notice.id}>
-              <div className="row-main">
-                <div className="row-title notice-content">{noticeContent(notice)}</div>
-                <div className="row-sub">{noticeMeta(notice)}</div>
-              </div>
-            </div>
-          ))
-        )}
-      </section>
-
       <section className="card card-dispatch">
         <div className="section-head">
           <h2>노선별 배차표{cur ? ` (${cur.label})` : ''}</h2>
@@ -395,6 +400,27 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           query=""
           highlightName={profile.name}
         />
+      </section>
+
+      <section className="card">
+        <div className="section-head">
+          <h2>최근 공지</h2>
+          <button type="button" className="link-btn" onClick={onOpenNotices}>
+            전체 보기
+          </button>
+        </div>
+        {snapshot.notices.length === 0 ? (
+          <p className="empty-msg">등록된 공지가 없어요.</p>
+        ) : (
+          snapshot.notices.slice(0, 3).map((notice) => (
+            <div className="list-row" key={notice.id}>
+              <div className="row-main">
+                <div className="row-title notice-content">{noticeContent(notice)}</div>
+                <div className="row-sub">{noticeMeta(notice)}</div>
+              </div>
+            </div>
+          ))
+        )}
       </section>
 
       <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />

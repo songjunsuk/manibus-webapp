@@ -37,7 +37,12 @@ import {
   TURNAROUND_ROUTE,
 } from '../../lib/turnaround';
 import {
-  NAV_SAFETY_NOTE,
+  decideTurnaroundAutoDirection,
+  INITIAL_DIRECTION_AUTO_STATE,
+  manualDirectionState,
+  type DirectionAutoState,
+} from '../../lib/routeDirectionAuto';
+import {
   NAV_SOURCE_NOTE,
   collectGuidanceTriggers,
   loadCamerasEnabled,
@@ -117,6 +122,9 @@ export function RoutePage() {
   );
   // 회차지 통과 후 하행 전환을 누르면 GPS 내비를 하행으로 이어서 다시 시작하기 위한 신호
   const [restartGpsPending, setRestartGpsPending] = useState(false);
+  // 정류장 안내 방향 자동 전환(9500번 회차 완료 → 상행→하행) 상태
+  // (방향·자동/수동 모드·마지막 자동 전환 이벤트·수동 선택 이벤트 키)
+  const autoDirStateRef = useRef<DirectionAutoState>({ ...INITIAL_DIRECTION_AUTO_STATE });
   // 같은 안내를 두 번 읽지 않기 위한 기록 (내비 시작·노선/방향 변경 때 초기화)
   const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
   const resetVoiceLog = () => {
@@ -311,6 +319,28 @@ export function RoutePage() {
     direction === 'up' &&
     (gpsAtTurnaround || turnaroundNow.active || turnaroundPassedNow);
 
+  // ===== 회차 완료 이벤트 → 정류장 안내 상행→하행 자동 전환 =====
+  // 이벤트 = GPS 양재꽃시장 350m 진입/통과 또는 시간 기준 양재 출발(복귀) 구간에 들어선 회차.
+  // 회차가 끝나면(부평 도착 시각 이후) 이벤트는 종료된다.
+  const turnaroundTripOpen = Boolean(
+    turnaroundTripForNow &&
+      now.getHours() * 60 + now.getMinutes() < turnaroundTripForNow.endMin,
+  );
+  const turnaroundEventTripKey =
+    turnaroundNow.active && turnaroundNow.trip
+      ? turnaroundNow.trip.key
+      : (gpsAtTurnaround || turnaroundPassedNow) && turnaroundTripOpen && turnaroundTripForNow
+        ? turnaroundTripForNow.key
+        : null;
+  const turnaroundEventKey =
+    route === TURNAROUND_ROUTE && driverToday && turnaroundEventTripKey
+      ? `${driverToday.key}|${turnaroundEventTripKey}`
+      : null;
+  const showAutoDownChip =
+    route === TURNAROUND_ROUTE && direction === 'down' && Boolean(turnaroundEventKey);
+  const autoDownChipText =
+    autoDirStateRef.current.mode === 'auto' ? '🔄 회차 완료 · 하행 자동 전환됨' : '🔄 회차 완료 · 하행';
+
   // GPS 내비 중 회차지 반경 350m 안에 들어오면 그 날짜·회차의 회차 완료 플래그를 저장한다.
   useEffect(() => {
     if (!gpsAtTurnaround || !driverToday || !turnaroundTripForNow) return;
@@ -318,19 +348,65 @@ export function RoutePage() {
     setTurnaroundFlags(markTurnaroundPassed(driverToday.key, turnaroundTripForNow.key));
   }, [gpsAtTurnaround, driverToday, turnaroundTripForNow, turnaroundFlags]);
 
-  // 회차지 통과 후 하행으로 전환했을 때: GPS 내비를 쓰고 있었다면 하행 안내를 이어서 시작한다.
+  // 회차 자동 전환·회차지 통과 후 방향이 하행/상행으로 바뀌었을 때:
+  // GPS 내비를 쓰고 있었다면 새 방향 안내를 끊기지 않게 이어서 시작한다.
   useEffect(() => {
-    if (!restartGpsPending || direction !== 'down') return;
+    if (!restartGpsPending) return;
     setRestartGpsPending(false);
     resetVoiceLog();
     startGps();
     if (voiceOn) {
-      speakKorean(`${route} 하행 실시간 안내를 시작합니다.`, true);
+      speakKorean(
+        `${route} ${direction === 'up' ? '상행' : '하행'} 실시간 안내를 시작합니다.`,
+        true,
+      );
     }
   }, [restartGpsPending, direction, route, voiceOn, startGps]);
 
+  // 회차 완료 이벤트가 새로 생기면( false → true ) 방향을 자동으로 하행으로 전환한다.
+  // - 사용자가 직접 상행/하행 버튼을 누른 선택은 바로 되돌리지 않는다.
+  // - 회차 전(이벤트 없음)이고 자동으로 바뀐 하행이면 기본 상행으로 되돌린다.
+  // - GPS 내비 중이었다면 새 방향으로 내비를 이어서 다시 시작한다.
+  useEffect(() => {
+    const cur = autoDirStateRef.current;
+    const decision = decideTurnaroundAutoDirection({
+      state: { ...cur, direction },
+      eventKey: turnaroundEventKey,
+      isTurnaroundRoute: route === TURNAROUND_ROUTE,
+      isNavigating: progress.mode === 'gps',
+    });
+    autoDirStateRef.current = decision.state;
+    if (!decision.nextDirection) return;
+    changeDirection(decision.nextDirection);
+    if (decision.restartGps) setRestartGpsPending(true);
+    else if (decision.autoSwitchedToDown)
+      notify('회차 완료 · 하행(양재→부평) 안내로 자동 전환했어요.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, turnaroundEventKey, direction, progress.mode, notify]);
+
+  // 사용자가 상행/하행 버튼을 직접 누른 경우: 그 선택을 기록해 자동 전환이 덮지 않게 한다.
+  // (다음 새 회차 이벤트가 생기면 그때는 다시 자동 전환된다.)
+  const selectDirectionManually = (next: 'up' | 'down') => {
+    autoDirStateRef.current = manualDirectionState(
+      { ...autoDirStateRef.current, direction },
+      next,
+      turnaroundEventKey,
+    );
+    if (next !== direction) changeDirection(next);
+    else setNow(new Date()); // 칩 문구(자동/수동) 갱신용 렌더
+  };
+
   // 회차지에서 양재 출발(하행)로 원탭 전환: 방향을 하행으로 바꾸고 회차 완료를 기록한다.
   const switchToDownFromTurnaround = () => {
+    if (turnaroundEventKey) {
+      autoDirStateRef.current = {
+        ...autoDirStateRef.current,
+        direction: 'down',
+        mode: 'manual',
+        autoEvent: turnaroundEventKey,
+        manualEvent: turnaroundEventKey,
+      };
+    }
     if (direction !== 'down') {
       changeDirection('down');
     }
@@ -521,61 +597,39 @@ export function RoutePage() {
             <div className="nav-live-top">
               <span className="tag tag-green">실시간 GPS 내비</span>
               {progress.accuracy !== null && (
-                <span className="count">정확도 ±{Math.round(progress.accuracy)}m</span>
+                <span className="count">±{Math.round(progress.accuracy)}m</span>
               )}
             </div>
 
             {isNavigating ? (
               <>
-                <div className="nav-next-label">
-                  {progress.isAtLastStop ? '종점 도착' : '다음 정류장'}
-                </div>
-                <div className="nav-next-name">
-                  {progress.isAtLastStop
-                    ? currentStop?.name ?? '종점'
-                    : nextStop?.name ?? '위치 확인 중…'}
-                </div>
-                <div className="nav-live-grid">
-                  <div className="stat-tile">
-                    <div className="s-label">현재 정류장</div>
-                    <div className="s-val small">{currentStop?.name ?? '-'}</div>
-                  </div>
-                  <div className="stat-tile">
-                    <div className="s-label">남은 직선거리</div>
-                    <div className="s-val">
-                      {progress.distanceToNextM !== null
-                        ? formatDistance(progress.distanceToNextM)
-                        : '도착'}
+                <div className="nav-next-line">
+                  <div className="nav-next-main">
+                    <div className="nav-next-label">
+                      {progress.isAtLastStop ? '종점 도착' : '다음 정류장'}
+                    </div>
+                    <div className="nav-next-name">
+                      {progress.isAtLastStop
+                        ? currentStop?.name ?? '종점'
+                        : nextStop?.name ?? '위치 확인 중…'}
                     </div>
                   </div>
-                  <div className="stat-tile">
-                    <div className="s-label">예상 시간</div>
-                    <div className="s-val">
-                      {progress.distanceToNextM !== null
-                        ? `약 ${estimateMinutes(progress.distanceToNextM)}분`
-                        : '도착'}
-                    </div>
+                  <div className="nav-next-meta">
+                    {progress.distanceToNextM !== null
+                      ? `${formatDistance(progress.distanceToNextM)} · 약 ${estimateMinutes(progress.distanceToNextM)}분`
+                      : '도착'}
                   </div>
                 </div>
-                <p className="caption" style={{ marginTop: 8 }}>
-                  직선거리 기준 예상 시간(약 28km/h, 정차·신호 미반영) · GPS 위치가 정류소 150m 이내이면 도착으로 표시합니다.
-                  {speechSupported
-                    ? voiceOn
-                      ? ' 음성 안내가 켜져 있습니다.'
-                      : ' 음성 안내가 꺼져 있습니다.'
-                    : ' 이 브라우저는 음성 안내를 지원하지 않습니다.'}
-                </p>
-                {(turnInfo || cameraInfo) && (
+                <div className="nav-current-line">현재 {currentStop?.name ?? '-'}</div>
+                {(cameraInfo || turnInfo) && (
                   <div className="nav-guide-card" role="status" aria-live="polite">
                     {cameraInfo && (
                       <div className="nav-guide-row">
                         <span className="nav-guide-icon" aria-hidden="true">📷</span>
                         <div className="nav-guide-body">
-                          <div className="nav-guide-label">
-                            단속카메라 · {formatDistance(cameraInfo.distanceM)}
+                          <div className="nav-guide-title">
+                            {formatDistance(cameraInfo.distanceM)} · {cameraInfo.title}
                           </div>
-                          <div className="nav-guide-title">{cameraInfo.title}</div>
-                          <div className="nav-guide-sub">{cameraInfo.sub}</div>
                         </div>
                       </div>
                     )}
@@ -583,66 +637,34 @@ export function RoutePage() {
                       <div className="nav-guide-row">
                         <span className="nav-guide-icon" aria-hidden="true">🧭</span>
                         <div className="nav-guide-body">
-                          <div className="nav-guide-label">
-                            다음 회전 · {formatDistance(turnInfo.distanceM)}
+                          <div className="nav-guide-title">
+                            {formatDistance(turnInfo.distanceM)} · {turnInfo.title}
                           </div>
-                          <div className="nav-guide-title">{turnInfo.title}</div>
-                          <div className="nav-guide-sub">{turnInfo.sub}</div>
                         </div>
                       </div>
                     )}
                   </div>
                 )}
-                <p className="caption nav-voice-note">
-                  음성 안내는 500m → 300m → 잠시 후 3단계입니다. · 우선순위: 단속카메라 → 회전 → 정류장
-                  {navDataError ? ` · ${navDataError}` : ''}
-                </p>
               </>
             ) : (
-              <p className="nav-waiting">
-                현재 위치(GPS)를 확인하는 중… 위치 권한을 허용해 주세요.
-              </p>
+              <p className="nav-waiting">GPS 확인 중…</p>
             )}
           </div>
-        ) : (
-          <div className="nav-idle-box">
-            {progress.gpsError ? (
-              <p className="form-error">
-                <Icon name="alert" size={16} /> {progress.gpsError}
-              </p>
-            ) : (
-              <>
-                <p className="nav-hint">
-                  <Icon name="navigation" size={16} /> 내비를 시작하면 현재 위치에서 가장 가까운
-                  실정차 정류장과 다음 정류장까지 직선 거리·예상 시간·도착 여부(150m 이내)를
-                  안내하고, 사전 생성한 도로 경로로 회전·분기와 고정식 단속카메라를 3단계 음성으로
-                  알려드립니다. 내비 중에는 팝업·진동·알림 없이 음성 안내만 들려드립니다.
-                  {!speechSupported && ' (이 브라우저는 음성 안내를 지원하지 않습니다.)'}
-                </p>
-                <p className="caption nav-voice-note">
-                  음성 안내는 500m → 300m → 잠시 후 3단계입니다. · 우선순위: 단속카메라 → 회전 → 정류장
-                  {navDataError ? ` · ${navDataError}` : ''}
-                </p>
-              </>
-            )}
-          </div>
-        )}
+        ) : progress.gpsError ? (
+          <p className="form-error">
+            <Icon name="alert" size={16} /> {progress.gpsError}
+          </p>
+        ) : null}
 
         {showTurnaroundSwitch && (
           <div className="turnaround-box" role="status">
-            <div className="turnaround-box-title">
-              🔄 양재꽃시장 회차지 · 양재 출발(하행) 구간
-            </div>
+            <div className="turnaround-box-title">🔄 양재꽃시장 회차지</div>
             <p className="caption">
               {gpsAtTurnaround
-                ? '양재꽃시장 회차지 반경 350m 안에 있습니다. 양재에서 출발할 때 누르면 하행(양재→부평) 안내로 이어집니다.'
+                ? '회차지 도착 — 양재 출발(하행)로 전환'
                 : turnaroundNow.active
-                  ? `지금은 양재 출발 시간대입니다${
-                      turnaroundNow.trip
-                        ? ` (${turnaroundNow.trip.label} 양재 출발 ${turnaroundNow.trip.yangjaeDep})`
-                        : ''
-                    }. 하행(양재→부평)으로 전환하면 회차지부터 안내합니다.`
-                  : '회차지 통과가 기록되었습니다. 하행(양재→부평)으로 전환하면 회차지부터 안내합니다.'}
+                  ? `양재 출발 시간대${turnaroundNow.trip ? ` (${turnaroundNow.trip.label} ${turnaroundNow.trip.yangjaeDep})` : ''} — 하행으로 전환`
+                  : '회차지 통과 — 하행으로 전환'}
             </p>
             <button
               type="button"
@@ -651,6 +673,12 @@ export function RoutePage() {
             >
               🔄 양재 출발 · 하행으로 전환
             </button>
+          </div>
+        )}
+
+        {showAutoDownChip && (
+          <div className="turnaround-done-chip" role="status">
+            {autoDownChipText}
           </div>
         )}
 
@@ -664,53 +692,48 @@ export function RoutePage() {
               <Icon name="navigation" size={16} /> 실시간 GPS 내비 시작
             </button>
           )}
-          <button
-            type="button"
-            className={`btn btn-fill nav-voice-btn${voiceOn && speechSupported ? ' on' : ''}`}
-            onClick={toggleVoice}
-            disabled={!speechSupported}
-            aria-pressed={voiceOn && speechSupported}
-            title={
-              speechSupported
-                ? '실시간 내비 음성 안내를 켜거나 끕니다.'
-                : '이 브라우저는 음성 안내를 지원하지 않습니다.'
-            }
-          >
-            {!speechSupported ? '🔇 음성 미지원' : voiceOn ? '🔊 음성 ON' : '🔇 음성 OFF'}
-          </button>
         </div>
 
         <div className="nav-toggle-row">
           <button
             type="button"
+            className={`btn btn-fill nav-toggle-btn${voiceOn && speechSupported ? ' on' : ''}`}
+            onClick={toggleVoice}
+            disabled={!speechSupported}
+            aria-pressed={voiceOn && speechSupported}
+            aria-label={speechSupported ? `음성 ${voiceOn ? 'ON' : 'OFF'}` : '음성 미지원'}
+          >
+            {!speechSupported ? '🔇 음성' : voiceOn ? '🔊 음성' : '🔇 음성'}
+          </button>
+          <button
+            type="button"
             className={`btn btn-fill nav-toggle-btn${turnsOn ? ' on' : ''}`}
             onClick={toggleTurns}
             aria-pressed={turnsOn}
-            title="회전·분기 음성 안내를 켜거나 끕니다."
+            aria-label={`회전 안내 ${turnsOn ? 'ON' : 'OFF'}`}
           >
-            {turnsOn ? '🧭 회전안내 ON' : '🧭 회전안내 OFF'}
+            🧭 회전
           </button>
           <button
             type="button"
             className={`btn btn-fill nav-toggle-btn${camerasOn ? ' on' : ''}`}
             onClick={toggleCameras}
             aria-pressed={camerasOn}
-            title="고정식 단속카메라 음성 안내를 켜거나 끕니다."
+            aria-label={`단속카메라 안내 ${camerasOn ? 'ON' : 'OFF'}`}
           >
-            {camerasOn ? '📷 단속카메라 ON' : '📷 단속카메라 OFF'}
+            📷 카메라
           </button>
         </div>
 
-        <p className="caption nav-source-note">
-          {sourceNote}
-          <br />
-          {NAV_SAFETY_NOTE}
-        </p>
-
-        <div className="nav-divider" />
+        {navDataError && (
+          <p className="caption" style={{ marginTop: 6 }}>
+            {navDataError}
+          </p>
+        )}
 
         <a
           className="btn btn-naver btn-block"
+          style={{ marginTop: 10 }}
           href={naverRouteUrl}
           target="_blank"
           rel="noopener noreferrer"
@@ -720,10 +743,6 @@ export function RoutePage() {
           네이버 노선표·지도 열기
           <Icon name="external" size={15} />
         </a>
-        <p className="caption">
-          네이버 지도 실시간 노선도({data.routeNumber}번 · 노선 ID {data.naverBusId})로
-          연결됩니다. 정류장을 누르면 해당 정류장의 네이버 지도 검색이 열려요.
-        </p>
       </section>
 
       {/* 실제 정류장 목록 (상행/하행) */}
@@ -743,7 +762,7 @@ export function RoutePage() {
             role="tab"
             aria-selected={direction === 'up'}
             className={`dir-btn${direction === 'up' ? ' active' : ''}`}
-            onClick={() => changeDirection('up')}
+            onClick={() => selectDirectionManually('up')}
           >
             <span className="dir-tag">상행</span>
             <span className="dir-text">{data.upDirection}</span>
@@ -753,7 +772,7 @@ export function RoutePage() {
             role="tab"
             aria-selected={direction === 'down'}
             className={`dir-btn${direction === 'down' ? ' active' : ''}`}
-            onClick={() => changeDirection('down')}
+            onClick={() => selectDirectionManually('down')}
           >
             <span className="dir-tag">하행</span>
             <span className="dir-text">{data.downDirection}</span>
@@ -769,6 +788,12 @@ export function RoutePage() {
           >
             🔄 양재 출발 · 하행으로 전환
           </button>
+        )}
+
+        {showAutoDownChip && (
+          <div className="turnaround-done-chip inline" role="status">
+            {autoDownChipText}
+          </div>
         )}
 
         {/* 운행 차량 위치 추정 출처 */}
@@ -899,6 +924,8 @@ export function RoutePage() {
           출발~종료 시각으로 위치를 추정한 것이며 실시간 BIS 연동 전입니다.
         </p>
       </section>
+
+      <p className="nav-source-bottom">{sourceNote}</p>
     </>
   );
 }

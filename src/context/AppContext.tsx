@@ -9,7 +9,12 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  computeAlarmTime,
+  claimAlarmKey,
+  buildDepartureAlarms,
+  departureAlarmTitle,
+  loadSentAlarmKeys,
+} from '../lib/alarmSchedule';
+import {
   ensureNotificationPermission,
   getVapidPublicKey,
   showLocalNotification,
@@ -219,7 +224,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const off: AlarmPrefs = { ...alarm, enabled: false };
         setAlarm(off);
         saveAlarmPrefs(profile.id, off);
-        notify('출발 10분 전 알람을 껐어요.');
+        notify(`${departureAlarmTitle(profile.route ?? '9500번', off.leadMinutes)}을 껐어요.`);
         return;
       }
 
@@ -236,6 +241,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const on: AlarmPrefs = { ...alarm, enabled: true };
+      const alarmTitle = departureAlarmTitle(profile.route ?? '9500번', on.leadMinutes);
       setAlarm(on);
       saveAlarmPrefs(profile.id, on);
 
@@ -249,43 +255,51 @@ export function AppProvider({ children }: { children: ReactNode }) {
               alarm_enabled: true,
               lead_minutes: on.leadMinutes,
             });
-            notify('출발 10분 전 알람이 켜졌어요. 앱을 닫아도 백그라운드 푸시로 알려드려요.');
+            notify(
+              `${alarmTitle}이 켜졌어요. 앱을 닫아도 백그라운드 푸시로 알려드려요.`,
+            );
             return;
           } catch (error) {
             console.warn('[manibus] 푸시 구독 저장 실패:', error);
           }
         }
-        notify('출발 10분 전 알람이 켜졌어요. (푸시 구독은 앱을 홈 화면에 설치한 배포 환경에서 동작해요)');
+        notify(
+          `${alarmTitle}이 켜졌어요. (푸시 구독은 앱을 홈 화면에 설치한 배포 환경에서 동작해요)`,
+        );
       } else {
-        notify('출발 10분 전 알람이 켜졌어요. 지금은 앱이 열려 있을 때 알려드려요.');
+        notify(`${alarmTitle}이 켜졌어요. 지금은 앱이 열려 있을 때 알려드려요.`);
       }
     },
     [alarm, notify, profile, store],
   );
 
-  // 앱이 열려 있는 동안 출발 10분 전 로컬 알림 예약 (7일 이내 배차)
+  // 앱이 열려 있는 동안 회차별 "부평·양재 출발 10분 전" 로컬 알림 예약 (7일 이내 배차)
+  // 각 회차의 기점(부평) 출발 10분 전 + 회차지(양재) 출발 10분 전을 모두 예약하고,
+  // 같은 알람(YYYY-MM-DD|shift|tripIdx|kind|dep)은 한 번만 보낸다.
   useEffect(() => {
     if (!profile || profile.role !== 'driver' || !alarm.enabled || !snapshot) return undefined;
     const timers: number[] = [];
     const now = Date.now();
-    const horizon = now + 7 * 24 * 60 * 60 * 1000;
-    snapshot.dispatch.myDates.forEach((day) => {
-      if (!day.firstStart) return;
-      const alarmAt = computeAlarmTime(day.key, day.firstStart, alarm.leadMinutes);
-      if (!alarmAt) return;
-      const triggerAt = alarmAt.getTime();
-      if (triggerAt <= now || triggerAt > horizon) return;
+    const sentKeys = loadSentAlarmKeys(profile.id, now);
+    const alarms = buildDepartureAlarms(
+      snapshot.dispatch.myDates,
+      snapshot.dispatch.dates,
+      profile.name,
+      alarm.leadMinutes,
+      now,
+      undefined,
+      sentKeys,
+    );
+    alarms.forEach((alarm) => {
       const timerId = window.setTimeout(() => {
-        const title = `${day.route} ${day.firstStart} 출발 ${alarm.leadMinutes}분 전`;
-        const body = `${day.label}(${day.dow}) 순번 ${day.order} · ${day.car} · 1회차 ${day.firstStart}`;
-        void showLocalNotification(title, body, `dispatch-alarm-${day.key}`).then((shown) => {
-          notify(
-            shown
-              ? `${day.label} ${day.firstStart} 출발 ${alarm.leadMinutes}분 전 알림을 보냈어요.`
-              : `${day.label} ${day.firstStart} 출발까지 ${alarm.leadMinutes}분 남았어요.`,
-          );
-        });
-      }, triggerAt - now);
+        // 여러 탭·재예약에서 같은 알람이 두 번 울리지 않도록 보낸 기록을 먼저 확인한다.
+        if (!claimAlarmKey(profile.id, alarm.key, Date.now())) return;
+        void showLocalNotification(alarm.title, alarm.body, `dispatch-alarm-${alarm.key}`).then(
+          (shown) => {
+            notify(shown ? alarm.toastShown : alarm.toastFallback);
+          },
+        );
+      }, Math.max(0, alarm.triggerAt - now));
       timers.push(timerId);
     });
     return () => {
