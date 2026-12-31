@@ -1,20 +1,19 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useApp } from '../context/AppContext';
+import { DriverSearchSelect } from './DriverSearchSelect';
 import { ShowMoreButton, useShowMore } from './ShowMore';
 import { DEMO_PROFILES } from '../data/seedStore';
 import { formatShortDateTime } from '../lib/date';
 import {
-  PERSONAL_NOTICE_CHIPS,
-  normalizePersonalCategory,
+  PERSONAL_NOTICE_DEFAULT_CATEGORY,
   personalNoticeReadLabel,
   validatePersonalNoticeInput,
-  type PersonalNoticeChip,
 } from '../lib/personalNotice';
-import { ROUTE_NAMES, type Profile } from '../types';
+import type { Profile } from '../types';
 
 /**
  * 관리자 · 개별 공지 발송 카드 (배차·공지 탭 상단)
- * - 기사 선택(노선별 그룹) · 구분 칩 · 제목 · 내용 → 개별 공지 발송
+ * - 기사 검색 선택(이름·초성·노선·차량번호) · 제목 · 내용 → 개별 공지 발송 (구분 칩 제거)
  * - 아래에 보낸 개별 공지 목록: 미확인(빨강) / 확인 완료 · 12/31 21:50(초록) 배지 + 삭제
  * - Supabase 모드에서는 profiles 의 실제 UUID 로 발송한다 (listDriverProfiles).
  */
@@ -26,7 +25,6 @@ export function PersonalNoticeAdminCard() {
   const { profile, snapshot, store, refresh, notify } = useApp();
   const [drivers, setDrivers] = useState<Profile[]>(() => fallbackDrivers());
   const [driverId, setDriverId] = useState('');
-  const [chip, setChip] = useState<PersonalNoticeChip>('블랙박스 제출');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
@@ -50,32 +48,6 @@ export function PersonalNoticeAdminCard() {
     };
   }, [store]);
 
-  const groups = useMemo(() => {
-    const order = [...(ROUTE_NAMES as string[])];
-    const routes = Array.from(
-      new Set(drivers.map((d) => d.route).filter((r): r is NonNullable<typeof r> => Boolean(r))),
-    ).sort((a, b) => {
-      const ia = order.indexOf(a);
-      const ib = order.indexOf(b);
-      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.localeCompare(b);
-    });
-    const sortMembers = (list: Profile[]) =>
-      [...list].sort((a, b) =>
-        a.name === '송준석'
-          ? -1
-          : b.name === '송준석'
-            ? 1
-            : a.name.localeCompare(b.name, 'ko'),
-      );
-    return {
-      routes: routes.map((route) => ({
-        route,
-        members: sortMembers(drivers.filter((d) => d.route === route)),
-      })),
-      noRoute: sortMembers(drivers.filter((d) => !d.route)),
-    };
-  }, [drivers]);
-
   const selected = drivers.find((d) => d.id === driverId);
 
   const handleSubmit = async (event: FormEvent) => {
@@ -97,7 +69,7 @@ export function PersonalNoticeAdminCard() {
       await store.createPersonalNotice({
         driver_id: picked.id,
         driver_name: picked.name,
-        category: normalizePersonalCategory(chip),
+        category: PERSONAL_NOTICE_DEFAULT_CATEGORY,
         title: title.trim(),
         body: body.trim(),
         created_by:
@@ -144,49 +116,12 @@ export function PersonalNoticeAdminCard() {
           <label className="field-label" htmlFor="personal-notice-driver">
             받을 기사
           </label>
-          <select
+          <DriverSearchSelect
             id="personal-notice-driver"
-            className="field"
+            drivers={drivers}
             value={driverId}
-            onChange={(event) => setDriverId(event.target.value)}
-          >
-            <option value="">기사를 선택하세요</option>
-            {groups.routes.map(({ route, members }) => (
-              <optgroup key={route} label={route}>
-                {members.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                    {d.fixed_car ? ` · ${d.fixed_car}` : ''}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
-            {groups.noRoute.length > 0 && (
-              <optgroup label="노선 미지정">
-                {groups.noRoute.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </div>
-
-        <div className="form-row">
-          <span className="field-label">구분</span>
-          <div className="chip-row" role="group" aria-label="개별 공지 구분">
-            {PERSONAL_NOTICE_CHIPS.map((option) => (
-              <button
-                key={option}
-                type="button"
-                className={`chip${chip === option ? ' active' : ''}`}
-                onClick={() => setChip(option)}
-              >
-                {option}
-              </button>
-            ))}
-          </div>
+            onChange={setDriverId}
+          />
         </div>
 
         <div className="form-row">
@@ -235,7 +170,6 @@ export function PersonalNoticeAdminCard() {
                   <div className="row-main">
                     <div className="row-title">
                       <span className="personal-admin-name">{notice.driver_name}</span>
-                      <span className="tag tag-neutral personal-cat-tag">{notice.category}</span>
                       {notice.title}
                     </div>
                     <div className="row-sub">{notice.body}</div>

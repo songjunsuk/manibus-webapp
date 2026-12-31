@@ -219,7 +219,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             </span>
             <div className="personal-notice-headtext">
               <div className="personal-notice-label">
-                개별 공지 · {notice.category}
+                개별 공지
               </div>
               <div className="personal-notice-title">{notice.title}</div>
             </div>
@@ -543,7 +543,7 @@ function PersonalReadDetails({ notices }: { notices: PersonalNotice[] }) {
         <div className="personal-read-row" key={notice.id}>
           <div className="row-main">
             <div className="row-title">
-              [{notice.category}] {notice.title}
+              {notice.title}
             </div>
             <div className="row-sub">{notice.body}</div>
           </div>

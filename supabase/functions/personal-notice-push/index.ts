@@ -9,7 +9,7 @@
 //   1) 호출자가 관리자(profiles.role = 'admin')인지 확인
 //   2) personal_notices 행 조회
 //   3) 해당 기사(driver_id)의 push_subscriptions 전체로 Web Push 즉시 발송
-//      - 제목: [개별 공지] {category}
+//      - 제목: 개별 공지 (구분 칩 제거로 고정)
 //      - 본문: {title}
 //      - tag:  personal-notice-{id}  (같은 공지는 한 번만 표시)
 //      - url  : 생략 (서비스 워커가 앱 첫 화면으로 엽니다)
@@ -130,7 +130,7 @@ Deno.serve(async (req) => {
     const subs = (subData ?? []) as SubRow[];
 
     const payload = JSON.stringify({
-      title: `[개별 공지] ${row.category}`,
+      title: '개별 공지',
       body: row.title,
       tag: `personal-notice-${row.id}`,
     });

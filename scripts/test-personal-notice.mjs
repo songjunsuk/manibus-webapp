@@ -32,9 +32,8 @@ await build({
 
 const mod = await import(pathToFileURL(outFile).href);
 const {
-  PERSONAL_NOTICE_CHIPS,
+  PERSONAL_NOTICE_DEFAULT_CATEGORY,
   normalizePersonalCategory,
-  chipForCategory,
   visiblePersonalNotices,
   unreadPersonalNotices,
   readPersonalNotices,
@@ -50,14 +49,12 @@ function check(name, cond, extra) {
   results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra !== undefined && extra !== '' ? ` :: ${extra}` : ''}`);
 }
 
-// ── 1. 구분 칩 정규화 ───────────────────────────────────────
-check('1-1 구분 칩 4종', PERSONAL_NOTICE_CHIPS.join(',') === '블랙박스 제출,사무실 방문,서류 제출,기타', PERSONAL_NOTICE_CHIPS.join(','));
+// ── 1. 구분 정규화 (2026-12-31 구분 칩 제거 → 기본 '개별 공지') ──
+check('1-1 기본 구분 = 개별 공지', PERSONAL_NOTICE_DEFAULT_CATEGORY === '개별 공지');
 check('1-2 기타 → 개별 공지', normalizePersonalCategory('기타') === '개별 공지');
 check('1-3 빈 값 → 개별 공지', normalizePersonalCategory('  ') === '개별 공지');
-check('1-4 블랙박스 제출 유지', normalizePersonalCategory('블랙박스 제출') === '블랙박스 제출');
-check('1-5 DB 개별 공지 → 기타 칩', chipForCategory('개별 공지') === '기타');
-check('1-6 블랙박스 제출 → 같은 칩', chipForCategory('블랙박스 제출') === '블랙박스 제출');
-check('1-7 푸시 제목 [개별 공지] {category}', personalNoticePushTitle('기타') === '[개별 공지] 개별 공지' && personalNoticePushTitle('블랙박스 제출') === '[개별 공지] 블랙박스 제출');
+check('1-4 기존 레코드 구분은 그대로 유지', normalizePersonalCategory('블랙박스 제출') === '블랙박스 제출');
+check('1-5 푸시 제목은 항상 개별 공지', personalNoticePushTitle('기타') === '개별 공지' && personalNoticePushTitle('블랙박스 제출') === '개별 공지');
 
 // ── 2. 발송 입력 검증 ───────────────────────────────────────
 check('2-1 기사 미선택 차단', validatePersonalNoticeInput({ driver_name: '송준석', title: 'a', body: 'b' }) !== null);
@@ -143,12 +140,12 @@ check('5-6 schema: 실시간 publication 에 personal_notices 포함', /'persona
 check('5-7 schema: 재실행 안전 (drop policy if exists / if not exists)', (schema.match(/drop policy if exists "personal_notices_/g) ?? []).length === 4);
 
 const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('5-8 sw: 캐시 manibus-shell-v12', sw.includes("const CACHE_NAME = 'manibus-shell-v12'"));
+check('5-8 sw: 캐시 manibus-shell-v13', sw.includes("const CACHE_NAME = 'manibus-shell-v13'"));
 check('5-9 sw: push · notificationclick 핸들러', sw.includes("addEventListener('push'") && sw.includes("addEventListener('notificationclick'") && sw.includes('showNotification(payload.title'));
 check("5-10 sw: '/' → 앱 첫 화면(하위 경로) 정규화", sw.includes('function resolveNotifyUrl') && sw.includes("raw === '/'") && sw.includes('ROOT_URL'));
 
 const fn = readFileSync(path.join(root, 'supabase/functions/personal-notice-push/index.ts'), 'utf8');
-check('5-11 fn: 제목 [개별 공지] {category} · 본문 {title}', fn.includes('title: `[개별 공지] ${row.category}`') && fn.includes('body: row.title'));
+check("5-11 fn: 제목 '개별 공지' · 본문 {title}", fn.includes("title: '개별 공지'") && fn.includes('body: row.title'));
 check('5-12 fn: notice_id 로 조회 · driver_id 구독 발송 · 404/410 정리', fn.includes('body.notice_id') && fn.includes(".eq('user_id', row.driver_id)") && fn.includes('statusCode === 404 || statusCode === 410'));
 check('5-13 fn: 관리자 확인 (profiles.role !== admin → 403)', fn.includes("profile.role !== 'admin'") && fn.includes('403'));
 check('5-14 fn: 비밀키 하드코딩 없음 (Deno.env 사용)', fn.includes("Deno.env.get('VAPID_PRIVATE_KEY')") && !/VAPID_PRIVATE_KEY\s*=\s*['"]/.test(fn));

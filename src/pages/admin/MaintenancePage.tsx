@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { DriverSearchSelect } from '../../components/DriverSearchSelect';
 import { PhotoZoomModal, type ZoomPhoto } from '../../components/PhotoZoomModal';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { StatusTag } from '../../components/StatusTag';
@@ -66,7 +67,7 @@ export function MaintenancePage() {
   );
 }
 
-/** 기사 선택 드롭다운 (노선별 묶음 · 이름 · 고정차 표시) */
+/** 기사 검색 선택 칸 (이름·초성·노선·차량번호로 찾아 탭 선택) */
 function DriverSelect({
   id,
   drivers,
@@ -80,34 +81,14 @@ function DriverSelect({
   placeholder?: string;
   onChange: (driverId: string) => void;
 }) {
-  const routes = Array.from(new Set(drivers.map((d) => d.route).filter(Boolean)));
-  const noRoute = drivers.filter((d) => !d.route);
   return (
-    <select
+    <DriverSearchSelect
       id={id}
-      className="field"
+      drivers={drivers}
       value={value}
-      onChange={(event) => onChange(event.target.value)}
-    >
-      <option value="">{placeholder ?? '기사를 선택하세요'}</option>
-      {routes.map((route) => (
-        <optgroup key={route} label={route}>
-          {drivers
-            .filter((d) => d.route === route)
-            .map((d) => (
-              <option key={d.id || d.name} value={d.id} disabled={!d.id}>
-                {d.name}
-                {d.fixed_car ? ` · ${d.fixed_car}` : ''}
-              </option>
-            ))}
-        </optgroup>
-      ))}
-      {noRoute.map((d) => (
-        <option key={d.id || d.name} value={d.id} disabled={!d.id}>
-          {d.name}
-        </option>
-      ))}
-    </select>
+      placeholder={placeholder}
+      onChange={onChange}
+    />
   );
 }
 

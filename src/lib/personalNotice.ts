@@ -3,26 +3,19 @@ import type { PersonalNotice, Profile } from '../types';
 
 /**
  * 개별 기사 공지 (1:1 개인 공지 + 읽음 확인) 공용 순수 함수.
- * - 관리자 화면: 구분 칩 · 보낸 목록(미확인/확인 완료 배지)
+ * - 관리자 화면: 기사 검색 선택 · 제목 · 내용 → 발송, 보낸 목록(미확인/확인 완료 배지)
  * - 기사 화면: 내 것만 강조 배너로 표시 · '확인했어요' → read_at 기록
+ * - 2026-12-31 구분 칩 제거: 구분은 항상 기본값 '개별 공지' 하나로 저장·표시한다.
  */
 
-/** 관리자 개별 공지 구분 칩 (마지막 '기타'는 DB 에 '개별 공지'로 저장) */
-export const PERSONAL_NOTICE_CHIPS = ['블랙박스 제출', '사무실 방문', '서류 제출', '기타'] as const;
-export type PersonalNoticeChip = (typeof PERSONAL_NOTICE_CHIPS)[number];
+/** 구분 칩 없이 저장하는 기본 구분 (DB personal_notices.category 기본값과 동일) */
+export const PERSONAL_NOTICE_DEFAULT_CATEGORY = '개별 공지';
 
-/** '기타' → '개별 공지', 빈 값 → '개별 공지' 로 정규화한 저장용 구분 */
-export function normalizePersonalCategory(chipOrCategory: string | null | undefined): string {
-  const raw = (chipOrCategory ?? '').trim();
-  if (!raw || raw === '기타') return '개별 공지';
+/** 빈 값 → '개별 공지' 로 정규화한 저장용 구분 */
+export function normalizePersonalCategory(category: string | null | undefined): string {
+  const raw = (category ?? '').trim();
+  if (!raw || raw === '기타') return PERSONAL_NOTICE_DEFAULT_CATEGORY;
   return raw;
-}
-
-/** 관리자 화면 칩 표시용: DB의 '개별 공지'는 '기타' 칩으로 보여 준다 */
-export function chipForCategory(category: string): PersonalNoticeChip {
-  return (PERSONAL_NOTICE_CHIPS as readonly string[]).includes(category)
-    ? (category as PersonalNoticeChip)
-    : '기타';
 }
 
 /**
@@ -84,7 +77,7 @@ export function validatePersonalNoticeInput(input: {
   return null;
 }
 
-/** 푸시 알림 제목 문구 (Edge Function personal-notice-push 와 동일 규칙) */
-export function personalNoticePushTitle(category: string): string {
-  return `[개별 공지] ${normalizePersonalCategory(category)}`;
+/** 푸시 알림 제목 문구 (Edge Function personal-notice-push 와 동일 규칙: 항상 '개별 공지') */
+export function personalNoticePushTitle(_category?: string | null): string {
+  return PERSONAL_NOTICE_DEFAULT_CATEGORY;
 }
