@@ -139,19 +139,23 @@ const workerFetch = (url, init = {}, env = ENV) => worker.fetch(new Request(url,
   const res = await workerFetch('https://relay.example/api/health');
   const body = await res.json();
   check(
-    '1-1 /api/health → { ok:true, service:"manibus-bis-relay", configured:true }',
-    res.status === 200 && body.ok === true && body.service === SERVICE_NAME && body.service === 'manibus-bis-relay' && body.configured === true,
+    '1-1 /api/health → { ok:true, service:"manibus-bis-relay", configured:true, signalsConfigured:true }',
+    res.status === 200 && body.ok === true && body.service === SERVICE_NAME && body.service === 'manibus-bis-relay' && body.configured === true && body.signalsConfigured === true,
     JSON.stringify(body),
   );
   const resNoKey = await workerFetch('https://relay.example/api/health', {}, {});
   const bodyNoKey = await resNoKey.json();
-  check('1-2 /api/health: 키 미설정이면 configured:false', bodyNoKey.ok === true && bodyNoKey.configured === false, JSON.stringify(bodyNoKey));
+  check(
+    '1-2 /api/health: 키 미설정이면 configured:false · signalsConfigured:false',
+    bodyNoKey.ok === true && bodyNoKey.configured === false && bodyNoKey.signalsConfigured === false,
+    JSON.stringify(bodyNoKey),
+  );
 
   const sig = await workerFetch('https://relay.example/api/signals');
   const sigBody = await sig.json();
   check(
-    '1-3 /api/signals → { ok:false, status:"not_configured", message:"traffic signal API not yet enabled" }',
-    sig.status === 200 && sigBody.ok === false && sigBody.status === 'not_configured' && sigBody.message === 'traffic signal API not yet enabled',
+    '1-3 /api/signals: 좌표·itstId 없음 → 400 invalid_params (15157604 중계 구현됨)',
+    sig.status === 400 && sigBody.ok === false && sigBody.status === 'invalid_params',
     JSON.stringify(sigBody),
   );
 

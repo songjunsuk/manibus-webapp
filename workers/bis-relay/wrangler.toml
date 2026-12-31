@@ -1,5 +1,6 @@
 # manibus-bis-relay — 마니버스 실시간 BIS(버스 위치) 중계 Worker
 # 배포 전 DATA_GO_KR_BIS_KEY 는 반드시 `wrangler secret put DATA_GO_KR_BIS_KEY` 로만 넣으세요.
+# (교통안전 신호등 15157604 도 같은 키를 쓰며, 따로 쓰려면 wrangler secret put DATA_GO_KR_SIGNAL_KEY)
 # (이 파일·코드·커밋에 키 값을 절대 적지 않습니다.)
 
 name = "manibus-bis-relay"

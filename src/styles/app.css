@@ -1787,6 +1787,77 @@ html[data-theme='dark'] .nav-dir-btn.active {
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
+/* 실시간 교통안전 신호등 잔여시간 배지 (내비 카드 안 · 주간/야간 고대비) */
+.nav-signal-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--fill);
+}
+.nav-signal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.nav-signal-chip.is-green {
+  color: #0b5d1e;
+  background: #d9f7e0;
+  border-color: #1e8e3e;
+}
+.nav-signal-chip.is-yellow {
+  color: #6b4200;
+  background: #fff1c2;
+  border-color: #b26a00;
+}
+.nav-signal-chip.is-red {
+  color: #8a1414;
+  background: #ffe0dd;
+  border-color: #d93025;
+}
+.nav-signal-chip.is-unknown {
+  color: var(--quiet);
+  background: var(--card);
+  border-color: var(--faint);
+}
+html[data-theme='dark'] .nav-signal-chip.is-green {
+  color: #b8f5c6;
+  background: rgb(46 160 67 / 0.3);
+  border-color: #5fd07a;
+}
+html[data-theme='dark'] .nav-signal-chip.is-yellow {
+  color: #ffe08a;
+  background: rgb(253 214 99 / 0.22);
+  border-color: #fdd663;
+}
+html[data-theme='dark'] .nav-signal-chip.is-red {
+  color: #ffc9c4;
+  background: rgb(242 139 130 / 0.28);
+  border-color: #f28b82;
+}
+html[data-theme='dark'] .nav-signal-chip.is-unknown {
+  color: var(--quiet);
+  background: rgb(255 255 255 / 0.08);
+  border-color: var(--faint);
+}
+.nav-signal-note {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--quiet);
+  white-space: nowrap;
+}
 .nav-source-note {
   margin: 10px 0 0;
   font-size: 11px;

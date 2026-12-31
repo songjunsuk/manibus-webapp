@@ -24,6 +24,13 @@ import {
   type LiveBusSnapshot,
   type MappedLiveBus,
 } from '../../lib/bisClient';
+import {
+  createSignalPoller,
+  signalBadgeParts,
+  signalBadgeTitle,
+  type SignalPosition,
+  type SignalSnapshot,
+} from '../../lib/signalClient';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import {
@@ -145,6 +152,8 @@ export function RoutePage() {
   // 실시간 BIS(GPS) 중계 서버 — 주소가 설정된 경우에만 20초 주기로 폴링한다(미설정·오류 시 시간표 추정 폴백)
   const [bisRelayUrl, setBisRelayUrl] = useState<string>(() => getBisRelayUrl());
   const [liveSnapshot, setLiveSnapshot] = useState<LiveBusSnapshot | null>(null);
+  // 실시간 교통안전 신호등 잔여시간 배지 (중계 서버 /api/signals · 내비 실행 중에만)
+  const [signalSnapshot, setSignalSnapshot] = useState<SignalSnapshot | null>(null);
   const speechSupported = isSpeechSupported();
   // 사전 생성 턴바이트턴 경로 · 고정식 단속카메라 JSON (정적 파일, 1회 로드)
   const [navRoute, setNavRoute] = useState<NavRouteData | null>(null);
@@ -380,6 +389,30 @@ export function RoutePage() {
   // 실시간 내비 중에는 팝업·토스트·진동·브라우저 알림을 보내지 않는다.
   // 화면의 현재/다음 정류장·거리 표시와 GPS 추적을 갱신하고, 음성이 켜져 있으면 음성 안내만 읽어 준다.
   const { progress, startGps, stop } = useLiveNavigation(navStops, navRoute?.polyline ?? null);
+
+  // 실시간 신호등 폴러가 매 틱 읽는 현재 위치·진행 방향 (GPS 내비 중이 아니면 null)
+  const signalPosRef = useRef<SignalPosition | null>(null);
+  signalPosRef.current = progress.position
+    ? { lat: progress.position.lat, lng: progress.position.lng, heading: progress.heading }
+    : null;
+
+  // 실시간 신호등 잔여시간 배지 — GPS 내비가 실행 중이고 중계 서버 주소가 있을 때만 3초 주기로 조회한다.
+  // 탭이 숨겨지면(document.hidden) 요청을 쉬고, 오류·미지원 교차로면 null → 배지를 조용히 숨긴다.
+  // 참고용 화면 배지 전용이며 음성 안내에는 쓰지 않는다.
+  useEffect(() => {
+    if (progress.mode !== 'gps' || !bisRelayUrl) {
+      setSignalSnapshot(null);
+      return;
+    }
+    const poller = createSignalPoller({
+      getPosition: () => signalPosRef.current,
+      onChange: (snap) => setSignalSnapshot(snap),
+    });
+    return () => {
+      poller.stop();
+      setSignalSnapshot(null);
+    };
+  }, [progress.mode, bisRelayUrl]);
 
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
@@ -839,6 +872,21 @@ export function RoutePage() {
                         </div>
                       </div>
                     )}
+                  </div>
+                )}
+                {signalSnapshot && (
+                  <div
+                    className="nav-signal-badge"
+                    role="status"
+                    aria-live="off"
+                    title={signalBadgeTitle(signalSnapshot)}
+                  >
+                    {signalBadgeParts(signalSnapshot).map((part) => (
+                      <span key={part.kind} className={`nav-signal-chip is-${part.state}`}>
+                        {part.text}
+                      </span>
+                    ))}
+                    <span className="nav-signal-note">참고용</span>
                   </div>
                 )}
               </>

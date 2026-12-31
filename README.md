@@ -47,6 +47,7 @@ manibus-webapp/
 │  │  ├─ supabase.ts            환경변수 있을 때만 Supabase 클라이언트 생성
 │  │  ├─ busApi.ts              노선/앞뒤차 어댑터(모의 ↔ 2단계 BIS/지도 API) + 네이버 URL
 │  │  ├─ bisClient.ts           실시간 BIS 클라이언트 — 중계 Worker 호출·8초 타임아웃·실패 시 null 폴백·정류장/차량번호 매핑
+│  │  ├─ signalClient.ts        실시간 신호등(15157604) 클라이언트 — /api/signals 3초 폴링·탭 숨김 정지·오류 시 null(배지 숨김)·배지 문구
 │  │  ├─ notifications.ts       알림 권한 · Web Push 구독 · 로컬 알림
 │  │  ├─ geo.ts                 하버사인 거리 · 예상 시간
 │  │  ├─ date.ts / id.ts
@@ -133,6 +134,7 @@ npm run preview      # http://localhost:4173 (HTTPS 아님 → 일부 브라우�
 | `npm run test:pass-through-voice` | 실정차 정류장 2단계 음성 안내 · 미정차 구간 침묵 · 다음 정류장 멘트 제거 테스트 |
 | `npm run test:stop-lanes` | 9500번 정류장 차로 표기(서울 22곳만 · 인천 16곳 미표시) · 차로 음성 멘트 테스트 |
 | `npm run test:bis` | 실시간 BIS 중계 Worker(health·CORS·15초 캐시·파싱·타임아웃·구 경로 폴백) · 클라이언트(차량번호 정규화·정류장 매핑·폴백·교행) 테스트 |
+| `npm run test:signals` | 실시간 신호등(15157604) 중계 Worker(8방위 매칭·잔여시간 단위 변환·적/녹/황 정규화·24h/2.5s 캐시·일일 예산·오류/타임아웃) · 클라이언트(3초 폴러·숨김 정지·null 폴백·배지) 테스트 |
 
 ---
 
@@ -267,12 +269,24 @@ npx wrangler deploy                          # https://manibus-bis-relay.<계정
 `localStorage.setItem('manibus.bisRelayUrl', 'https://manibus-bis-relay.<계정>.workers.dev')`.
 자세한 엔드포인트·응답 예시는 [`workers/bis-relay/README.md`](workers/bis-relay/README.md) 참고.
 
+### 같은 중계 Worker 에 실시간 교통안전 신호등(15157604) 도 연결
+
+행정안전부 한국지역정보개발원 **「(전국 통합데이터) 교통안전 신호등 실시간 정보」(data.go.kr 15157604)** 를 같은 Worker 의
+`GET /api/signals?lat=&lon=&heading=` 으로 중계합니다(공식 End Point `https://apis.data.go.kr/B551982/rti` · `crsrd_map_info`·`tl_drct_info`).
+
+- 공공데이터 키는 기존 `DATA_GO_KR_BIS_KEY` 를 그대로 쓰고, 따로 쓰려면 `DATA_GO_KR_SIGNAL_KEY`(Secret)를 넣으면 우선 사용합니다.
+- GPS 내비가 **실행 중일 때만** 3초 주기로 조회하고(탭 숨김 시 정지), 교차로 목록 24시간·잔여시간 2.5초 캐시 + 일일 예산(3,000회)으로 5,000건 트래픽을 보호합니다.
+- 응답이 없거나 오류·타임아웃·미지원 교차로면 화면의 신호등 배지는 **조용히 숨겨지며**(`null`), 음성 안내에는 넣지 않습니다.
+- 화면에는 내비 카드 안에 `🟢 직진 18초 · 🔴 좌회전 24초 · 🚌 버스 12초` 와 작은 `참고용` 표시가 뜨며, **참고용 — 실제 신호등을 반드시 확인하세요** 문구를 함께 보여 줍니다.
+- 전국 API 커버리지는 2026-07 기준 서울·제주·울산 일부뿐이라 인천 구간에서는 배지가 뜨지 않을 수 있습니다. 자세한 스펙·필드는 [`workers/bis-relay/README.md`](workers/bis-relay/README.md).
+
 ---
 
 ## ④ 로드맵
 
 ### 2단계 — 실시간 데이터 연동
 - **실시간 BIS 중계 Worker(`workers/bis-relay/`) + `src/lib/bisClient.ts` 준비 완료** — Cloudflare 계정에 배포하고 `VITE_BIS_RELAY_URL` 을 넣으면 바로 실시간 모드로 전환(그 전까지는 시간표 추정 그대로)
+- **실시간 신호등(15157604) 중계 `/api/signals` + `src/lib/signalClient.ts` + 내비 카드 잔여시간 배지 준비 완료** — 같은 Worker 를 배포하면 자동으로 켜짐(미배포·미지원 지역에서는 배지 숨김)
 - `src/lib/busApi.ts` 의 `busApi` 를 `createRealBusApi({ bisServiceKey, kakaoRestKey, tmapAppKey })` 로 교체
   - **공공데이터포털 TAGO 버스위치정보(BIS)**: 노선별 실시간 버스 위치·도착 예정 정보
   - **카카오모빌리티 / 티맵 API**: 정밀 노선 형상·구간별 교통 소요시간 → 앞뒤차 간격·정류장 혼잡도 계산

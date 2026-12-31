@@ -14,6 +14,8 @@ export interface NavProgress {
   mode: NavMode;
   position: GeoPoint | null;
   accuracy: number | null;
+  /** GPS 진행 방향(도, 0=북·시계방향). 기기가 진행 방향을 주지 않으면 null */
+  heading: number | null;
   /** 현재 위치에서 가장 가까운 정류장 인덱스 */
   currentIndex: number | null;
   distanceToNearestM: number | null;
@@ -41,6 +43,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
   const [mode, setMode] = useState<NavMode>('idle');
   const [position, setPosition] = useState<GeoPoint | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [heading, setHeading] = useState<number | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<number | null>(null);
 
@@ -62,6 +65,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
     setMode('idle');
     setPosition(null);
     setAccuracy(null);
+    setHeading(null);
     setGpsError(null);
     setLastUpdated(null);
   }, [clearTimers]);
@@ -75,6 +79,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
       setMode('idle');
       setPosition(null);
       setAccuracy(null);
+      setHeading(null);
       setGpsError(null);
       setLastUpdated(null);
     }
@@ -84,6 +89,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
     clearTimers();
     setGpsError(null);
     setAccuracy(null);
+    setHeading(null);
     setLastUpdated(null);
     setPosition(null);
 
@@ -98,6 +104,11 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
       (pos) => {
         setPosition({ lat: pos.coords.latitude, lng: pos.coords.longitude });
         setAccuracy(pos.coords.accuracy ?? null);
+        setHeading(
+          typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
+            ? pos.coords.heading
+            : null,
+        );
         setLastUpdated(Date.now());
         setGpsError(null);
       },
@@ -124,6 +135,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
         mode,
         position,
         accuracy,
+        heading,
         currentIndex: null,
         distanceToNearestM: null,
         nextIndex: null,
@@ -160,6 +172,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
       mode,
       position,
       accuracy,
+      heading,
       currentIndex,
       distanceToNearestM,
       nextIndex,
@@ -170,7 +183,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
       gpsError,
       lastUpdated,
     };
-  }, [mode, position, accuracy, gpsError, lastUpdated, stops, routePolyline]);
+  }, [mode, position, accuracy, heading, gpsError, lastUpdated, stops, routePolyline]);
 
   return { progress, startGps, stop };
 }
