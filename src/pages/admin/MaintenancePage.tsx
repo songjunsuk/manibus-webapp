@@ -221,7 +221,7 @@ function DirectSwapCard() {
           (m) =>
             m.status !== '완료' &&
             m.direct === true &&
-            m.driver_id === row.driverId &&
+            (m.driver_id === row.driverId || m.driver_name === row.driverName) &&
             m.date === swapDate &&
             normalizeCar(m.replace_car) === row.replaceCar,
         );

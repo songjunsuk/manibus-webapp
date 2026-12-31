@@ -481,8 +481,25 @@ export function createSupabaseStore(): ManibusStore {
 
     async createMaintenanceRequest(input: CreateMaintenanceInput): Promise<void> {
       const sb = getSupabase();
+      // 관리자 직접 대차 등록 화면은 데모 프로필(u-driver-… 등 UUID가 아닌 id)로 기사 목록을 만든다.
+      // Supabase 모드에서는 이름으로 실제 profiles.id(UUID)를 찾아 넣어야 FK·RLS를 통과한다.
+      let driverId = input.driver_id;
+      const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      if (!uuidPattern.test(driverId)) {
+        const { data: profile, error: lookupError } = await sb
+          .from('profiles')
+          .select('id')
+          .eq('name', input.driver_name)
+          .limit(1)
+          .maybeSingle();
+        assertOk(lookupError, '기사 프로필 확인');
+        if (!profile) {
+          throw new Error(`${input.driver_name}님의 직원 프로필을 찾을 수 없어요.`);
+        }
+        driverId = (profile as { id: string }).id;
+      }
       const { error } = await sb.from('maintenance_requests').insert({
-        driver_id: input.driver_id,
+        driver_id: driverId,
         driver_name: input.driver_name,
         car: input.car,
         category: input.category,
