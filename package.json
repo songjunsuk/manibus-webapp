@@ -22,7 +22,8 @@
     "test:pass-through-voice": "node scripts/test-pass-through-voice.mjs",
     "test:oncoming": "node scripts/test-oncoming.mjs",
     "test:bis": "node scripts/test-bis.mjs",
-    "test:signals": "node scripts/test-signals.mjs"
+    "test:signals": "node scripts/test-signals.mjs",
+    "test:direct-swap": "node scripts/test-direct-swap.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

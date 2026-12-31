@@ -2611,6 +2611,65 @@ html[data-theme='dark'] .bus-badge.mine {
   display: block;
 }
 
+/* ── 관리자 직접 대차 등록 ──────────────────────────────── */
+.swap-block-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+}
+.swap-divider {
+  height: 1px;
+  background: var(--fill);
+  margin: 16px 0;
+}
+.swap-preview {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--fill);
+}
+.swap-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--quiet);
+  margin-bottom: 8px;
+}
+.swap-row {
+  background: var(--fill);
+  border-radius: 14px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  border: 1px solid transparent;
+}
+.swap-row.unconfirmed {
+  border-color: var(--amber);
+}
+.swap-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.swap-row-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.swap-row-reason {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--amber);
+  line-height: 1.4;
+}
+
 /* ── 연차·휴무 신청 취소 (신청일 5일 전까지만) ───────────── */
 .leave-actions {
   display: flex;

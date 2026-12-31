@@ -154,6 +154,12 @@ export interface MaintenanceRequest {
   created_at?: string | null;
   /** 증상 사진 (Canvas 리사이즈·JPEG 압축 Data URL, 최대 3장) */
   photos?: string[];
+  /**
+   * 관리자가 기사 요청 없이 직접 등록한 대차 (2026-12-31 추가).
+   * true 이면 date 에 지정한 그 날짜 배차에만 적용하고, 기사가 올린 정비 요청(false/없음)은
+   * 기존처럼 정비 완료 전까지 유지한다.
+   */
+  direct?: boolean;
 }
 
 export interface Notice {

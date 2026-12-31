@@ -346,13 +346,14 @@ export function createLocalStore(): ManibusStore {
         category: input.category,
         note: input.note,
         date: input.date,
-        status: '접수',
-        replace_car: '',
-        admin_note: '',
-        unread_for_driver: false,
+        status: input.status ?? '접수',
+        replace_car: input.replace_car ?? '',
+        admin_note: input.admin_note ?? '',
+        unread_for_driver: input.unread_for_driver ?? false,
         updated_at: now,
         created_at: now,
         photos: input.photos ?? [],
+        direct: input.direct ?? false,
       };
       maintenance.unshift(item);
       try {

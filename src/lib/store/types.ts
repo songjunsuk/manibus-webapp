@@ -44,6 +44,13 @@ export interface CreateMaintenanceInput {
   date: string;
   /** 증상 사진 (압축된 Data URL, 선택) */
   photos?: string[];
+  /** 관리자가 직접 등록하는 대차인지 (기본 false = 기사 정비 요청) */
+  direct?: boolean;
+  /** 생성하면서 바로 반영할 값 (관리자 직접 대차 등록용 · 생략 시 '접수'·빈 대차) */
+  status?: MaintStatus;
+  replace_car?: string;
+  admin_note?: string;
+  unread_for_driver?: boolean;
 }
 
 export interface MaintenancePatch {

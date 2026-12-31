@@ -13,6 +13,7 @@ import {
   toDateKey,
 } from '../../lib/date';
 import { buildDayAlarms, departureAlarmTitle } from '../../lib/alarmSchedule';
+import { findActiveReplacement, replacementCars } from '../../lib/directSwap';
 import { noticeContent, noticeMeta, noticeSummary, pickImportantNotice } from '../../lib/notice';
 import { loadTurnaroundFlags, resolveDriverTurnaround } from '../../lib/turnaround';
 import { ROUTE_NAMES, type AmendedDispatch, type MyDay } from '../../types';
@@ -99,13 +100,23 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const unreadDone = myMaintenance.filter(
     (m) => m.status === '완료' && m.unread_for_driver,
   );
-  const activeReplacement =
-    myMaintenance.find((m) => m.status !== '완료' && m.replace_car.trim() !== '') ?? null;
-
-  const isReplacement = Boolean(cur && activeReplacement && cur.car === profile.fixed_car);
+  const activeReplacement = findActiveReplacement({
+    maintenance: myMaintenance,
+    profileId: profile.id,
+    profileName: profile.name,
+    fixedCar: profile.fixed_car,
+    curKey,
+    curCar: cur?.car,
+  });
+  const replaceInfo = activeReplacement
+    ? replacementCars(activeReplacement, profile.fixed_car)
+    : null;
+  const isReplacement = Boolean(
+    cur && activeReplacement && replaceInfo && replaceInfo.replaceCar,
+  );
   const carDisplay = cur
-    ? isReplacement && activeReplacement
-      ? `${activeReplacement.replace_car} (대차 · 원차 ${cur.car})`
+    ? isReplacement && replaceInfo
+      ? `${replaceInfo.replaceCar} (대차 · 원차 ${replaceInfo.origCar || cur.car})`
       : cur.car
     : '';
   const heroBadge = isReplacement
@@ -254,10 +265,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               : heroNote || cur.type}
           </div>
 
-          {isReplacement && activeReplacement && (
+          {isReplacement && activeReplacement && replaceInfo && (
             <div className="hero-replace-box">
               <strong>
-                대차 배정 안내: {profile.fixed_car} → {activeReplacement.replace_car}
+                대차 배정 안내: {replaceInfo.origCar} → {replaceInfo.replaceCar}
               </strong>
               {activeReplacement.admin_note ||
                 `${activeReplacement.category} ${activeReplacement.status} 중입니다.`}

@@ -97,6 +97,7 @@ interface MaintRecord {
   unread_for_driver: boolean | null;
   updated_at: string | null;
   created_at: string | null;
+  direct?: boolean | null;
 }
 
 interface NoticeRecord {
@@ -160,6 +161,7 @@ function mapMaint(row: MaintRecord): MaintenanceRequest {
     replace_car: row.replace_car ?? '',
     admin_note: row.admin_note ?? '',
     unread_for_driver: Boolean(row.unread_for_driver),
+    direct: Boolean(row.direct),
     updated_at: row.updated_at ?? row.created_at ?? '',
     created_at: row.created_at,
   };
@@ -486,10 +488,11 @@ export function createSupabaseStore(): ManibusStore {
         category: input.category,
         note: input.note,
         date: input.date,
-        status: '접수',
-        replace_car: '',
-        admin_note: '',
-        unread_for_driver: false,
+        status: input.status ?? '접수',
+        replace_car: input.replace_car ?? '',
+        admin_note: input.admin_note ?? '',
+        unread_for_driver: input.unread_for_driver ?? false,
+        direct: input.direct ?? false,
       });
       assertOk(error, '정비 요청 접수');
     },

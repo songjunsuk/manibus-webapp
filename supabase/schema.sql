@@ -108,9 +108,14 @@ create table if not exists public.maintenance_requests (
   replace_car text not null default '',     -- 대차 차량번호 (예비차)
   admin_note text not null default '',      -- 안내 / 완료 메모
   unread_for_driver boolean not null default false, -- 정비 완료 알림 배너 표시 여부
+  direct boolean not null default false,     -- 관리자가 기사 요청 없이 직접 등록한 대차 (지정 날짜에만 적용)
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- 이미 만든 DB용: 관리자 직접 대차 컬럼 추가 (여러 번 실행해도 안전)
+alter table public.maintenance_requests
+  add column if not exists direct boolean not null default false;
 
 create index if not exists maintenance_driver_idx on public.maintenance_requests (driver_id, date);
 
@@ -394,9 +399,11 @@ drop policy if exists "maint_insert_own" on public.maintenance_requests;
 create policy "maint_insert_own" on public.maintenance_requests
   for insert to authenticated
   with check (
-    driver_id = auth.uid()
-    and status = '접수'
-    and unread_for_driver = false
+    (driver_id = auth.uid()
+      and status = '접수'
+      and unread_for_driver = false
+      and direct = false)
+    or public.is_admin()
   );
 
 drop policy if exists "maint_update_admin" on public.maintenance_requests;
