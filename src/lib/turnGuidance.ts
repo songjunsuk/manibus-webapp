@@ -1,4 +1,4 @@
-import { stageForDistance, type VoiceStage } from './voice';
+import { FORK_ANNOUNCE_MAX_M, stageForDistance, type VoiceStage } from './voice';
 
 /**
  * 사전 생성 턴바이턴(Valhalla·OSM) · 고정식 단속카메라(경찰청 표준데이터) 음성 안내 계산.
@@ -136,7 +136,61 @@ export function maneuverBase(m: NavManeuver): string {
   return action || place;
 }
 
+/** 갈림길·IC·분기점·진출입 램프로 분류하는 maneuver 종류 (Valhalla) */
+const FORK_MANEUVER_TYPES = new Set([18, 19, 20, 21, 23, 24]);
+/** instruction 에 이정표 낱말이 있으면 갈림길로 본다 */
+const FORK_INSTRUCTION_RE = /방면|출구|분기점|진출|JC|IC|램프/;
+
+/**
+ * 갈림길(fork/ramp) 판별 — 갈림길·IC·분기점·진출입 램프는 1km 전부터 4단계로 안내한다.
+ * - type 18·19·20·21(램프·진출), 23·24(계속·분기)
+ * - 또는 instruction 에 방면·출구·분기점·진출·JC·IC·램프 포함
+ */
+export function isForkManeuver(m: NavManeuver): boolean {
+  if (!m) return false;
+  if (FORK_MANEUVER_TYPES.has(m.type)) return true;
+  return FORK_INSTRUCTION_RE.test(String(m.instruction || ''));
+}
+
+/** 갈림길 안내문을 이정표 기반 자연스러운 말투로 바꾼다 (":…출구로 진출하세요.") */
+function forkCommandText(m: NavManeuver): string {
+  let s = String(m.instruction || '').trim().replace(/\s+/g, ' ');
+  // \"김포방면\" → \"김포 방면\"
+  s = s.replace(/([^\s])(방면)/g, '$1 $2');
+  // 도로명·번호 슬래시: \"88/올림픽대로\" → \"88 올림픽대로\", \"김포대로/48\" → \"김포대로 48\", \"올림픽대로/김포공항\" → \"올림픽대로, 김포공항\"
+  s = s
+    .replace(/(\d[A-Za-z]?)\s*\/\s*/g, '$1 ')
+    .replace(/([가-힣A-Za-z]+)\s*\/\s*(\d[A-Za-z]?)/g, '$1 $2')
+    .replace(/\s*\/\s*/g, ', ');
+  // ending → 자연스러운 안내 명령문
+  if (/계속 진행$/.test(s)) s = `${s}하세요.`;
+  else if (/계속$/.test(s)) s = `${s} 진행하세요.`;
+  else if (/따라 진행$/.test(s)) s = `${s}하세요.`;
+  else if (/진출$/.test(s) || /진입$/.test(s) || /진행$/.test(s)) s = `${s}하세요.`;
+  else s = `${s}입니다.`;
+  return s;
+}
+
+/** 이정표(도로명·방면·출구·분기점) 기반 갈림길 음성 멘트 (1km → 500m → 300m → 잠시 후) */
+export function forkVoiceText(m: NavManeuver, stage: VoiceStage): string {
+  const prefix =
+    stage === '1km'
+      ? '1킬로미터 전방'
+      : stage === '500'
+        ? '500미터 전방'
+        : stage === '300'
+          ? '300미터 전방'
+          : '잠시 후';
+  const command = forkCommandText(m);
+  // 문구에 도로명이 없으면 이정표(streetName)의 도로명을 앞에 덧붙인다.
+  const road = cleanRoadName(m.streetName || '');
+  const ins = String(m.instruction || '');
+  const landmark = road && !ins.includes(road) ? `${road}, ` : '';
+  return `${prefix}, ${landmark}${command}`;
+}
+
 export function maneuverVoiceText(m: NavManeuver, stage: VoiceStage): string {
+  if (isForkManeuver(m)) return forkVoiceText(m, stage);
   const base = maneuverBase(m);
   if (stage === '500') return `500미터 전방 ${base}입니다.`;
   if (stage === '300') return `300미터 전방 ${base}입니다.`;
@@ -268,9 +322,11 @@ export function collectGuidanceTriggers(params: {
   if (turnsOn && route) {
     route.maneuvers.forEach((m, index) => {
       if (!isVoiceManeuver(m)) return;
+      const fork = isForkManeuver(m);
       const delta = m.distanceM - progressM;
-      if (delta < -25 || delta > 560) return;
-      const stage = stageForDistance(Math.max(0, delta));
+      // 갈림길·IC·분기점·진출입 램프는 1km 전(최대 1,100m)부터, 일반 회전은 500m부터
+      if (delta < -25 || delta > (fork ? FORK_ANNOUNCE_MAX_M : 560)) return;
+      const stage = stageForDistance(Math.max(0, delta), fork);
       if (!stage) return;
       const key = `turn:${index}:${m.distanceM}:${stage}`;
       if (announced.has(key)) return;

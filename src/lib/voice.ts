@@ -9,7 +9,10 @@ import type { GeoPoint, StopLane } from '../types';
 
 const VOICE_STORAGE_KEY = 'manibus.navVoice';
 
-export type VoiceStage = '500' | '300' | 'soon';
+export type VoiceStage = '1km' | '500' | '300' | 'soon';
+
+/** 갈림길·IC·분기점·진출입 램프 1km 전 안내 상한 거리 (m) */
+export const FORK_ANNOUNCE_MAX_M = 1100;
 
 /** 정류장 차로 낱말 (음성용) — null 이면 차로 안내 없음 */
 export function stopLaneWord(lane: StopLane | null | undefined): string | null {
@@ -19,17 +22,19 @@ export function stopLaneWord(lane: StopLane | null | undefined): string | null {
 }
 
 /**
- * 3단계 거리 구간 (직선거리, m)
+ * 거리 구간 (직선거리, m)
  * - 500m 전: 350m < d <= 550m
  * - 300m 전: 160m < d <= 350m
  * - 잠시 후 : d <= 150m
- * ※ 정류장·미정차 지점의 좌표만 있어 실제 도로 회전(좌·우회전)은 판단하지 않는다.
+ * - fork=true(갈림길·IC·분기점·진출입 램프)만 1km 전 추가: 550m < d <= 1,100m
+ * ※ 일반 교차로 회전은 500m부터, 갈림길·램프는 1km → 500m → 300m → 잠시 후 4단계.
  */
-export function stageForDistance(distanceM: number): VoiceStage | null {
+export function stageForDistance(distanceM: number, fork = false): VoiceStage | null {
   if (!Number.isFinite(distanceM) || distanceM < 0) return null;
   if (distanceM <= 150) return 'soon';
   if (distanceM > 160 && distanceM <= 350) return '300';
   if (distanceM > 350 && distanceM <= 550) return '500';
+  if (fork && distanceM > 550 && distanceM <= FORK_ANNOUNCE_MAX_M) return '1km';
   return null;
 }
 
@@ -239,8 +244,10 @@ export function speakKorean(text: string, interrupt = true): boolean {
     if (interrupt) synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'ko-KR';
-    utterance.rate = 1;
-    utterance.pitch = 1;
+    // 버스 소음 속에서도 또렷하게 들리도록 볼륨은 최대치, 속도·음높이는 약간 또렷한 쪽으로
+    utterance.volume = 1;
+    utterance.rate = 0.98;
+    utterance.pitch = 1.02;
     const voices = synth.getVoices?.() ?? [];
     const koVoice =
       voices.find((voice) => (voice.lang || '').toLowerCase().startsWith('ko')) ??
