@@ -13,19 +13,19 @@ import {
 } from '../../lib/activeBuses';
 import { buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
-import { estimateMinutes, formatDistance, haversineMeters } from '../../lib/geo';
+import { estimateMinutes, formatDistance } from '../../lib/geo';
 import {
   cancelSpeech,
   cleanStopName,
+  createStopVoiceLog,
   isSpeechSupported,
   loadVoiceEnabled,
-  nextStopAnnouncement,
+  planStopVoice,
   saveVoiceEnabled,
   speakKorean,
-  stageAnnouncement,
-  stageForDistance,
   stopLaneWord,
-  type VoiceStage,
+  type NavVoiceStop,
+  type StopVoiceLog,
 } from '../../lib/voice';
 import { formatStopWithLane, getStopLane } from '../../data/stopLanes';
 import { ROUTES, ROUTE_SOURCE_LABEL } from '../../data/routes';
@@ -62,15 +62,7 @@ import { ROUTE_NAMES, type RouteName, type RouteStop, type StopLane } from '../.
 const ROUTE_SESSION_KEY = 'manibus.route';
 
 /** 음성 안내 중복 방지 기록 (내비 시작·노선/방향 변경 때 초기화) */
-interface VoiceLog {
-  /** 마지막으로 "다음 정류장은 …"을 읽은 실정차 정류장 인덱스 */
-  nextAnnouncedActual: number | null;
-  /** 노드별로 이미 읽은 단계 (500 / 300 / soon) */
-  stages: Map<number, Set<VoiceStage>>;
-  /** 노드별 직전 직선거리(m) — 가까워질 때만 발화하기 위한 기록 */
-  lastDist: Map<number, number>;
-  /** 150m 이내 도착을 안내한 실정차 정류장 인덱스 */
-  arrived: Set<number>;
+interface VoiceLog extends StopVoiceLog {
   /** 회전·단속카메라 안내: 이미 읽은 (종류:번호:거리:단계) 키 */
   announced: Set<string>;
   /** 종점 도착 안내까지 끝났는지 */
@@ -79,10 +71,7 @@ interface VoiceLog {
 
 function emptyVoiceLog(): VoiceLog {
   return {
-    nextAnnouncedActual: null,
-    stages: new Map<number, Set<VoiceStage>>(),
-    lastDist: new Map<number, number>(),
-    arrived: new Set<number>(),
+    ...createStopVoiceLog(),
     announced: new Set<string>(),
     finished: false,
   };
@@ -256,10 +245,19 @@ export function RoutePage() {
   /** 화면 표시용: 정류장 이름 뒤에 중앙차선/가변차선 괄호 (확인된 9500번 정류장만) */
   const stopLabel = (stop: { name: string; lane: StopLane | null } | null | undefined) =>
     stop ? formatStopWithLane(stop.name, stop.lane) : '';
-  /** 실정차 인덱스 → 전체 노드 인덱스 (음성 안내 시 현재 기준 노드 찾기용) */
-  const nodeIndexByActual = useMemo(
-    () => rows.filter((row) => row.actualIndex !== null).map((row) => row.nodeIndex),
-    [rows],
+  // 음성 안내용 전체 노드: 실정차 정류장은 isStop=true, 미정차·경유·가상 노드는 isPassThrough=true
+  const voiceStops = useMemo<NavVoiceStop[]>(
+    () =>
+      rows.map(({ node, actualIndex }) => ({
+        id: node.id,
+        name: node.name,
+        lat: node.lat,
+        lng: node.lng,
+        isStop: actualIndex !== null,
+        isPassThrough: actualIndex === null,
+        lane: actualIndex !== null ? getStopLane(route, node.id) : null,
+      })),
+    [rows, route],
   );
 
   // 실시간 내비 중에는 팝업·토스트·진동·브라우저 알림을 보내지 않는다.
@@ -476,7 +474,8 @@ export function RoutePage() {
   // 화면을 떠나면 진행 중인 음성 안내를 멈춘다.
   useEffect(() => () => cancelSpeech(), []);
 
-  // ===== 실시간 내비 음성 안내 (3단계 거리: 500m → 300m → 잠시 후 · 각 노드·단계당 1회) =====
+  // ===== 실시간 내비 음성 안내 (3단계 거리: 500m → 300m → 잠시 후 · 각 실정차 정류장·단계당 1회) =====
+  // 미정차·경유 구간은 안내하지 않는다 (planStopVoice 가 실정차 정류장만 계산).
   useEffect(() => {
     if (!voiceOn || !speechSupported) return;
     if (progress.mode !== 'gps' || !progress.position) return;
@@ -486,7 +485,6 @@ export function RoutePage() {
 
     const position = progress.position;
     const anchorActual = progress.currentIndex;
-    const anchorNodeIndex = nodeIndexByActual[anchorActual] ?? -1;
 
     // 1) 종점 도착
     if (progress.isAtLastStop && currentStop) {
@@ -502,60 +500,20 @@ export function RoutePage() {
       return;
     }
 
-    // 2) 3단계 거리 안내 — 실정차 정류장 + 미정차·경유 지점(IC/JC 등)
-    const stageMessages: string[] = [];
-    let arrivedNow = false;
-    rows.forEach(({ node, nodeIndex, actualIndex }) => {
-      const isStop = actualIndex !== null;
-      if (isStop) {
-        // 이미 지난 정류장은 안내하지 않음
-        if (actualIndex < anchorActual) return;
-        if (log.arrived.has(actualIndex)) return;
-      } else {
-        // 가상 정류소(BIS 위치 표시용)는 안내하지 않고, 현재 기준 정류장보다 뒤의 노드도 건너뜀
-        if (node.kind === 'virtual') return;
-        if (nodeIndex <= anchorNodeIndex) return;
-      }
-
-      const distance = haversineMeters(position, node);
-      const prev = log.lastDist.get(nodeIndex);
-      log.lastDist.set(nodeIndex, distance);
-      // 멀어지는 중이면(역주행·이미 지나침) 발화하지 않음
-      if (prev !== undefined && distance > prev + 10) return;
-
-      const stage = stageForDistance(distance);
-      if (!stage) return;
-      const done = log.stages.get(nodeIndex) ?? new Set<VoiceStage>();
-      if (done.has(stage)) return;
-      done.add(stage);
-      log.stages.set(nodeIndex, done);
-
-      const name = cleanStopName(node.name);
-      if (isStop && actualIndex !== null) {
-        if (stage === 'soon') {
-          log.arrived.add(actualIndex);
-          arrivedNow = true;
-        }
-        stageMessages.push(
-          stageAnnouncement(name, 'stop', stage, getStopLane(route, node.id)),
-        );
-      } else {
-        // 미정차·경유 지점: 좌·우회전 추측 없이 "구간을 통과합니다"만 안내
-        stageMessages.push(stageAnnouncement(name, 'waypoint', stage));
-      }
-    });
-
-    // 3) 다음 실정차 정류장이 바뀔 때 (이미 지난 정류장은 다시 안내하지 않음)
-    let nextMessage: string | null = null;
-    if (
-      nextStop &&
-      progress.nextIndex !== null &&
-      log.nextAnnouncedActual !== progress.nextIndex &&
-      !log.arrived.has(progress.nextIndex)
-    ) {
-      log.nextAnnouncedActual = progress.nextIndex;
-      nextMessage = nextStopAnnouncement(nextStop.name, nextStop.lane);
-    }
+    // 2) 3단계 거리 안내 + 3) 다음 정류장 안내 — 실정차 정류장만.
+    //    미정차·경유 구간(isPassThrough)은 500m·300m·잠시 후·다음 정류장·도착 안내를 모두 건너뛴다.
+    const stopPlan = planStopVoice(
+      voiceStops,
+      {
+        position,
+        anchorActual,
+        nextIndex: progress.nextIndex,
+      },
+      log,
+    );
+    const stageMessages = stopPlan.stageMessages;
+    const arrivedNow = stopPlan.arrivedNow;
+    const nextMessage = stopPlan.nextMessage;
 
     // 4) 사전 생성 경로의 회전·분기 안내 + 고정식 단속카메라 안내 (500m → 300m → 잠시 후)
     const guidance = collectGuidanceTriggers({
@@ -581,9 +539,7 @@ export function RoutePage() {
     voiceOn,
     speechSupported,
     currentStop,
-    nextStop,
-    rows,
-    nodeIndexByActual,
+    voiceStops,
     navRoute,
     cameraData,
     turnsOn,

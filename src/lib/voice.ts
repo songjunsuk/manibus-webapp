@@ -4,7 +4,8 @@
  * - window.speechSynthesis 를 지원하지 않는 환경에서는 오류 없이 조용히 건너뛴다.
  */
 
-import type { StopLane } from '../types';
+import { haversineMeters } from './geo';
+import type { GeoPoint, StopLane } from '../types';
 
 const VOICE_STORAGE_KEY = 'manibus.navVoice';
 
@@ -37,8 +38,8 @@ export function stageForDistance(distanceM: number): VoiceStage | null {
  * - 실정차 정류장: "{이름} 500미터 전입니다." / "300미터 전입니다." / "잠시 후 {이름} 정류장입니다."
  *   lane 이 center/curb 이면 차로를 덧붙인다:
  *   "{이름}, 중앙차선 500미터 전입니다." / "잠시 후 {이름}, 가변차선 정류장입니다."
- * - 미정차·경유 지점: "{이름} 500미터 전입니다." / "300미터 전입니다." / "잠시 후 {이름} 구간을 통과합니다."
- *   (좌회전·우회전은 추측하지 않는다 — 실제 도로 안내 데이터 없음)
+ * - 미정차·경유 지점용 waypoint 문구는 과거 문자열 호환용으로만 남겨 둔다.
+ *   실시간 내비(planStopVoice)는 미정차·경유 구간을 아예 안내하지 않는다.
  */
 export function stageAnnouncement(
   name: string,
@@ -71,6 +72,124 @@ export function nextStopAnnouncement(
   return laneWord
     ? `다음 정류장은 ${base}, ${laneWord}입니다.`
     : `다음 정류장은 ${base}입니다.`;
+}
+
+/** 실시간 내비 음성 안내에 쓰는 노드 한 개 (실정차 + 미정차·경유 노드 포함) */
+export interface NavVoiceStop extends GeoPoint {
+  id: string;
+  name: string;
+  /** 실정차 정류장 여부 (false = 미정차·경유·가상 노드) */
+  isStop: boolean;
+  /** 미정차(경유) 구간 여부 — true 이면 어떤 음성도 내지 않는다 */
+  isPassThrough?: boolean;
+  /** 실정차 정류장의 중앙차선/가변차선 구분 */
+  lane?: StopLane | null;
+}
+
+/** 음성 안내 대상인 실정차 정류장인가 — 미정차(경유) 구간은 제외 */
+export function isVoiceStop(stop: NavVoiceStop): boolean {
+  return stop.isPassThrough !== true && stop.isStop !== false;
+}
+
+/** 실시간 내비 정류장 음성 안내 중복 방지 기록 */
+export interface StopVoiceLog {
+  /** 마지막으로 "다음 정류장은 …"을 읽은 실정차 정류장 인덱스 */
+  nextAnnouncedActual: number | null;
+  /** 노드별로 이미 읽은 단계 (500 / 300 / soon) */
+  stages: Map<number, Set<VoiceStage>>;
+  /** 노드별 직전 직선거리(m) — 가까워질 때만 발화하기 위한 기록 */
+  lastDist: Map<number, number>;
+  /** '잠시 후'/도착을 안내한 실정차 정류장 인덱스 */
+  arrived: Set<number>;
+}
+
+export function createStopVoiceLog(): StopVoiceLog {
+  return {
+    nextAnnouncedActual: null,
+    stages: new Map<number, Set<VoiceStage>>(),
+    lastDist: new Map<number, number>(),
+    arrived: new Set<number>(),
+  };
+}
+
+export interface StopVoicePlanInput {
+  position: GeoPoint;
+  /** 현재 기준 실정차 정류장 인덱스 (실정차 목록 기준) */
+  anchorActual: number;
+  /** 다음 실정차 정류장 인덱스 (실정차 목록 기준). 없으면 null */
+  nextIndex: number | null;
+}
+
+export interface StopVoicePlan {
+  /** 3단계 거리 안내 멘트 — 실정차 정류장만 */
+  stageMessages: string[];
+  /** "다음 정류장은 …" 멘트 — 실정차 정류장 기준 */
+  nextMessage: string | null;
+  /** 이번 틱에 '잠시 후' 단계로 도착 처리된 실정차 정류장이 있는지 */
+  arrivedNow: boolean;
+}
+
+/**
+ * 실시간 내비 정류장 음성 안내 한 틱 계산 (순수 함수).
+ * - 미정차(경유)·가상 노드(`isPassThrough === true` 또는 `isStop === false`)는
+ *   500m · 300m · 잠시 후 안내를 모두 건너뛴다(거리 기록도 하지 않는다).
+ * - "다음 정류장" 안내 타깃은 실정차 정류장 목록에서만 고른다.
+ */
+export function planStopVoice(
+  stops: NavVoiceStop[],
+  input: StopVoicePlanInput,
+  log: StopVoiceLog,
+): StopVoicePlan {
+  const actualIndexes: number[] = [];
+  stops.forEach((stop, nodeIndex) => {
+    if (isVoiceStop(stop)) actualIndexes.push(nodeIndex);
+  });
+  const actualStops = actualIndexes.map((nodeIndex) => stops[nodeIndex]);
+
+  const stageMessages: string[] = [];
+  let arrivedNow = false;
+
+  actualStops.forEach((stop, actualIndex) => {
+    if (actualIndex < input.anchorActual) return;
+    if (log.arrived.has(actualIndex)) return;
+    const nodeIndex = actualIndexes[actualIndex];
+    const distance = haversineMeters(input.position, stop);
+    const prev = log.lastDist.get(nodeIndex);
+    log.lastDist.set(nodeIndex, distance);
+    // 멀어지는 중이면(역주행·이미 지나침) 발화하지 않음
+    if (prev !== undefined && distance > prev + 10) return;
+
+    const stage = stageForDistance(distance);
+    if (!stage) return;
+    const done = log.stages.get(nodeIndex) ?? new Set<VoiceStage>();
+    if (done.has(stage)) return;
+    done.add(stage);
+    log.stages.set(nodeIndex, done);
+
+    if (stage === 'soon') {
+      log.arrived.add(actualIndex);
+      arrivedNow = true;
+    }
+    stageMessages.push(
+      stageAnnouncement(cleanStopName(stop.name), 'stop', stage, stop.lane ?? null),
+    );
+  });
+
+  let nextMessage: string | null = null;
+  const nextIndex = input.nextIndex;
+  if (
+    nextIndex !== null &&
+    nextIndex >= 0 &&
+    nextIndex < actualStops.length &&
+    log.nextAnnouncedActual !== nextIndex &&
+    !log.arrived.has(nextIndex)
+  ) {
+    log.nextAnnouncedActual = nextIndex;
+    const nextStop = actualStops[nextIndex];
+    nextMessage = nextStopAnnouncement(nextStop.name, nextStop.lane ?? null);
+  }
+
+  return { stageMessages, nextMessage, arrivedNow };
 }
 
 /** 정류장·지점 이름에서 "(미정차)"·"(가상)" 꼬리말을 뗀 표시 이름 */
