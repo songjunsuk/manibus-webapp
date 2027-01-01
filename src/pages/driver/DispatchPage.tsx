@@ -11,7 +11,13 @@ import {
   shortLabel,
   toDateKey,
 } from '../../lib/date';
-import { buildDayAlarms, departureAlarmTitle } from '../../lib/alarmSchedule';
+import {
+  LEAD_MINUTE_OPTIONS,
+  buildDayAlarmsForLeads,
+  departureAlarmTitle,
+  leadMinutesLabel,
+  normalizeLeadMinutesList,
+} from '../../lib/alarmSchedule';
 import { findActiveReplacement, replacementCars } from '../../lib/directSwap';
 import { noticeContent, noticeMeta, noticeSummary, pickImportantNotice } from '../../lib/notice';
 import {
@@ -55,7 +61,7 @@ import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 const DATE_KEY = 'manibus.driver.date';
 
 export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
-  const { profile, snapshot, store, refresh, alarm, setAlarmEnabled, notify } = useApp();
+  const { profile, snapshot, store, refresh, alarm, setAlarmEnabled, toggleAlarmLeadMinute, notify } = useApp();
   const [now, setNow] = useState(() => new Date());
   // 사용자가 날짜 칩으로 직접 고른 날짜(세션 동안 유지). 없으면 자동 표시 날짜를 따른다.
   const [manualDate, setManualDate] = useState<string>(() => {
@@ -278,9 +284,13 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
 
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
   const heroNote = visibleNoteText(cur?.note);
-  // 홈 알람 카드: 그 날짜 회차들의 부평 출발 · 양재 출발 10분 전 시각
-  const dayAlarms = buildDayAlarms(cur, dayBoard, profile.name, alarm.leadMinutes);
-  const alarmTitle = departureAlarmTitle(cur?.route ?? myRoute, alarm.leadMinutes);
+  // 홈 알람 카드: 그 날짜 회차들의 선택한 시점(10분·5분 전) 부평 출발 · 양재 출발 시각
+  const dayAlarms = buildDayAlarmsForLeads(cur, dayBoard, profile.name, alarm.leadMinutesList);
+  const alarmTitle = departureAlarmTitle(cur?.route ?? myRoute, alarm.leadMinutesList);
+  // 같은 시각이 여러 번 나오지 않게 시간 순 · 중복 제거
+  const alarmTimes = Array.from(new Set(dayAlarms.map((a) => a.alarmTime)));
+  const selectedLeads = normalizeLeadMinutesList(alarm.leadMinutesList);
+  const leadLabel = leadMinutesLabel(selectedLeads);
   // 히어로 카드 바로 아래 컴팩트 중요 공지 요약 바 (최신 안전/중요/긴급 공지 → 없으면 최신 공지)
   const importantNotice = pickImportantNotice(snapshot.notices);
   const importantSummary = importantNotice ? noticeSummary(importantNotice) : '';
@@ -582,8 +592,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             <div className="hero-alarm-info">
               <Icon name="bell" size={18} />
               <span>
-                {dayAlarms.length > 0
-                  ? `${alarmTitle} (${dayAlarms.map((a) => a.alarmTime).join(' · ')})`
+                {alarmTimes.length > 0
+                  ? `${alarmTitle} (${alarmTimes.join(' · ')})`
                   : `${alarmTitle} 자동 알람`}
               </span>
             </div>
@@ -599,10 +609,27 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               </span>
             </button>
           </div>
+          <div className="hero-alarm-leads" role="group" aria-label="출발 알람 시점">
+            {LEAD_MINUTE_OPTIONS.map((minutes) => {
+              const selected = selectedLeads.includes(minutes);
+              return (
+                <button
+                  key={minutes}
+                  type="button"
+                  className={`hero-lead-chip${selected ? ' on' : ''}`}
+                  aria-pressed={selected}
+                  aria-label={`출발 ${minutes}분 전 알람`}
+                  onClick={() => void toggleAlarmLeadMinute(minutes)}
+                >
+                  {minutes}분 전
+                </button>
+              );
+            })}
+          </div>
           <p className="hero-alarm-note">
             {alarm.enabled
-              ? `알람 켜짐 · 앱이 열려 있으면 ${cur.route === '9500번' ? '부평·양재' : '기점·회차지'} 출발 ${alarm.leadMinutes}분 전에 맞춰 알림 (백그라운드 푸시는 서버 연동 시 동작)`
-              : `알람을 켜면 ${cur.route === '9500번' ? '부평·양재' : '기점·회차지'} 출발 ${alarm.leadMinutes}분 전에 알려드려요.`}
+              ? `알람 켜짐 · 앱을 열면 ${cur.route === '9500번' ? '부평·양재' : '기점·회차지'} 출발 ${leadLabel}에 알림`
+              : `알람을 켜면 ${cur.route === '9500번' ? '부평·양재' : '기점·회차지'} 출발 ${leadLabel}에 알려드려요.`}
           </p>
         </section>
       ) : (

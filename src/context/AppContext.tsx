@@ -10,9 +10,13 @@ import {
 } from 'react';
 import {
   claimAlarmKey,
-  buildDepartureAlarms,
+  buildDepartureAlarmsForLeads,
   departureAlarmTitle,
   loadSentAlarmKeys,
+  normalizeAlarmPrefs,
+  normalizeLeadMinutesList,
+  primaryLeadMinutes,
+  type AlarmPrefsData,
 } from '../lib/alarmSchedule';
 import {
   ensureNotificationPermission,
@@ -26,10 +30,7 @@ import { getStore, storeMode } from '../lib/store';
 import type { AppSnapshot, ManibusStore, StoreMode } from '../lib/store/types';
 import type { Profile } from '../types';
 
-export interface AlarmPrefs {
-  enabled: boolean;
-  leadMinutes: number;
-}
+export type AlarmPrefs = AlarmPrefsData;
 
 /** 휴대폰 푸시 알림(Web Push 구독) 상태 — 내 정보 모달의 '🔔 휴대폰 알림 켜기' 버튼용 */
 export interface PushState {
@@ -62,6 +63,10 @@ interface AppContextValue {
   toggleCheck: (deadlineId: string) => void;
   alarm: AlarmPrefs;
   setAlarmEnabled: (enabled: boolean) => Promise<void>;
+  /** 알람 시점 목록(10·5분 전)을 직접 지정 */
+  setAlarmLeadMinutes: (leadMinutesList: number[]) => Promise<void>;
+  /** 알람 시점 칩 하나를 켜거나 끈다 (마지막 한 개는 남긴다) */
+  toggleAlarmLeadMinute: (minutes: number) => Promise<void>;
   /** 휴대폰 푸시 알림(Web Push) 상태와 원탭 켜기 */
   push: PushState;
   pushBusy: boolean;
@@ -70,24 +75,17 @@ interface AppContextValue {
   notify: (message: string) => void;
 }
 
-const DEFAULT_ALARM: AlarmPrefs = { enabled: false, leadMinutes: 10 };
+const DEFAULT_ALARM: AlarmPrefs = { enabled: false, leadMinutes: 10, leadMinutesList: [10] };
 
 const AppContext = createContext<AppContextValue | null>(null);
 
 function loadAlarmPrefs(profileId: string): AlarmPrefs {
   try {
     const raw = localStorage.getItem(`manibus.alarm.v1.${profileId}`);
-    if (!raw) return { ...DEFAULT_ALARM };
-    const parsed = JSON.parse(raw) as Partial<AlarmPrefs>;
-    return {
-      enabled: Boolean(parsed.enabled),
-      leadMinutes:
-        typeof parsed.leadMinutes === 'number' && parsed.leadMinutes > 0
-          ? parsed.leadMinutes
-          : 10,
-    };
+    if (!raw) return { ...DEFAULT_ALARM, leadMinutesList: [...DEFAULT_ALARM.leadMinutesList] };
+    return normalizeAlarmPrefs(JSON.parse(raw));
   } catch {
-    return { ...DEFAULT_ALARM };
+    return { ...DEFAULT_ALARM, leadMinutesList: [...DEFAULT_ALARM.leadMinutesList] };
   }
 }
 
@@ -248,12 +246,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   const setAlarmEnabled = useCallback(
-    async (enabled: boolean) => {      if (!profile) return;
+    async (enabled: boolean) => {
+      if (!profile) return;
       if (!enabled) {
         const off: AlarmPrefs = { ...alarm, enabled: false };
         setAlarm(off);
         saveAlarmPrefs(profile.id, off);
-        notify(`${departureAlarmTitle(profile.route ?? '9500번', off.leadMinutes)}을 껐어요.`);
+        notify(`${departureAlarmTitle(profile.route ?? '9500번', off.leadMinutesList)}을 껐어요.`);
         return;
       }
 
@@ -270,7 +269,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
 
       const on: AlarmPrefs = { ...alarm, enabled: true };
-      const alarmTitle = departureAlarmTitle(profile.route ?? '9500번', on.leadMinutes);
+      const alarmTitle = departureAlarmTitle(profile.route ?? '9500번', on.leadMinutesList);
       setAlarm(on);
       saveAlarmPrefs(profile.id, on);
 
@@ -301,6 +300,62 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     },
     [alarm, notify, profile, store],
+  );
+
+  /** 이미 켜 둔 Web Push 구독의 lead_minutes 를 대표 값(10 또는 5)으로 갱신 저장 */
+  const syncPushLeadMinutes = useCallback(
+    async (prefs: AlarmPrefs) => {
+      if (!profile || !prefs.enabled) return;
+      if (!pushSupported()) return;
+      const vapidKey = getVapidPublicKey();
+      if (!vapidKey) return;
+      try {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const existing = reg ? await reg.pushManager.getSubscription() : null;
+        if (!existing) return;
+        const payload = await subscribeWebPush(vapidKey);
+        if (!payload) return;
+        await store.savePushSubscription(profile.id, {
+          ...payload,
+          alarm_enabled: true,
+          lead_minutes: prefs.leadMinutes,
+        });
+      } catch (error) {
+        console.warn('[manibus] 알람 시점 갱신 저장 실패:', error);
+      }
+    },
+    [profile, store],
+  );
+
+  const setAlarmLeadMinutes = useCallback(
+    async (leadMinutesList: number[]) => {
+      if (!profile) return;
+      const normalized = normalizeLeadMinutesList(leadMinutesList);
+      const next: AlarmPrefs = {
+        enabled: alarm.enabled,
+        leadMinutes: primaryLeadMinutes(normalized),
+        leadMinutesList: normalized,
+      };
+      setAlarm(next);
+      saveAlarmPrefs(profile.id, next);
+      if (alarm.enabled) await syncPushLeadMinutes(next);
+    },
+    [alarm.enabled, profile, syncPushLeadMinutes],
+  );
+
+  const toggleAlarmLeadMinute = useCallback(
+    async (minutes: number) => {
+      if (!profile) return;
+      const current = normalizeLeadMinutesList(alarm.leadMinutesList);
+      const has = current.includes(minutes);
+      // 마지막 남은 칩은 끌 수 없다 — 알람 전체는 스위치로 끈다.
+      if (has && current.length <= 1) return;
+      const nextList = has
+        ? current.filter((n) => n !== minutes)
+        : normalizeLeadMinutesList([...current, minutes]);
+      await setAlarmLeadMinutes(nextList);
+    },
+    [alarm.leadMinutesList, profile, setAlarmLeadMinutes],
   );
 
   // 휴대폰 푸시 알림(Web Push) 구독 상태 확인
@@ -371,19 +426,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [alarm.leadMinutes, notify, profile, refreshPushState, store]);
 
-  // 앱이 열려 있는 동안 회차별 "부평·양재 출발 10분 전" 로컬 알림 예약 (7일 이내 배차)
-  // 각 회차의 기점(부평) 출발 10분 전 + 회차지(양재) 출발 10분 전을 모두 예약하고,
-  // 같은 알람(YYYY-MM-DD|shift|tripIdx|kind|dep)은 한 번만 보낸다.
+  // 앱이 열려 있는 동안 회차별 출발 전 로컬 알림 예약 (7일 이내 배차)
+  // 선택한 모든 시점(10분 전·5분 전)의 기점(부평) 출발 + 회차지(양재) 출발 알람을 예약하고,
+  // 같은 알람(키에 시점 포함)은 한 번만 보낸다.
   useEffect(() => {
     if (!profile || profile.role !== 'driver' || !alarm.enabled || !snapshot) return undefined;
     const timers: number[] = [];
     const now = Date.now();
     const sentKeys = loadSentAlarmKeys(profile.id, now);
-    const alarms = buildDepartureAlarms(
+    const alarms = buildDepartureAlarmsForLeads(
       snapshot.dispatch.myDates,
       snapshot.dispatch.dates,
       profile.name,
-      alarm.leadMinutes,
+      alarm.leadMinutesList,
       now,
       undefined,
       sentKeys,
@@ -403,7 +458,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [profile, snapshot, alarm.enabled, alarm.leadMinutes, notify]);
+  }, [profile, snapshot, alarm.enabled, alarm.leadMinutesList, notify]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -420,6 +475,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleCheck,
       alarm,
       setAlarmEnabled,
+      setAlarmLeadMinutes,
+      toggleAlarmLeadMinute,
       push,
       pushBusy,
       refreshPushState,
@@ -439,6 +496,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       toggleCheck,
       alarm,
       setAlarmEnabled,
+      setAlarmLeadMinutes,
+      toggleAlarmLeadMinute,
       push,
       pushBusy,
       refreshPushState,

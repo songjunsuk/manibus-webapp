@@ -31,6 +31,8 @@ export interface DepartureAlarm {
   place: string;
   /** 출발 시각 HH:MM */
   dep: string;
+  /** 몇 분 전 알람인지 (10 또는 5) */
+  leadMinutes: number;
   /** 알림 시각 HH:MM (= 출발 - leadMinutes) */
   alarmTime: string;
   /** 알림이 울려야 하는 시각 (epoch ms) */
@@ -60,6 +62,66 @@ export const ROUTE_TURNAROUND_NAME: Record<string, string> = {
 
 export const ALARM_HORIZON_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** 고를 수 있는 알람 시점(분 전) — 화면 칩 순서 */
+export const LEAD_MINUTE_OPTIONS = [10, 5] as const;
+
+/** 알람 시점 목록을 허용 값(10·5)만 남기고 [10, 5] 순으로 정리한다. 비면 기본 [10]. */
+export function normalizeLeadMinutesList(input: unknown): number[] {
+  const values: unknown[] = Array.isArray(input) ? input : [];
+  const picked = new Set<number>();
+  values.forEach((v) => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : Number.NaN;
+    if (n === 10 || n === 5) picked.add(n);
+  });
+  if (picked.size === 0) return [10];
+  return LEAD_MINUTE_OPTIONS.filter((n) => picked.has(n));
+}
+
+/** 서버 푸시(push_subscriptions.lead_minutes)에 저장할 대표 값 — 10분이 있으면 10, 5분만 있으면 5 */
+export function primaryLeadMinutes(list: readonly number[] | undefined): number {
+  return normalizeLeadMinutesList(list).includes(10) ? 10 : 5;
+}
+
+/** "10분·5분 전" 처럼 시점 목록을 사람이 읽는 문구로 */
+export function leadMinutesLabel(list: number | readonly number[] | undefined): string {
+  const normalized = normalizeLeadMinutesList(Array.isArray(list) ? list : [list]);
+  return `${normalized.map((n) => `${n}분`).join('·')} 전`;
+}
+
+/** 저장된 알람 설정 (localStorage 하위 호환 마이그레이션 포함) */
+export interface AlarmPrefsData {
+  enabled: boolean;
+  leadMinutes: number;
+  leadMinutesList: number[];
+}
+
+export const DEFAULT_ALARM_PREFS: AlarmPrefsData = {
+  enabled: false,
+  leadMinutes: 10,
+  leadMinutesList: [10],
+};
+
+/**
+ * 저장된 알람 설정을 읽는다.
+ * - 새 형식 `{ enabled, leadMinutes, leadMinutesList }`
+ * - 예전 형식 `{ enabled, leadMinutes }` → leadMinutes 5면 [5], 그 외 [10]으로 마이그레이션
+ */
+export function normalizeAlarmPrefs(raw: unknown): AlarmPrefsData {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_ALARM_PREFS, leadMinutesList: [...DEFAULT_ALARM_PREFS.leadMinutesList] };
+  }
+  const p = raw as Record<string, unknown>;
+  let list: number[];
+  if (Array.isArray(p.leadMinutesList)) {
+    list = normalizeLeadMinutesList(p.leadMinutesList);
+  } else if (typeof p.leadMinutes === 'number' && Number.isFinite(p.leadMinutes) && p.leadMinutes > 0) {
+    list = p.leadMinutes <= 7 ? [5] : [10];
+  } else {
+    list = [10];
+  }
+  return { enabled: Boolean(p.enabled), leadMinutes: primaryLeadMinutes(list), leadMinutesList: list };
+}
+
 export function originName(route: string): string {
   return ROUTE_ORIGIN_NAME[route] ?? '부평';
 }
@@ -68,9 +130,10 @@ export function turnaroundName(route: string): string {
   return ROUTE_TURNAROUND_NAME[route] ?? '양재';
 }
 
-/** 알람 스위치 옆 제목 (예: "부평·양재 출발 10분 전 알람") */
-export function departureAlarmTitle(route: string, leadMinutes: number): string {
-  return `${originName(route)}·${turnaroundName(route)} 출발 ${leadMinutes}분 전 알람`;
+/** 알람 스위치 옆 제목 (예: "부평·양재 출발 10분 전 알람" / "부평·양재 출발 10분·5분 전 알람") */
+export function departureAlarmTitle(route: string, leadMinutes: number | readonly number[]): string {
+  const label = leadMinutesLabel(leadMinutes);
+  return `${originName(route)}·${turnaroundName(route)} 출발 ${label} 알람`;
 }
 
 /** 알림 제목 (예: "[마니버스] 양재 출발 10분 전") */
@@ -95,15 +158,21 @@ function minuteStamp(dateKey: string, minutes: number): number {
   return new Date(year, month - 1, day, 0, 0, 0, 0).getTime() + minutes * 60_000;
 }
 
-/** 중복 발송 방지 키 */
+/**
+ * 중복 발송 방지 키.
+ * - 10분 전 알람은 예전 키를 그대로 쓴다: `YYYY-MM-DD|shift|tripIdx|kind|dep`
+ * - 그 외(5분 전 등)는 `|${leadMinutes}m` 접미사를 붙여 10분 전과 키가 겹치지 않게 한다.
+ */
 export function departureAlarmKey(
   dateKey: string,
   shift: string,
   tripIdx: number,
   kind: DepartureAlarmKind,
   dep: string,
+  leadMinutes: number = 10,
 ): string {
-  return `${dateKey}|${shift}|${tripIdx}|${kind}|${dep}`;
+  const base = `${dateKey}|${shift}|${tripIdx}|${kind}|${dep}`;
+  return leadMinutes === 10 ? base : `${base}|${leadMinutes}m`;
 }
 
 interface TripTimes {
@@ -189,7 +258,7 @@ export function buildDayAlarms(
       const alarmMin = depMin - leadMinutes;
       const triggerAt = minuteStamp(day.key, alarmMin);
       if (Number.isNaN(triggerAt)) return;
-      const key = departureAlarmKey(day.key, shift, tripIdx, kind, dep);
+      const key = departureAlarmKey(day.key, shift, tripIdx, kind, dep, leadMinutes);
       const title = departureAlarmNotificationTitle(place, leadMinutes);
       const body = departureAlarmNotificationBody(route, day.car, dep, place);
       out.push({
@@ -204,6 +273,7 @@ export function buildDayAlarms(
         kind,
         place,
         dep,
+        leadMinutes,
         alarmTime: formatClockMinutes(((alarmMin % 1440) + 1440) % 1440),
         triggerAt,
         title,
@@ -251,6 +321,56 @@ export function buildDepartureAlarms(
   });
   out.sort((a, b) => a.triggerAt - b.triggerAt);
   return out;
+}
+
+function sortMergedAlarms(list: DepartureAlarm[]): DepartureAlarm[] {
+  return list.slice().sort(
+    (a, b) =>
+      a.triggerAt - b.triggerAt ||
+      (a.kind === b.kind ? 0 : a.kind === 'bupyeong' ? -1 : 1) ||
+      a.tripIdx - b.tripIdx ||
+      b.leadMinutes - a.leadMinutes,
+  );
+}
+
+/**
+ * 하루치 알람을 선택한 여러 시점(10분 전·5분 전)에 대해 합쳐 시간 순으로 돌려준다.
+ * 같은 출발이라도 시점이 다르면 키가 달라 서로 덮어쓰지 않는다.
+ */
+export function buildDayAlarmsForLeads(
+  day: MyDay | undefined,
+  dispatchDay: DispatchDay | undefined,
+  driverName: string,
+  leadMinutesList: number | readonly number[] | undefined,
+): DepartureAlarm[] {
+  const leads = normalizeLeadMinutesList(Array.isArray(leadMinutesList) ? leadMinutesList : [leadMinutesList]);
+  const merged: DepartureAlarm[] = [];
+  leads.forEach((lead) => {
+    merged.push(...buildDayAlarms(day, dispatchDay, driverName, lead));
+  });
+  return sortMergedAlarms(merged);
+}
+
+/**
+ * 지금 이후에 울릴 알람을 선택한 모든 시점(10분 전·5분 전)에 대해 합쳐 시간 순으로 돌려준다.
+ */
+export function buildDepartureAlarmsForLeads(
+  myDates: MyDay[] | undefined,
+  dispatchDays: DispatchDay[] | undefined,
+  driverName: string,
+  leadMinutesList: number | readonly number[] | undefined,
+  nowMs: number,
+  horizonMs: number = ALARM_HORIZON_MS,
+  sentKeys: Record<string, number> = {},
+): DepartureAlarm[] {
+  const leads = normalizeLeadMinutesList(Array.isArray(leadMinutesList) ? leadMinutesList : [leadMinutesList]);
+  const merged: DepartureAlarm[] = [];
+  leads.forEach((lead) => {
+    merged.push(
+      ...buildDepartureAlarms(myDates, dispatchDays, driverName, lead, nowMs, horizonMs, sentKeys),
+    );
+  });
+  return sortMergedAlarms(merged);
 }
 
 // ── 중복 발송 방지 기록 (localStorage) ─────────────────────────────────

@@ -433,6 +433,32 @@ html[data-theme='dark'] .link-btn {
   line-height: 1.45;
   color: rgb(255 255 255 / 0.74);
 }
+.hero-alarm-leads {
+  margin-top: 8px;
+  display: flex;
+  gap: 6px;
+}
+.hero-lead-chip {
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.32);
+  background: rgb(255 255 255 / 0.12);
+  color: rgb(255 255 255 / 0.82);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.hero-lead-chip.on {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #1f2a44;
+  font-weight: 800;
+}
+.hero-lead-chip:active {
+  transform: scale(0.97);
+}
 
 /* ── 히어로 카드 바로 아래 컴팩트 중요 공지 요약 바 ───────── */
 .notice-summary-bar {

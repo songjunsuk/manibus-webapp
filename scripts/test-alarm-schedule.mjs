@@ -35,7 +35,9 @@ await build({
 const mod = await import(pathToFileURL(outFile).href);
 const {
   buildDayAlarms,
+  buildDayAlarmsForLeads,
   buildDepartureAlarms,
+  buildDepartureAlarmsForLeads,
   claimAlarmKey,
   loadSentAlarmKeys,
   departureAlarmTitle,
@@ -45,6 +47,12 @@ const {
   originName,
   turnaroundName,
   ALARM_HORIZON_MS,
+  LEAD_MINUTE_OPTIONS,
+  normalizeLeadMinutesList,
+  primaryLeadMinutes,
+  leadMinutesLabel,
+  normalizeAlarmPrefs,
+  DEFAULT_ALARM_PREFS,
   SEED_DISPATCH,
   applyOfficial9500ToDispatch,
   buildMyDatesForDriver,
@@ -262,6 +270,168 @@ let missingYangjae = [];
   });
 });
 check('8-1 12/31 9500번 전 기사 전 회차: 부평·양재 알람 모두 생성', checkedDrivers > 20 && missingYangjae.length === 0, `drivers=${checkedDrivers} missing=${missingYangjae.slice(0, 5).join(',')}`);
+
+// ── 9. 알람 시점 목록 정규화 · 저장값 마이그레이션 (10분 전 / 5분 전 / 둘 다) ──
+check(
+  '9-1 normalizeLeadMinutesList: [10,5] 순 정리 · 단독 유지 · 빈 값은 [10]',
+  LEAD_MINUTE_OPTIONS.join(',') === '10,5' &&
+    normalizeLeadMinutesList([5, 10]).join(',') === '10,5' &&
+    normalizeLeadMinutesList([5]).join(',') === '5' &&
+    normalizeLeadMinutesList([10]).join(',') === '10' &&
+    normalizeLeadMinutesList([]).join(',') === '10' &&
+    normalizeLeadMinutesList([3, 7]).join(',') === '10' &&
+    normalizeLeadMinutesList(undefined).join(',') === '10',
+  `${normalizeLeadMinutesList([5, 10])} / ${normalizeLeadMinutesList([5])} / ${normalizeLeadMinutesList([])}`,
+);
+check(
+  '9-2 primaryLeadMinutes: 10 포함 → 10, 5만 → 5',
+  primaryLeadMinutes([10, 5]) === 10 && primaryLeadMinutes([5]) === 5 && primaryLeadMinutes([10]) === 10,
+);
+check(
+  '9-3 기본값: enabled false · leadMinutes 10 · leadMinutesList [10]',
+  DEFAULT_ALARM_PREFS.enabled === false && DEFAULT_ALARM_PREFS.leadMinutes === 10 &&
+    DEFAULT_ALARM_PREFS.leadMinutesList.join(',') === '10',
+  JSON.stringify(DEFAULT_ALARM_PREFS),
+);
+const legacy10 = normalizeAlarmPrefs({ enabled: true, leadMinutes: 10 });
+const legacy5 = normalizeAlarmPrefs({ enabled: true, leadMinutes: 5 });
+const newBoth = normalizeAlarmPrefs({ enabled: true, leadMinutes: 10, leadMinutesList: [10, 5] });
+const newFiveOnly = normalizeAlarmPrefs({ enabled: true, leadMinutes: 10, leadMinutesList: [5] });
+const badPrefs = normalizeAlarmPrefs({ enabled: true, leadMinutesList: [3] });
+const nullPrefs = normalizeAlarmPrefs(null);
+check(
+  '9-4 예전 저장값 {enabled, leadMinutes} 마이그레이션',
+  legacy10.enabled === true && legacy10.leadMinutesList.join(',') === '10' && legacy10.leadMinutes === 10 &&
+    legacy5.leadMinutesList.join(',') === '5' && legacy5.leadMinutes === 5,
+  `${JSON.stringify(legacy10)} / ${JSON.stringify(legacy5)}`,
+);
+check(
+  '9-5 새 저장값: 둘 다 [10,5] · 5분 단독 [5] 대표값 5 · 잘못된 값은 [10] · null은 기본값',
+  newBoth.leadMinutesList.join(',') === '10,5' && newBoth.leadMinutes === 10 &&
+    newFiveOnly.leadMinutesList.join(',') === '5' && newFiveOnly.leadMinutes === 5 &&
+    badPrefs.leadMinutesList.join(',') === '10' &&
+    nullPrefs.enabled === false && nullPrefs.leadMinutesList.join(',') === '10',
+  `${JSON.stringify(newBoth)} / ${JSON.stringify(newFiveOnly)} / ${JSON.stringify(badPrefs)}`,
+);
+
+// ── 10. 제목 · 키: 10분 전은 기존 키 유지, 5분 전은 접미사로 분리 ──
+check(
+  '10-1 제목: [10,5] → "부평·양재 출발 10분·5분 전 알람" · [5] → "5분 전 알람" · 라벨',
+  departureAlarmTitle('9500번', [10, 5]) === '부평·양재 출발 10분·5분 전 알람' &&
+    departureAlarmTitle('9500번', [5]) === '부평·양재 출발 5분 전 알람' &&
+    departureAlarmTitle('9500번', [10]) === '부평·양재 출발 10분 전 알람' &&
+    leadMinutesLabel([10, 5]) === '10분·5분 전' && leadMinutesLabel([5]) === '5분 전',
+  `${departureAlarmTitle('9500번', [10, 5])} / ${leadMinutesLabel([10, 5])}`,
+);
+check(
+  '10-2 키: 10분은 기존 형식 그대로 · 5분은 |5m 접미사',
+  departureAlarmKey('2026-12-31', '오전', 1, 'yangjae', '12:10') === '2026-12-31|오전|1|yangjae|12:10' &&
+    departureAlarmKey('2026-12-31', '오전', 1, 'yangjae', '12:10', 10) === '2026-12-31|오전|1|yangjae|12:10' &&
+    departureAlarmKey('2026-12-31', '오전', 1, 'yangjae', '12:10', 5) === '2026-12-31|오전|1|yangjae|12:10|5m',
+);
+
+// ── 11. 5분 전 단독 · 둘 다(10분+5분) 알람 예약 ──
+const five1231 = buildDayAlarmsForLeads(songDay('2026-12-31'), dayOf('2026-12-31'), '송준석', [5]);
+check(
+  '11-1 12/31 5분 전 단독: 부평 08:25 · 양재 10:45 (키에 |5m)',
+  five1231.length === 2 && five1231.map((a) => a.alarmTime).join(',') === '08:25,10:45' &&
+    five1231.every((a) => a.leadMinutes === 5) &&
+    five1231[0].key === '2026-12-31|오전|0|bupyeong|08:30|5m' &&
+    five1231[1].key === '2026-12-31|오전|0|yangjae|10:50|5m' &&
+    five1231[0].title === '[마니버스] 부평 출발 5분 전' &&
+    five1231[0].triggerAt === dt(2026, 12, 31, 8, 25) &&
+    five1231[1].triggerAt === dt(2026, 12, 31, 10, 45),
+  five1231.map(brief).join(' / '),
+);
+const ten1231 = buildDayAlarmsForLeads(songDay('2026-12-31'), dayOf('2026-12-31'), '송준석', [10]);
+check(
+  '11-2 12/31 10분 전 단독: 기존과 동일 08:20 · 10:40',
+  ten1231.map((a) => a.alarmTime).join(',') === '08:20,10:40' && ten1231.every((a) => a.leadMinutes === 10),
+  ten1231.map((a) => `${a.key}@${a.alarmTime}`).join(' / '),
+);
+const both1231 = buildDayAlarmsForLeads(songDay('2026-12-31'), dayOf('2026-12-31'), '송준석', [10, 5]);
+check(
+  '11-3 12/31 둘 다: 4건 시간 순 08:20 · 08:25 · 10:40 · 10:45 · 키 4개 모두 다름',
+  both1231.length === 4 && both1231.map((a) => a.alarmTime).join(',') === '08:20,08:25,10:40,10:45' &&
+    new Set(both1231.map((a) => a.key)).size === 4 &&
+    both1231.map((a) => a.leadMinutes).join(',') === '10,5,10,5' &&
+    both1231.every((a, i) => i === 0 || both1231[i - 1].triggerAt <= a.triggerAt),
+  both1231.map((a) => `${a.key}@${a.alarmTime}`).join(' / '),
+);
+const both1230 = buildDayAlarmsForLeads(songDay('2026-12-30'), dayOf('2026-12-30'), '송준석', [5, 10]);
+check(
+  '11-4 12/30 2회차 둘 다: 8건 시간 순 05:20 · 05:25 · 07:30 · 07:35 · 09:40 · 09:45 · 12:00 · 12:05',
+  both1230.length === 8 &&
+    both1230.map((a) => a.alarmTime).join(',') === '05:20,05:25,07:30,07:35,09:40,09:45,12:00,12:05',
+  both1230.map((a) => a.alarmTime).join(','),
+);
+check(
+  '11-5 알람 없는 휴무일은 둘 다 켜도 0건',
+  buildDayAlarmsForLeads(songDay('2027-01-02'), dayOf('2027-01-02'), '송준석', [10, 5]).length === 0,
+);
+
+// ── 12. 둘 다 켰을 때 중복 발송 방지 키 독립 동작 ──
+const mem2 = new Map();
+const storage2 = {
+  getItem: (k) => (mem2.has(k) ? mem2.get(k) : null),
+  setItem: (k, v) => { mem2.set(k, v); },
+};
+const k10 = '2026-12-31|오전|0|bupyeong|08:30';
+const k5 = '2026-12-31|오전|0|bupyeong|08:30|5m';
+check(
+  '12-1 같은 출발의 10분 키와 5분 키는 서로 독립: 둘 다 첫 claim true',
+  claimAlarmKey('u3', k10, t0, storage2) === true && claimAlarmKey('u3', k5, t0, storage2) === true,
+);
+check(
+  '12-2 각각 두 번째 claim 은 false (따로 기록)',
+  claimAlarmKey('u3', k10, t0 + 1000, storage2) === false && claimAlarmKey('u3', k5, t0 + 1000, storage2) === false &&
+    Object.keys(loadSentAlarmKeys('u3', t0, storage2)).length === 2,
+  JSON.stringify(loadSentAlarmKeys('u3', t0, storage2)),
+);
+
+// ── 13. 지금 이후 예약 목록: 둘 다 켜면 10분·5분 알람이 모두 시간 순으로 ──
+const both0900 = buildDepartureAlarmsForLeads(DATA.myDates, DATA.dates, '송준석', [10, 5], dt(2026, 12, 31, 9, 0));
+const bothAlone = buildDepartureAlarmsForLeads(DATA.myDates, DATA.dates, '송준석', [10], dt(2026, 12, 31, 9, 0));
+const bothFive = buildDepartureAlarmsForLeads(DATA.myDates, DATA.dates, '송준석', [5], dt(2026, 12, 31, 9, 0));
+check(
+  '13-1 09:00 기준 둘 다 = 10분 단독 + 5분 단독 개수 합 · 모든 키 중복 없음',
+  both0900.length === bothAlone.length + bothFive.length && both0900.length === early0900.length * 2 &&
+    new Set(both0900.map((a) => a.key)).size === both0900.length,
+  `${both0900.length} = ${bothAlone.length} + ${bothFive.length}`,
+);
+check(
+  '13-2 1/1 (07:05 부평 → 09:20 양재): 06:55 · 07:00 · 09:10 · 09:15 순',
+  both0900.filter((a) => a.dateKey === '2027-01-01').map((a) => a.alarmTime).join(',') === '06:55,07:00,09:10,09:15' &&
+    both0900.some((a) => a.key === '2027-01-01|오전|0|bupyeong|07:05|5m' && a.triggerAt === dt(2027, 1, 1, 7, 0)) &&
+    both0900.some((a) => a.key === '2027-01-01|오전|0|bupyeong|07:05' && a.triggerAt === dt(2027, 1, 1, 6, 55)),
+  both0900.filter((a) => a.dateKey === '2027-01-01').map((a) => `${a.key}@${a.alarmTime}`).join(' / '),
+);
+check(
+  '13-3 1/3 오후: 14:20 · 14:25 · 16:45 · 16:50 · 19:40 · 19:45 · 21:30 · 21:35 순',
+  both0900.filter((a) => a.dateKey === '2027-01-03').map((a) => a.alarmTime).join(',') ===
+    '14:20,14:25,16:45,16:50,19:40,19:45,21:30,21:35',
+  both0900.filter((a) => a.dateKey === '2027-01-03').map((a) => a.alarmTime).join(','),
+);
+check(
+  '13-4 모든 알람 시간 순 정렬 · 10분 전 알람을 보낸 기록이 있어도 5분 전 알람은 남는다',
+  both0900.every((a, i) => i === 0 || both0900[i - 1].triggerAt <= a.triggerAt) &&
+    (() => {
+      const sentOnly10 = { '2027-01-01|오전|0|bupyeong|07:05': dt(2026, 12, 31, 9, 0) };
+      const rest = buildDepartureAlarmsForLeads(DATA.myDates, DATA.dates, '송준석', [10, 5], dt(2026, 12, 31, 9, 0), undefined, sentOnly10);
+      return !rest.some((a) => a.key === '2027-01-01|오전|0|bupyeong|07:05') &&
+        rest.some((a) => a.key === '2027-01-01|오전|0|bupyeong|07:05|5m');
+    })(),
+);
+
+// ── 14. 5분 전 단독 예약 목록: 시간 순 · 지난 알람 제외 ──
+check(
+  '14-1 09:00 기준 5분 단독: 지난 알람 없이 모두 지금 이후 · 12/31 양재 10:45 포함',
+  bothFive.every((a) => a.triggerAt > dt(2026, 12, 31, 9, 0)) &&
+    bothFive.every((a) => a.leadMinutes === 5) &&
+    bothFive[0].key === '2026-12-31|오전|0|yangjae|10:50|5m' && bothFive[0].alarmTime === '10:45' &&
+    bothFive.every((a, i) => i === 0 || bothFive[i - 1].triggerAt <= a.triggerAt),
+  bothFive.slice(0, 2).map((a) => `${a.key}@${a.alarmTime}`).join(' / '),
+);
 
 rmSync(tempDir, { recursive: true, force: true });
 
