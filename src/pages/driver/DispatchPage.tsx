@@ -23,6 +23,26 @@ import {
   visiblePersonalNotices,
 } from '../../lib/personalNotice';
 import { loadTurnaroundFlags, resolveDriverTurnaround } from '../../lib/turnaround';
+import {
+  HYDROGEN_POLL_INTERVAL_MS,
+  fetchHydrogenStatus,
+  formatHydrogenTime,
+  hydrogenChipSeverity,
+  hydrogenChipText,
+  hydrogenPressureText,
+  hydrogenUpdatedLabel,
+  pickHydrogenStation,
+  type HydrogenSnapshot,
+} from '../../lib/hydrogenClient';
+import {
+  SEOUL_INCIDENTS_POLL_INTERVAL_MS,
+  fetchSeoulIncidents,
+  filterIncidentsNearRoutes,
+  formatIncidentEnd,
+  incidentBannerText,
+  type SeoulIncidentsSnapshot,
+} from '../../lib/seoulIncidentsClient';
+import { ROUTES } from '../../data/routes';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
@@ -48,6 +68,61 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const [ackBusyId, setAckBusyId] = useState<string | null>(null);
   // 날짜로 내 배차 조회 (YYYY-MM-DD · 비우면 조회 박스 없음)
   const [lookupDate, setLookupDate] = useState('');
+  // 원창동 수소충전소 실시간 현황 — 날짜 조회 칸 옆 작은 칩(탭하면 상세)
+  const [hydrogen, setHydrogen] = useState<HydrogenSnapshot | null>(null);
+  const [hydrogenOpen, setHydrogenOpen] = useState(false);
+  // 서울시 실시간 돌발(TOPIS) — 내 노선 경로 600m 이내만 한 줄 배너로 (0건이면 숨김)
+  const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
+  const [seoulRouteLines, setSeoulRouteLines] = useState<Array<[number, number]>[]>([]);
+  const [seoulBannerOpen, setSeoulBannerOpen] = useState(false);
+
+  // 서울 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const snap = await fetchSeoulIncidents();
+      if (cancelled) return;
+      if (snap) setSeoulIncidents(snap);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, SEOUL_INCIDENTS_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // 수소충전소 현황 폴링 — 60초 주기, 탭이 보일 때만. 실패하면 조용히 비워 칩을 숨긴다.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const snap = await fetchHydrogenStatus();
+      if (cancelled) return;
+      if (snap) setHydrogen(snap);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, HYDROGEN_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 종료 후 다음 날로 자동 전환
   useEffect(() => {
@@ -66,6 +141,34 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   }, []);
 
   const today = toDateKey(now);
+  // 선택 노선의 상행·하행 경로 폴리라인 — 600m 이내 서울 돌발 판정용
+  useEffect(() => {
+    let cancelled = false;
+    const routeNo =
+      (ROUTES as Record<string, { routeNumber?: string } | undefined>)[routeFilter]?.routeNumber ??
+      routeFilter.replace(/[^0-9]/g, '');
+    const base = import.meta.env.BASE_URL || '/';
+    Promise.all(
+      ['up', 'down'].map((dir) =>
+        fetch(`${base}routes-nav/${routeNo}-${dir}.json`)
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null),
+      ),
+    ).then((list) => {
+      if (cancelled) return;
+      const lines = list
+        .map((json) => (json && Array.isArray(json.polyline) ? json.polyline : []))
+        .filter((line): line is Array<[number, number]> => Array.isArray(line) && line.length > 0);
+      setSeoulRouteLines(lines);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [routeFilter]);
+  const seoulIncidentHits = useMemo(
+    () => filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines),
+    [seoulIncidents, seoulRouteLines],
+  );
   const myDates = useMemo(() => snapshot?.dispatch.myDates ?? [], [snapshot]);
   const autoDisplay = useMemo(() => resolveAutoDisplayDate(myDates, now), [myDates, now]);
 
@@ -175,6 +278,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const readPersonal = readPersonalNotices(myPersonalNotices);
 
   // 날짜로 내 배차 조회 — 본인 기록만 한 장의 요약 박스로
+  const hydrogenStation = pickHydrogenStation(hydrogen);
   const lookupDay = lookupDate
     ? findMyDayForDate(snapshot.dispatch, profile.name, lookupDate, profile.name)
     : null;
@@ -264,6 +368,38 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         </div>
       ))}
 
+      {seoulIncidentHits.length > 0 && (
+        <div className="seoul-banner-wrap">
+          <button
+            type="button"
+            className={`seoul-banner${seoulBannerOpen ? ' open' : ''}`}
+            aria-expanded={seoulBannerOpen}
+            aria-label={`서울 돌발 ${seoulIncidentHits.length}건 ${seoulBannerOpen ? '접기' : '자세히 보기'}`}
+            onClick={() => setSeoulBannerOpen((open) => !open)}
+          >
+            <span className="seoul-banner-text">{incidentBannerText(seoulIncidentHits)}</span>
+            <span className="seoul-banner-caret" aria-hidden="true">
+              {seoulBannerOpen ? '▲' : '▼'}
+            </span>
+          </button>
+          {seoulBannerOpen && (
+            <ul className="seoul-incident-list seoul-banner-list">
+              {seoulIncidentHits.map(({ incident }) => (
+                <li key={incident.id} className="seoul-incident-item">
+                  <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
+                  <span className="seoul-incident-title">{incident.title}</span>
+                  {incident.expectedEndAt && (
+                    <span className="seoul-incident-end">
+                      {formatIncidentEnd(incident.expectedEndAt, now)}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       <div className="date-strip">
         {dayChips.map((chip) => (
           <button
@@ -297,7 +433,61 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             지우기
           </button>
         )}
+        {hydrogenStation && (
+          <button
+            type="button"
+            className={`h2-chip is-${hydrogenChipSeverity(hydrogenStation)}${hydrogenOpen ? ' open' : ''}`}
+            aria-expanded={hydrogenOpen}
+            aria-label={`${hydrogenStation.name} 실시간 현황 ${hydrogenOpen ? '접기' : '자세히 보기'}`}
+            onClick={() => setHydrogenOpen((open) => !open)}
+          >
+            {hydrogenChipText(hydrogenStation)}
+          </button>
+        )}
       </div>
+
+      {hydrogenOpen && hydrogenStation && hydrogen && (
+        <section className="card h2-detail" aria-live="polite">
+          <div className="h2-detail-head">
+            <strong>{hydrogenStation.name}</strong>
+            <span className="h2-detail-time">{hydrogenUpdatedLabel(hydrogenStation, now)}</span>
+          </div>
+          <div className="h2-detail-grid">
+            <span>
+              운영 <b>{hydrogenStation.operStatus || '정보 없음'}</b>
+            </span>
+            <span>
+              POS <b>{hydrogenStation.posStatus || '정보 없음'}</b>
+            </span>
+            <span>
+              혼잡 <b>{hydrogenStation.congestion && hydrogenStation.congestion !== '-' ? hydrogenStation.congestion : '정보 없음'}</b>
+            </span>
+            <span>
+              TT 압력 <b>{hydrogenPressureText(hydrogenStation)}</b>
+            </span>
+            <span>
+              전체 대기 <b>{hydrogenStation.waitAll === null ? '정보 없음' : `${hydrogenStation.waitAll}대`}</b>
+            </span>
+            <span>
+              버스 대기 <b>{hydrogenStation.waitBus === null ? '정보 없음' : `${hydrogenStation.waitBus}대`}</b>
+            </span>
+            <span>
+              승용 대기 <b>{hydrogenStation.waitCar === null ? '정보 없음' : `${hydrogenStation.waitCar}대`}</b>
+            </span>
+            {hydrogenStation.collectedAt && (
+              <span>
+                대기 수집 <b>{formatHydrogenTime(hydrogenStation.collectedAt, now)}</b>
+              </span>
+            )}
+          </div>
+          {!hydrogen.currentSourceOk && (
+            <p className="h2-note">
+              운영·혼잡·TT 압력 정보는 아직 제공되지 않아요
+              {hydrogen.currentError ? ` (${hydrogen.currentError})` : ''}
+            </p>
+          )}
+        </section>
+      )}
 
       {lookupDate && (
         <section className="card day-lookup-result" aria-live="polite">

@@ -54,6 +54,9 @@ const {
   distancePointToSegmentMeters,
   distanceToPolylineMeters,
   filterIncidentsNearRoute,
+  filterIncidentsNearRoutes,
+  incidentShortTitle,
+  incidentBannerText,
   parseSeoulIncidentsResponse,
   fetchSeoulIncidents,
   incidentChipText,
@@ -465,6 +468,61 @@ const sampleJson = {
 }
 
 /* ─────────────────────────────────────────────────────────────
+ * 6b. 기사 홈 배너 — 상·하행 경로 합산 · 짧은 제목 · 배너 문구
+ * ───────────────────────────────────────────────────────────── */
+{
+  const poly = JSON.parse(readFileSync(path.join(root, 'public/routes-nav/9500-up.json'), 'utf8')).polyline;
+  const route9500Down = JSON.parse(readFileSync(path.join(root, 'public/routes-nav/9500-down.json'), 'utf8'));
+  const pUp = poly[Math.floor(poly.length / 2)];
+  const pDown = route9500Down.polyline[Math.floor(route9500Down.polyline.length / 2)];
+  const nearUp = { id: 'up-hit', typeCode: 'A04', typeLabel: '공사', title: '상행 근처 공사', startedAt: null, expectedEndAt: null, lat: pUp[0], lon: pUp[1] };
+  const nearDown = { id: 'down-hit', typeCode: 'A01', typeLabel: '사고', title: '하행 근처 사고', startedAt: null, expectedEndAt: null, lat: pDown[0], lon: pDown[1] };
+  const dup = { ...nearUp, id: 'up-hit' };
+  const farSeoulIncident = { id: 'namsan', typeCode: 'A11', typeLabel: '돌발', title: '남산 해돋이 행사 관련 버스 임시우회', startedAt: null, expectedEndAt: null, lat: 37.550975, lon: 126.991126 };
+  const merged = filterIncidentsNearRoutes([nearUp, nearDown, farSeoulIncident, dup], [poly, route9500Down.polyline]);
+  check(
+    '6b-1 상행·하행 폴리라인 합산 필터: 양쪽 근처 사건 포함 · 같은 id 중복 제거 · 먼 사건 제외',
+    merged.length === 2 && merged.some((h) => h.incident.id === 'up-hit') && merged.some((h) => h.incident.id === 'down-hit') && !merged.some((h) => h.incident.id === 'namsan'), merged.map((h) => h.incident.id).join(','));
+  check(
+    '6b-2 빈 입력 → 빈 배열',
+    filterIncidentsNearRoutes([], [poly]).length === 0 && filterIncidentsNearRoutes([nearUp], []).length === 0,
+  );
+  const liveTitle = '탄천나들목 및 봉은교 구조개선공사 -일시 : 26.4.7(화)10:00~27.2.28(일) 23:59 -장소 : 봉은교 -통제 : 양방향 전면통제';
+  check(
+    '6b-3 짧은 제목: 안내 꼬리(-일시/-장소/-통제) 제거 · 긴 제목은 24자에서 말줄임',
+    incidentShortTitle(liveTitle) === '탄천나들목 및 봉은교 구조개선공사' &&
+      incidentShortTitle('[통제] 청계천로 차 없는 거리 행사(청계광장~삼일교, 양방향) (토) 14:00 ~ (일) 22:00') === '[통제] 청계천로 차 없는 거리 행사' &&
+      incidentShortTitle('가'.repeat(40)).length === 25 && incidentShortTitle('가'.repeat(40)).endsWith('…') &&
+      incidentShortTitle('') === '',
+    incidentShortTitle(liveTitle),
+  );
+  const twoHits = [{ incident: { ...nearUp, title: liveTitle, typeLabel: '공사' }, distanceM: 10 }, { incident: nearDown, distanceM: 20 }];
+  check(
+    '6b-4 배너 문구: "🚧 탄천나들목 및 봉은교 구조개선공사 외 1건" · 1건이면 외 N건 없음 · 유형 없으면 (유형)',
+    incidentBannerText(twoHits) === '🚧 탄천나들목 및 봉은교 구조개선공사 외 1건' &&
+      incidentBannerText([twoHits[0]]) === '🚧 탄천나들목 및 봉은교 구조개선공사' &&
+      incidentBannerText([{ incident: { ...nearDown, title: '남산 해돋이 행사 관련 버스 임시우회', typeLabel: '돌발' }, distanceM: 5 }]) === '🚧 남산 해돋이 행사 관련 버스 임시우회 (돌발)' &&
+      incidentBannerText([]) === '',
+    incidentBannerText(twoHits),
+  );
+  const dispatch = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
+  const noticeIdx = dispatch.indexOf('personal-notice-banner');
+  const bannerIdx = dispatch.indexOf('seoul-banner-wrap');
+  const stripIdx = dispatch.indexOf('<div className="date-strip">');
+  check(
+    '6b-5 기사 홈: 개별 공지 아래·일정(date-strip) 위에 서울 돌발 한 줄 배너 · 1건 이상일 때만 · 탭하면 내용·예상 종료 시각 펼침',
+    noticeIdx > 0 && bannerIdx > noticeIdx && bannerIdx < stripIdx &&
+      dispatch.includes('{seoulIncidentHits.length > 0 && (') && dispatch.includes('incidentBannerText(seoulIncidentHits)') &&
+      dispatch.includes('aria-expanded={seoulBannerOpen}') && dispatch.includes('setSeoulBannerOpen((open) => !open)') &&
+      dispatch.includes('seoulIncidentHits.map(({ incident })') && dispatch.includes('{incident.typeLabel}') &&
+      dispatch.includes('{incident.title}') && dispatch.includes('formatIncidentEnd(incident.expectedEndAt, now)') &&
+      dispatch.includes('filterIncidentsNearRoutes(') && dispatch.includes('routes-nav/${routeNo}-${dir}.json'),
+  );
+  const cssAll = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
+  check('6b-6 CSS: 서울 돌발 배너 앰버 톤(.seoul-banner)', /\.seoul-banner \{[\s\S]{0,300}background: var\(--amber-bg\)/.test(cssAll) && /\.seoul-banner-wrap/.test(cssAll));
+}
+
+/* ─────────────────────────────────────────────────────────────
  * 7. 안드로이드 네이버지도 앱 직행 (intent:// · scheme=nmap)
  * ───────────────────────────────────────────────────────────── */
 {
@@ -556,7 +614,7 @@ const sampleJson = {
       /\.seoul-incident-list/.test(css) && /\.seoul-incident-title/.test(css) && /\.seoul-incident-end/.test(css),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("8-3 sw.js 캐시 manibus-shell-v26", sw.includes("const CACHE_NAME = 'manibus-shell-v26'"));
+  check("8-3 sw.js 캐시 manibus-shell-v27", sw.includes("const CACHE_NAME = 'manibus-shell-v27'"));
   const fnSrc = readFileSync(path.join(root, 'supabase/functions/seoul-incidents/index.ts'), 'utf8');
   check(
     '8-4 Edge Function: 키는 Deno env(SEOUL_OPEN_API_KEY)로만 읽고 하드코딩 없음 · --no-verify-jwt 공개 배포 주석',

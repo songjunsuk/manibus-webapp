@@ -257,12 +257,67 @@ export function filterIncidentsNearRoute(
   return hits;
 }
 
+/**
+ * 여러 경로(예: 상행·하행 폴리라인) 중 하나라도 반경 radiusM 이내인 돌발을 골라
+ * 같은 돌발은 가장 가까운 거리 하나만 남기고 가까운 순으로 돌려준다.
+ */
+export function filterIncidentsNearRoutes(
+  incidents: SeoulIncident[],
+  polylines: LatLngTuple[][],
+  radiusM: number = SEOUL_INCIDENTS_RADIUS_M,
+): SeoulIncidentHit[] {
+  if (!Array.isArray(incidents) || incidents.length === 0) return [];
+  if (!Array.isArray(polylines) || polylines.length === 0) return [];
+  const best = new Map<string, SeoulIncidentHit>();
+  for (const line of polylines) {
+    for (const hit of filterIncidentsNearRoute(incidents, line, radiusM)) {
+      const prev = best.get(hit.incident.id);
+      if (!prev || hit.distanceM < prev.distanceM) best.set(hit.incident.id, hit);
+    }
+  }
+  return Array.from(best.values()).sort(
+    (a, b) => a.distanceM - b.distanceM || a.incident.id.localeCompare(b.incident.id),
+  );
+}
+
 /* ─────────────────────────────────────────────────────────────
  * 표시 도우미
  * ───────────────────────────────────────────────────────────── */
 
 export function incidentChipText(count: number): string {
   return `🚧 서울 돌발 ${count}건`;
+}
+
+/**
+ * 배너용 짧은 제목 — 안내문의 첫 구간(도로·시설 이름)만 뽑는다.
+ * 예) "탄천나들목 및 봉은교 구조개선공사 -일시 : 26.4.7…" → "탄천나들목 및 봉은교 구조개선공사"
+ *     "[통제] 청계천로 차 없는 거리 행사(청계광장~삼일교, 양방향) …" → "[통제] 청계천로 차 없는 거리 행사"
+ */
+export function incidentShortTitle(title: string, maxLen: number = 24): string {
+  let text = String(title ?? '').trim();
+  if (!text) return '';
+  // ' -일시', ' -장소', '(토) …' 같은 뒤쪽 안내 꼬리 제거
+  text = text.split(/\s+-\s*|\s+-(?=[가-힣])|\s*\([^)]*\d{1,2}[:.]\d{2}/)[0].trim();
+  // 괄호 안이 길면 괄호 앞까지만
+  const paren = text.indexOf('(');
+  if (paren > 2) text = text.slice(0, paren).trim();
+  text = text.replace(/\s+/g, ' ');
+  if (text.length > maxLen) return `${text.slice(0, maxLen).trim()}…`;
+  return text;
+}
+
+/**
+ * 기사 홈 배너 문구.
+ * 예) `🚧 탄천나들목 및 봉은교 구조개선공사 외 1건` (제목에 유형이 없으면 `… (돌발)`)
+ */
+export function incidentBannerText(hits: SeoulIncidentHit[]): string {
+  if (!Array.isArray(hits) || hits.length === 0) return '';
+  const first = hits[0].incident;
+  const short = incidentShortTitle(first.title) || '돌발';
+  const typePart =
+    first.typeLabel && !short.includes(first.typeLabel) ? ` (${first.typeLabel})` : '';
+  const head = `🚧 ${short}${typePart}`;
+  return hits.length > 1 ? `${head} 외 ${hits.length - 1}건` : head;
 }
 
 /** 사고·집회·통제처럼 운행에 바로 영향 주는 유형이 있으면 강조(빨강) */
