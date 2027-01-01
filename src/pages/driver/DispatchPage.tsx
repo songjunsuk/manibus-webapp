@@ -34,12 +34,13 @@ import {
 } from '../../lib/hydrogenClient';
 import {
   SEOUL_INCIDENTS_POLL_INTERVAL_MS,
-  activeSeoulIncidents,
   fetchSeoulIncidents,
+  filterIncidentsNearRoutes,
   formatIncidentEnd,
   incidentBannerText,
   type SeoulIncidentsSnapshot,
 } from '../../lib/seoulIncidentsClient';
+import { ROUTES } from '../../data/routes';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
@@ -55,7 +56,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       return '';
     }
   });
-  // 내 소속 노선 (알람 문구 등 — 서울 도발 배너는 노선과 상관없이 활성 돌발 전체를 보여 준다)
+  // 서울 돌발 배너 판정에 쓰는 내 소속 노선 (전체 노선 배차표는 '전체 배차' 탭으로 분리)
   const myRoute: string =
     profile?.route && (ROUTE_NAMES as string[]).includes(profile.route)
       ? profile.route
@@ -65,8 +66,9 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   // 원창동 수소충전소 실시간 현황 — 작은 칩(탭하면 상세)
   const [hydrogen, setHydrogen] = useState<HydrogenSnapshot | null>(null);
   const [hydrogenOpen, setHydrogenOpen] = useState(false);
-  // 서울시 실시간 돌발(TOPIS) — 활성 돌발 전체를 한 줄 배너로 (0건이면 숨김)
+  // 서울시 실시간 돌발(TOPIS) — 내 노선 경로(상행·하행) 300m 이내만 한 줄 배너로 (0건이면 숨김)
   const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
+  const [seoulRouteLines, setSeoulRouteLines] = useState<Array<[number, number]>[]>([]);
   const [seoulBannerOpen, setSeoulBannerOpen] = useState(false);
 
   // 서울 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
@@ -134,10 +136,34 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   }, []);
 
   const today = toDateKey(now);
-  // 노선·반경 필터 없이 API 가 내려준 활성 돌발 전체 (처리·종료된 것은 다음 갱신 때 자동으로 빠진다)
+  // 내 소속 노선의 상행·하행 경로 폴리라인 — 우리 경로 빨간 선 위/옆 300m 이내 서울 돌발 판정용
+  useEffect(() => {
+    let cancelled = false;
+    const routeNo =
+      (ROUTES as Record<string, { routeNumber?: string } | undefined>)[myRoute]?.routeNumber ??
+      myRoute.replace(/[^0-9]/g, '');
+    const base = import.meta.env.BASE_URL || '/';
+    Promise.all(
+      ['up', 'down'].map((dir) =>
+        fetch(`${base}routes-nav/${routeNo}-${dir}.json`)
+          .then((res) => (res.ok ? res.json() : null))
+          .catch(() => null),
+      ),
+    ).then((list) => {
+      if (cancelled) return;
+      const lines = list
+        .map((json) => (json && Array.isArray(json.polyline) ? json.polyline : []))
+        .filter((line): line is Array<[number, number]> => Array.isArray(line) && line.length > 0);
+      setSeoulRouteLines(lines);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [myRoute]);
+  // 우리 노선 상행·하행 경로 300m 이내 서울 돌발만 (가까운 순 · 처리·종료되면 다음 갱신에 자동으로 빠짐)
   const seoulIncidentList = useMemo(
-    () => activeSeoulIncidents(seoulIncidents?.incidents),
-    [seoulIncidents],
+    () => filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines).map((hit) => hit.incident),
+    [seoulIncidents, seoulRouteLines],
   );
   const myDates = useMemo(() => snapshot?.dispatch.myDates ?? [], [snapshot]);
   const autoDisplay = useMemo(() => resolveAutoDisplayDate(myDates, now), [myDates, now]);

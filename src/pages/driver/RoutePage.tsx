@@ -35,8 +35,8 @@ import {
 } from '../../lib/signalClient';
 import {
   SEOUL_INCIDENTS_POLL_INTERVAL_MS,
-  activeSeoulIncidents,
   fetchSeoulIncidents,
+  filterIncidentsNearRoutes,
   formatIncidentEnd,
   incidentChipSeverity,
   incidentChipText,
@@ -220,7 +220,7 @@ export function RoutePage() {
   // 실시간 BIS(GPS) 중계 서버 — 주소가 설정된 경우에만 20초 주기로 폴링한다(미설정·오류 시 시간표 추정 폴백)
   const [bisRelayUrl, setBisRelayUrl] = useState<string>(() => getBisRelayUrl());
   const [liveSnapshot, setLiveSnapshot] = useState<LiveBusSnapshot | null>(null);
-  // 서울시 실시간 돌발정보(TOPIS) — 활성 돌발 전체를 배지로 표시(노선·거리 필터 없음 · 0건이면 숨김)
+  // 서울시 실시간 돌발정보(TOPIS) — 현재 노선의 상·하행 경로 300m 이내만 걸러 배지로 표시
   const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
   const [seoulIncidentsOpen, setSeoulIncidentsOpen] = useState(false);
   // 실시간 교통안전 신호등 잔여시간 배지 (중계 서버 /api/signals · 내비 실행 중에만)
@@ -663,10 +663,20 @@ export function RoutePage() {
     }
   };
   const naverRouteUrl = buildNaverRouteUrl(route);
-  // 서울 돌발 배지 — 노선·방향 필터 없이 활성 돌발 전체 (0건이면 배지 숨김 · 종료되면 다음 갱신에 사라짐)
+  // 서울 돌발 배지 — 현재 노선의 상행·하행 경로 폴리라인 300m 이내 돌발만 (0건이면 배지 숨김 · 종료되면 다음 갱신에 사라짐)
+  const seoulRouteLines = useMemo(
+    () =>
+      [dirPolylines.up, dirPolylines.down].filter(
+        (line): line is Array<[number, number]> => Array.isArray(line) && line.length > 0,
+      ),
+    [dirPolylines],
+  );
   const seoulIncidentList = useMemo(
-    () => activeSeoulIncidents(seoulIncidents?.incidents),
-    [seoulIncidents],
+    () =>
+      filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines).map(
+        (hit) => hit.incident,
+      ),
+    [seoulIncidents, seoulRouteLines],
   );
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;

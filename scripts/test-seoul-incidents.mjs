@@ -2,7 +2,7 @@
 // 실행: npm run test:seoul-incidents  (node scripts/test-seoul-incidents.mjs)
 // - supabase/functions/seoul-incidents/index.ts: EPSG:5181→WGS84 변환·유형 라벨·시간/엔티티 정제·
 //   JSON/XML 파서·INFO-200 빈 목록·캐시·CORS·응답에 키 비노출
-// - src/lib/seoulIncidentsClient.ts: 응답 파싱·활성 돌발 전체 표시(노선·600m 필터 없음)·표시 문구·실패 시 null
+// - src/lib/seoulIncidentsClient.ts: 응답 파싱·노선 상·하행 경로 300m 필터(양방향)·표시 문구·실패 시 null
 // - src/lib/busApi.ts: 안드로이드 intent://bus?…&bus_id=…(scheme=nmap) + S.browser_fallback_url,
 //   iOS/PC 기존 주소 유지
 import { build } from 'esbuild';
@@ -52,6 +52,11 @@ const {
   peekIncidentsCache,
   CACHE_TTL_MS,
   activeSeoulIncidents,
+  filterIncidentsNearRoute,
+  filterIncidentsNearRoutes,
+  distancePointToSegmentMeters,
+  distanceToPolylineMeters,
+  SEOUL_INCIDENTS_ROUTE_RADIUS_M,
   incidentShortTitle,
   incidentBannerText,
   parseSeoulIncidentsResponse,
@@ -366,33 +371,78 @@ const sampleJson = {
 }
 
 /* ─────────────────────────────────────────────────────────────
- * 6. 클라이언트 — 활성 돌발 전체 표시(노선·600m 필터 없음) · 응답 파싱 · 표시 문구
+ * 6. 클라이언트 — 노선 상·하행 경로 300m 필터 · 응답 파싱 · 표시 문구
  * ───────────────────────────────────────────────────────────── */
 {
-  const nearIncident = { id: 'near', typeCode: 'A04', typeLabel: '공사', title: '경로 위 공사', startedAt: null, expectedEndAt: null, lat: 37.5, lon: 127.0 };
-  const onRouteIncident = { id: 'on', typeCode: 'A01', typeLabel: '사고', title: '경로 위 사고', startedAt: null, expectedEndAt: null, lat: 37.5, lon: 127.0 };
-  const farSeoulIncident = { id: 'namsan', typeCode: 'A11', typeLabel: '돌발', title: '남산 해돋이 행사 관련 버스 임시우회', startedAt: null, expectedEndAt: null, lat: 37.550975, lon: 126.991126 };
-  const noCoordIncident = { id: 'nocoord', typeCode: 'A04', typeLabel: '공사', title: '좌표 없음', startedAt: null, expectedEndAt: null, lat: null, lon: null };
-  const incheonIncident = { id: 'incheon', typeCode: 'A04', typeLabel: '공사', title: '인천 부평 공사', startedAt: null, expectedEndAt: null, lat: 37.49, lon: 126.72 };
+  const routeDir = path.join(root, 'public/routes-nav');
+  const poly9500Up = JSON.parse(readFileSync(path.join(routeDir, '9500-up.json'), 'utf8')).polyline;
+  const poly9500Down = JSON.parse(readFileSync(path.join(routeDir, '9500-down.json'), 'utf8')).polyline;
+  const mk = (id, lat, lon, typeLabel = '공사', title = '돌발') => ({
+    id, typeCode: 'A04', typeLabel, title, startedAt: null, expectedEndAt: null, lat, lon,
+  });
 
-  const all = activeSeoulIncidents([farSeoulIncident, nearIncident, onRouteIncident, noCoordIncident, incheonIncident]);
+  // 6-2 반경 상수·거리 함수
+  const mLon = (m) => 127.0 + m / (111320 * Math.cos((37.505 * Math.PI) / 180));
   check(
-    '6-2 활성 돌발 전체 표시(노선 경로·600m 필터 없음): 서울 멀리·인천·좌표 없음까지 받은 그대로 5건 모두 포함',
-    all.length === 5 && all[0].id === 'namsan' && all.some((i) => i.id === 'nocoord') && all.some((i) => i.id === 'incheon'),
-    all.map((i) => i.id).join(', '),
-  );
-  check(
-    '6-3 처리·종료돼 API 목록에서 빠지거나 0건 → 빈 목록(배너·배지 자동으로 사라짐) · null/배열 아님도 빈 목록',
-    activeSeoulIncidents([]).length === 0 && activeSeoulIncidents(null).length === 0 && activeSeoulIncidents(undefined).length === 0 &&
-      activeSeoulIncidents([onRouteIncident]).length === 1,
-  );
-  check(
-    '6-4 잘못된 항목(id 없음·null)은 버리고 나머지는 그대로 유지',
-    activeSeoulIncidents([{ ...nearIncident, id: '' }, null, onRouteIncident, undefined]).length === 1 &&
-      activeSeoulIncidents([{ ...nearIncident, id: '' }, null, onRouteIncident, undefined])[0].id === 'on',
+    '6-2 노선 경로 반경 상수 = 300m(600m보다 정밀) · 점-선분/폴리라인 최단 거리 계산',
+    SEOUL_INCIDENTS_ROUTE_RADIUS_M === 300 &&
+      near(distancePointToSegmentMeters(37.505, mLon(250), 37.5, 127.0, 37.51, 127.0), 250, 1) &&
+      near(distanceToPolylineMeters(37.505672, 127.003631, poly9500Up), 1, 20) &&
+      distanceToPolylineMeters(37.550975, 126.991126, poly9500Up) > 3000,
+    `radius=${SEOUL_INCIDENTS_ROUTE_RADIUS_M}`,
   );
 
-  // 6-5 응답 파싱
+  // 6-3 실제 9500번 경로(상·하행 양방향): 경로 위 돌발만 포함 · 탄천나들목·남산·인천은 자동 제외
+  const onRouteUp = mk('on-up', 37.505672, 127.003631, '공사', '고속터미널 앞 공사');
+  const onRouteDownOnly = mk('on-down', 37.502892, 126.993629, '사고', '하행 전용 구간 사고');
+  const namsan = mk('namsan', 37.550975, 126.991126, '돌발', '남산 해돋이 행사 관련 버스 임시우회');
+  const tancheon = mk('tancheon', 37.51, 127.065, '공사', '탄천나들목 및 봉은교 구조개선공사');
+  const incheon = mk('incheon', 37.49, 126.72, '공사', '인천 부평 공사');
+  const union = filterIncidentsNearRoutes([namsan, tancheon, incheon, onRouteDownOnly, onRouteUp], [poly9500Up, poly9500Down]);
+  check(
+    '6-3 [실경로] 상행·하행 양방향 300m 안 돌발만 표시 · 탄천나들목·남산·인천은 자동 제외 · 가까운 순 정렬',
+    union.length === 2 && union[0].incident.id === 'on-down' && union[1].incident.id === 'on-up' &&
+      union[0].distanceM <= union[1].distanceM && union[1].distanceM <= 20 &&
+      !union.some((h) => ['namsan', 'tancheon', 'incheon'].includes(h.incident.id)),
+    union.map((h) => `${h.incident.id}:${h.distanceM.toFixed(0)}m`).join(', '),
+  );
+
+  // 6-4 하행에만 붙은 구간: 상행 단독이면 제외, 양방향 합치면 포함
+  check(
+    '6-4 양방향 필터: 하행 전용 구간 돌발은 상행 단독으로는 제외되고 상·하행 합치면 포함',
+    filterIncidentsNearRoute([onRouteDownOnly], poly9500Up).length === 0 &&
+      filterIncidentsNearRoute([onRouteDownOnly], poly9500Down).length === 1 &&
+      filterIncidentsNearRoutes([onRouteDownOnly], [poly9500Up, poly9500Down]).length === 1,
+  );
+
+  // 6-5 반경 경계: 290m 포함 · 310m 제외 · radiusM 인자로 조절 가능
+  const b290 = mk('b-290', 37.505, mLon(290));
+  const b310 = mk('b-310', 37.505, mLon(310));
+  const seg = [[37.5, 127.0], [37.51, 127.0]];
+  check(
+    '6-5 반경 경계: 290m 포함 · 310m 제외 · radiusM 인자로 조절 가능',
+    filterIncidentsNearRoute([b290], seg).length === 1 &&
+      filterIncidentsNearRoute([b310], seg).length === 0 &&
+      filterIncidentsNearRoute([b310], seg, 350).length === 1,
+  );
+
+  // 6-6 0건·종료·좌표 없음·id 없음 → 제외(배너·배지 자동 숨김) · null/배열 아님 안전
+  const noCoord = mk('nocoord', null, null);
+  check(
+    '6-6 0건·종료로 빠짐·좌표 없음·id 없음 → 제외되어 빈 목록(배너·배지 자동으로 사라짐) · null/배열 아님 안전',
+    filterIncidentsNearRoutes([], [poly9500Up]).length === 0 &&
+      filterIncidentsNearRoutes(null, [poly9500Up]).length === 0 &&
+      filterIncidentsNearRoutes([onRouteUp], []).length === 0 &&
+      filterIncidentsNearRoutes([onRouteUp], null).length === 0 &&
+      filterIncidentsNearRoutes([onRouteUp, noCoord, { ...onRouteUp, id: '' }], [poly9500Up, poly9500Down]).length === 1,
+  );
+  check(
+    '6-6b activeSeoulIncidents: id 없는 항목만 거르고 나머지는 그대로 유지',
+    activeSeoulIncidents([{ ...onRouteUp, id: '' }, null, onRouteUp, undefined]).length === 1 &&
+      activeSeoulIncidents(null).length === 0 && activeSeoulIncidents(undefined).length === 0,
+  );
+
+  // 6-7 응답 파싱
   const good = parseSeoulIncidentsResponse({
     ok: true,
     source: 'seoul_topis',
@@ -401,7 +451,7 @@ const sampleJson = {
     incidents: [{ id: '1071788', typeCode: 'A04', typeLabel: '공사', title: '공사', startedAt: null, expectedEndAt: null, lat: 37.5, lon: 127.0 }],
   });
   check(
-    '6-5 응답 정규화 · ok:false/배열 아님/항목 무효 거부',
+    '6-7 응답 정규화 · ok:false/배열 아님/항목 무효 거부',
     good !== null && good.incidents.length === 1 && good.incidents[0].id === '1071788' && good.totalCount === 1 &&
       parseSeoulIncidentsResponse({ ok: false, error: 'x' }) === null &&
       parseSeoulIncidentsResponse({ ok: true }) === null &&
@@ -409,7 +459,7 @@ const sampleJson = {
       parseSeoulIncidentsResponse({ ok: true, incidents: [{ id: '', title: 'x' }, { id: 'a', typeCode: 'A04', title: '' }] })?.incidents.length === 1,
   );
 
-  // 6-6 fetchSeoulIncidents 실패 처리
+  // 6-8 fetchSeoulIncidents 실패 처리
   const jsonOk = async () =>
     new Response(JSON.stringify({ ok: true, updatedAt: '2027-01-01T00:00:00.000Z', totalCount: 0, incidents: [] }), { status: 200 });
   let calledUrl = '';
@@ -424,25 +474,25 @@ const sampleJson = {
     fetchImpl: (_u, init) => new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted')))),
   });
   check(
-    '6-6 fetchSeoulIncidents: 성공 스냅샷 · 500/비JSON/예외/타임아웃 → null(조용히 무시)',
+    '6-8 fetchSeoulIncidents: 성공 스냅샷 · 500/비JSON/예외/타임아웃 → null(조용히 무시)',
     snapOk !== null && snapOk.incidents.length === 0 && calledUrl === SEOUL_INCIDENTS_DEFAULT_URL &&
       snap500 === null && snapBad === null && snapThrow === null && snapTimeout === null && Date.now() - t0 < 1000,
   );
   check(
-    '6-7 중계 주소: 기본 Edge Function URL · normalize/get(env 없음 → 기본값)',
+    '6-9 중계 주소: 기본 Edge Function URL · normalize/get(env 없음 → 기본값)',
     SEOUL_INCIDENTS_DEFAULT_URL === 'https://hvpnpldmqngbjuhytutq.supabase.co/functions/v1/seoul-incidents' &&
       normalizeIncidentsUrl(' https://a.b/c/ ') === 'https://a.b/c' && normalizeIncidentsUrl('javascript:alert(1)') === '' &&
       getSeoulIncidentsUrl() === SEOUL_INCIDENTS_DEFAULT_URL,
   );
 
-  // 6-8 표시 문구
+  // 6-10 표시 문구
   const now = new Date('2027-01-01T08:57:24+09:00');
   check(
-    '6-8 배지 문구 · 심각도 · 종료 시각 표기(KST 오늘 HH:MM / 다른 날 M/D HH:MM)',
+    '6-10 배지 문구 · 심각도 · 종료 시각 표기(KST 오늘 HH:MM / 다른 날 M/D HH:MM)',
     incidentChipText(2) === '🚧 서울 돌발 2건' &&
-      incidentChipSeverity([onRouteIncident]) === 'alert' &&
-      incidentChipSeverity([nearIncident]) === 'warn' &&
-      incidentChipSeverity([farSeoulIncident, nearIncident]) === 'warn' &&
+      incidentChipSeverity([onRouteDownOnly]) === 'alert' &&
+      incidentChipSeverity([onRouteUp]) === 'warn' &&
+      incidentChipSeverity([namsan, onRouteUp]) === 'warn' &&
       formatIncidentTime('2027-01-01T09:00:00+09:00', now) === '09:00' &&
       formatIncidentTime('2027-01-02T22:00:00+09:00', now) === '1/2 22:00' &&
       formatIncidentTime(null, now) === '' && formatIncidentTime('not-a-date', now) === '' &&
@@ -452,20 +502,24 @@ const sampleJson = {
 }
 
 /* ─────────────────────────────────────────────────────────────
- * 6b. 기사 홈 배너 — 활성 돌발 전체 · 짧은 제목 · 배너 문구
+ * 6b. 기사 홈 배너 — 노선 상·하행 경로 300m 필터 · 짧은 제목 · 배너 문구
  * ───────────────────────────────────────────────────────────── */
 {
-  const nearUp = { id: 'up-hit', typeCode: 'A04', typeLabel: '공사', title: '상행 근처 공사', startedAt: null, expectedEndAt: null, lat: 37.5, lon: 127.0 };
-  const nearDown = { id: 'down-hit', typeCode: 'A01', typeLabel: '사고', title: '하행 근처 사고', startedAt: null, expectedEndAt: null, lat: 37.5, lon: 127.0 };
+  const routeDir = path.join(root, 'public/routes-nav');
+  const poly9500Up = JSON.parse(readFileSync(path.join(routeDir, '9500-up.json'), 'utf8')).polyline;
+  const poly9500Down = JSON.parse(readFileSync(path.join(routeDir, '9500-down.json'), 'utf8')).polyline;
+  const nearUp = { id: 'up-hit', typeCode: 'A04', typeLabel: '공사', title: '상행 근처 공사', startedAt: null, expectedEndAt: null, lat: 37.505672, lon: 127.003631 };
+  const nearDown = { id: 'down-hit', typeCode: 'A01', typeLabel: '사고', title: '하행 근처 사고', startedAt: null, expectedEndAt: null, lat: 37.502892, lon: 126.993629 };
   const farSeoulIncident = { id: 'namsan', typeCode: 'A11', typeLabel: '돌발', title: '남산 해돋이 행사 관련 버스 임시우회', startedAt: null, expectedEndAt: null, lat: 37.550975, lon: 126.991126 };
-  const listed = activeSeoulIncidents([nearUp, nearDown, farSeoulIncident]);
+  const listed = filterIncidentsNearRoutes([nearUp, nearDown, farSeoulIncident], [poly9500Up, poly9500Down]).map((h) => h.incident);
   check(
-    '6b-1 기사 홈 배너 목록: 노선·경로 상관없이 활성 돌발 전체를 받은 순서대로 (먼 남산 돌발도 포함)',
-    listed.length === 3 && listed.map((i) => i.id).join(',') === 'up-hit,down-hit,namsan', listed.map((i) => i.id).join(','),
+    '6b-1 기사 홈 배너 목록: 내 노선 상·하행 경로 300m 안 돌발만(상행·하행 모두) · 먼 남산 돌발은 제외',
+    listed.length === 2 && listed.map((i) => i.id).join(',') === 'down-hit,up-hit', listed.map((i) => i.id).join(','),
   );
   check(
-    '6b-2 빈 입력 → 빈 배열 (배너 숨김)',
-    activeSeoulIncidents([]).length === 0 && activeSeoulIncidents(null).length === 0,
+    '6b-2 경로 밖·빈 입력 → 빈 배열 (배너 숨김)',
+    filterIncidentsNearRoutes([farSeoulIncident], [poly9500Up, poly9500Down]).length === 0 &&
+      filterIncidentsNearRoutes([], [poly9500Up, poly9500Down]).length === 0,
   );
   const liveTitle = '탄천나들목 및 봉은교 구조개선공사 -일시 : 26.4.7(화)10:00~27.2.28(일) 23:59 -장소 : 봉은교 -통제 : 양방향 전면통제';
   check(
@@ -490,15 +544,15 @@ const sampleJson = {
   const bannerIdx = dispatch.indexOf('seoul-banner-wrap');
   const stripIdx = dispatch.indexOf('<div className="date-strip">');
   check(
-    '6b-5 기사 홈: 개별 공지 아래·일정(date-strip) 위 앰버 한 줄 배너 · 활성 돌발 전체(600m 필터 제거) · 1건 이상일 때만 · 탭하면 유형·제목·예상 종료 시각 펼침',
+    '6b-5 기사 홈: 개별 공지 아래·일정(date-strip) 위 앰버 한 줄 배너 · 내 노선 상·하행 경로 300m 필터 · 1건 이상일 때만 · 탭하면 유형·제목·예상 종료 시각 펼침',
     noticeIdx > 0 && bannerIdx > noticeIdx && bannerIdx < stripIdx &&
-      dispatch.includes('activeSeoulIncidents(seoulIncidents?.incidents)') &&
+      dispatch.includes('filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines)') &&
+      dispatch.includes("['up', 'down'].map") && dispatch.includes('routes-nav/${routeNo}-${dir}.json') &&
       dispatch.includes('{seoulIncidentList.length > 0 && (') && dispatch.includes('incidentBannerText(seoulIncidentList)') &&
       dispatch.includes('aria-expanded={seoulBannerOpen}') && dispatch.includes('setSeoulBannerOpen((open) => !open)') &&
       dispatch.includes('seoulIncidentList.map((incident)') && dispatch.includes('{incident.typeLabel}') &&
       dispatch.includes('{incident.title}') && dispatch.includes('formatIncidentEnd(incident.expectedEndAt, now)') &&
-      !dispatch.includes('filterIncidentsNearRoutes(') && !dispatch.includes('routes-nav/${routeNo}-${dir}.json') &&
-      !dispatch.includes('SEOUL_INCIDENTS_RADIUS_M'),
+      !dispatch.includes('activeSeoulIncidents('),
   );
   const cssAll = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   check('6b-6 CSS: 서울 돌발 배너 앰버 톤(.seoul-banner)', /\.seoul-banner \{[\s\S]{0,300}background: var\(--amber-bg\)/.test(cssAll) && /\.seoul-banner-wrap/.test(cssAll));
@@ -578,17 +632,27 @@ const sampleJson = {
 {
   const page = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
   check(
-    '8-1 RoutePage: 정류장 안내 헤더 아래 서울 돌발 배지(활성 돌발 전체 · 1건 이상일 때만) · 펼침 목록(유형·내용·종료 시각) · 기존 CCTV 버튼 보존 · 노선 600m 필터 제거',
+    '8-1 RoutePage: 정류장 안내 헤더 아래 서울 돌발 배지(현재 노선 상·하행 경로 300m 필터 · 1건 이상일 때만) · 펼침 목록(유형·내용·종료 시각) · 기존 CCTV 버튼 보존',
     /<h2>정류장 안내<\/h2>/.test(page) &&
       page.indexOf('seoulIncidentList.length > 0 &&') > page.indexOf('<h2>정류장 안내</h2>') &&
       page.indexOf('seoulIncidentList.length > 0 &&') < page.indexOf('{cctvUrl && (') &&
       /incidentChipText\(seoulIncidentList.length\)/.test(page) &&
       /seoulIncidentList\.map\(\(incident\)/.test(page) &&
       /incident\.typeLabel/.test(page) && /incident\.title/.test(page) && /formatIncidentEnd\(incident\.expectedEndAt, now\)/.test(page) &&
-      /activeSeoulIncidents\(seoulIncidents\?\.incidents\)/.test(page) &&
-      !/filterIncidentsNearRoute\(/.test(page) && !page.includes('SEOUL_INCIDENTS_RADIUS_M') &&
+      /filterIncidentsNearRoutes\(seoulIncidents\?\.incidents \?\? \[\], seoulRouteLines\)/.test(page) &&
+      /\[dirPolylines\.up, dirPolylines\.down\]/.test(page) &&
+      !/activeSeoulIncidents\(seoulIncidents/.test(page) && !page.includes('SEOUL_INCIDENTS_RADIUS_M') &&
       /aria-expanded=\{seoulIncidentsOpen\}/.test(page) &&
       /전체 노선 · CCTV/.test(page),
+  );
+  const incidentsClient = readFileSync(path.join(root, 'src/lib/seoulIncidentsClient.ts'), 'utf8');
+  check(
+    '8-1b seoulIncidentsClient: SEOUL_INCIDENTS_ROUTE_RADIUS_M = 300 · 상·하행 폴리라인 필터 함수 공개',
+    incidentsClient.includes('export const SEOUL_INCIDENTS_ROUTE_RADIUS_M = 300;') &&
+      incidentsClient.includes('export function filterIncidentsNearRoute(') &&
+      incidentsClient.includes('export function filterIncidentsNearRoutes(') &&
+      incidentsClient.includes('export function distanceToPolylineMeters(') &&
+      !incidentsClient.includes('SEOUL_INCIDENTS_RADIUS_M'),
   );
   const css = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   check(

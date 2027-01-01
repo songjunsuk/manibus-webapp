@@ -1,11 +1,15 @@
+import { haversineMeters } from './geo';
+
 /**
  * 서울시 실시간 돌발정보(TOPIS · 서울 열린데이터광장 OA-13315) 클라이언트.
  *
  * - 열린데이터광장 키는 브라우저에 두지 않는다. Supabase Edge Function
  *   `seoul-incidents`(supabase/functions/seoul-incidents/index.ts)가 정제한
  *   돌발 목록만 받는다.
- * - 노선 경로 600m 같은 거리 필터를 두지 않는다 — API 가 내려준 활성 돌발 **전체**를 그대로 보여,
- *   운행 중인 모든 차량이 그날 공사·사고를 어디서든 바로 확인할 수 있게 한다.
+ * - 받은 돌발 중 **우리 노선의 실제 경로 폴리라인**(routes-nav/{route}-up.json · -down.json
+ *   상행·하행 양방향)에서 `SEOUL_INCIDENTS_ROUTE_RADIUS_M`(300m) 안에 있는 것만 남긴다.
+ *   네이버 지도에서 빨간색으로 이어지는 그 경로 위/옆 돌발만 안내하고, 탄천나들목·남산 같은
+ *   딴 동네 돌발이나 인천 구간 돌발은 자동으로 제외한다.
  * - 처리·종료된 돌발은 API 목록에서 빠지므로, 다음 갱신(2분 주기·화면 복귀 시) 때 배너·배지에서
  *   자연스럽게 사라진다. 0건이면 화면은 아무것도 그리지 않는다.
  * - 실패(오류·타임아웃·형식 불일치)는 null 로 조용히 무시한다(안내 기능을 막지 않는다).
@@ -19,6 +23,8 @@ export const SEOUL_INCIDENTS_URL_KEY = 'manibus.seoulIncidentsUrl';
 export const SEOUL_INCIDENTS_POLL_INTERVAL_MS = 120000;
 /** 요청 타임아웃 */
 export const SEOUL_INCIDENTS_TIMEOUT_MS = 8000;
+/** 노선 경로 폴리라인에서 이 거리(m) 안의 돌발만 표시 — 실제 도로상·바로 인접한 램프만 걸리게 */
+export const SEOUL_INCIDENTS_ROUTE_RADIUS_M = 300;
 
 export interface SeoulIncident {
   id: string;
@@ -35,6 +41,12 @@ export interface SeoulIncidentsSnapshot {
   updatedAt: string;
   totalCount: number;
   incidents: SeoulIncident[];
+}
+
+export interface SeoulIncidentHit {
+  incident: SeoulIncident;
+  /** 노선 경로까지의 최단 거리(m) */
+  distanceM: number;
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -167,18 +179,119 @@ export async function fetchSeoulIncidents(opts: {
 }
 
 /* ─────────────────────────────────────────────────────────────
- * 표시할 돌발 목록 (노선·반경 필터 없음)
+ * 노선 경로 반경 필터 (순수 함수) — 상행·하행 양방향 폴리라인 300m
  * ───────────────────────────────────────────────────────────── */
 
 /**
- * 화면에 표시할 활성 돌발 전체 — 받은 목록을 그대로 돌려준다(노선·거리 필터 없음).
- * 처리·종료돼 API 목록에서 빠진 돌발은 다음 갱신 때 자연스럽게 사라지고, 0건이면 빈 배열이 된다.
+ * 화면에 표시할 활성 돌발 — 받은 목록 중 id 가 있는 항목만 돌려준다.
+ * (노선 경로 필터는 filterIncidentsNearRoute / filterIncidentsNearRoutes 가 한다.)
  */
 export function activeSeoulIncidents(
   incidents: SeoulIncident[] | null | undefined,
 ): SeoulIncident[] {
   if (!Array.isArray(incidents)) return [];
   return incidents.filter((item): item is SeoulIncident => Boolean(item && item.id));
+}
+
+export type LatLngTuple = [number, number];
+
+/** 점 P 에서 선분 AB 까지의 최단 거리(m) — 국소 평면(등장방형 근사) */
+export function distancePointToSegmentMeters(
+  pLat: number,
+  pLon: number,
+  aLat: number,
+  aLon: number,
+  bLat: number,
+  bLon: number,
+): number {
+  const latRad = (pLat * Math.PI) / 180;
+  const mPerDegLat = 110574;
+  const mPerDegLon = 111320 * Math.cos(latRad);
+  const ax = (aLon - pLon) * mPerDegLon;
+  const ay = (aLat - pLat) * mPerDegLat;
+  const bx = (bLon - pLon) * mPerDegLon;
+  const by = (bLat - pLat) * mPerDegLat;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  if (len2 <= 0) return Math.hypot(ax, ay);
+  let t = -(ax * dx + ay * dy) / len2;
+  if (t < 0) t = 0;
+  else if (t > 1) t = 1;
+  const cx = ax + t * dx;
+  const cy = ay + t * dy;
+  return Math.hypot(cx, cy);
+}
+
+/** 점(lat, lon)에서 폴리라인([[lat, lon], …])까지의 최단 거리(m) */
+export function distanceToPolylineMeters(
+  lat: number,
+  lon: number,
+  polyline: LatLngTuple[],
+): number {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return Infinity;
+  if (!Array.isArray(polyline) || polyline.length === 0) return Infinity;
+  const valid = polyline.filter(
+    (pt) => Array.isArray(pt) && Number.isFinite(pt[0]) && Number.isFinite(pt[1]),
+  );
+  if (valid.length === 0) return Infinity;
+  if (valid.length === 1) {
+    return haversineMeters({ lat, lng: lon }, { lat: valid[0][0], lng: valid[0][1] });
+  }
+  let best = Infinity;
+  let prev = valid[0];
+  for (const pt of valid) {
+    const d = distancePointToSegmentMeters(lat, lon, prev[0], prev[1], pt[0], pt[1]);
+    if (d < best) best = d;
+    prev = pt;
+  }
+  return best;
+}
+
+/**
+ * 돌발 목록 중 노선 경로 반경 radiusM(기본 300m) 이내인 것만 골라 가까운 순으로 돌려준다.
+ * id 가 없거나 좌표가 없는 돌발은 제외한다.
+ */
+export function filterIncidentsNearRoute(
+  incidents: SeoulIncident[],
+  polyline: LatLngTuple[],
+  radiusM: number = SEOUL_INCIDENTS_ROUTE_RADIUS_M,
+): SeoulIncidentHit[] {
+  if (!Array.isArray(incidents) || incidents.length === 0) return [];
+  if (!Array.isArray(polyline) || polyline.length === 0) return [];
+  const hits: SeoulIncidentHit[] = [];
+  for (const incident of incidents) {
+    if (!incident || !incident.id) continue;
+    if (incident.lat === null || incident.lon === null) continue;
+    if (!Number.isFinite(incident.lat) || !Number.isFinite(incident.lon)) continue;
+    const distanceM = distanceToPolylineMeters(incident.lat, incident.lon, polyline);
+    if (distanceM <= radiusM) hits.push({ incident, distanceM });
+  }
+  hits.sort((a, b) => a.distanceM - b.distanceM || a.incident.id.localeCompare(b.incident.id));
+  return hits;
+}
+
+/**
+ * 여러 경로(예: 노선의 상행·하행 폴리라인) 중 하나라도 반경 radiusM(기본 300m) 이내인 돌발을
+ * 골라 같은 돌발은 가장 가까운 거리 하나만 남기고 가까운 순으로 돌려준다.
+ */
+export function filterIncidentsNearRoutes(
+  incidents: SeoulIncident[],
+  polylines: LatLngTuple[][],
+  radiusM: number = SEOUL_INCIDENTS_ROUTE_RADIUS_M,
+): SeoulIncidentHit[] {
+  if (!Array.isArray(incidents) || incidents.length === 0) return [];
+  if (!Array.isArray(polylines) || polylines.length === 0) return [];
+  const best = new Map<string, SeoulIncidentHit>();
+  for (const line of polylines) {
+    for (const hit of filterIncidentsNearRoute(incidents, line, radiusM)) {
+      const prev = best.get(hit.incident.id);
+      if (!prev || hit.distanceM < prev.distanceM) best.set(hit.incident.id, hit);
+    }
+  }
+  return Array.from(best.values()).sort(
+    (a, b) => a.distanceM - b.distanceM || a.incident.id.localeCompare(b.incident.id),
+  );
 }
 
 /* ─────────────────────────────────────────────────────────────
