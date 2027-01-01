@@ -11,8 +11,6 @@ import {
   shortLabel,
   toDateKey,
 } from '../../lib/date';
-import { estimateDayNote, findMyDayForDate, summarizeMyDay } from '../../lib/dayLookup';
-import { readStoredOffAnchor, resolveOffAnchor } from '../../lib/offCycle';
 import { buildDayAlarms, departureAlarmTitle } from '../../lib/alarmSchedule';
 import { findActiveReplacement, replacementCars } from '../../lib/directSwap';
 import { noticeContent, noticeMeta, noticeSummary, pickImportantNotice } from '../../lib/notice';
@@ -36,13 +34,12 @@ import {
 } from '../../lib/hydrogenClient';
 import {
   SEOUL_INCIDENTS_POLL_INTERVAL_MS,
+  activeSeoulIncidents,
   fetchSeoulIncidents,
-  filterIncidentsNearRoutes,
   formatIncidentEnd,
   incidentBannerText,
   type SeoulIncidentsSnapshot,
 } from '../../lib/seoulIncidentsClient';
-import { ROUTES } from '../../data/routes';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 
 const DATE_KEY = 'manibus.driver.date';
@@ -58,21 +55,18 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       return '';
     }
   });
-  // 서울 돌발 배너 판정에 쓰는 내 소속 노선 (전체 노선 배차표는 '전체 배차' 탭으로 분리)
+  // 내 소속 노선 (알람 문구 등 — 서울 도발 배너는 노선과 상관없이 활성 돌발 전체를 보여 준다)
   const myRoute: string =
     profile?.route && (ROUTE_NAMES as string[]).includes(profile.route)
       ? profile.route
       : '9500번';
   // 개별 공지 '확인했어요' 처리 중인 공지 id
   const [ackBusyId, setAckBusyId] = useState<string | null>(null);
-  // 날짜로 내 배차 조회 (YYYY-MM-DD · 비우면 조회 박스 없음)
-  const [lookupDate, setLookupDate] = useState('');
-  // 원창동 수소충전소 실시간 현황 — 날짜 조회 칸 옆 작은 칩(탭하면 상세)
+  // 원창동 수소충전소 실시간 현황 — 작은 칩(탭하면 상세)
   const [hydrogen, setHydrogen] = useState<HydrogenSnapshot | null>(null);
   const [hydrogenOpen, setHydrogenOpen] = useState(false);
-  // 서울시 실시간 돌발(TOPIS) — 내 노선 경로 600m 이내만 한 줄 배너로 (0건이면 숨김)
+  // 서울시 실시간 돌발(TOPIS) — 활성 돌발 전체를 한 줄 배너로 (0건이면 숨김)
   const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
-  const [seoulRouteLines, setSeoulRouteLines] = useState<Array<[number, number]>[]>([]);
   const [seoulBannerOpen, setSeoulBannerOpen] = useState(false);
 
   // 서울 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
@@ -123,7 +117,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     };
   }, []);
 
-  // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 종료 후 다음 날로 자동 전환
+  // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 양재 출발 + 2시간(자정 상한) 후 다음 날로 자동 전환
   useEffect(() => {
     const tick = () => setNow(new Date());
     const timer = window.setInterval(tick, 30000);
@@ -140,33 +134,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   }, []);
 
   const today = toDateKey(now);
-  // 내 소속 노선의 상행·하행 경로 폴리라인 — 600m 이내 서울 돌발 판정용
-  useEffect(() => {
-    let cancelled = false;
-    const routeNo =
-      (ROUTES as Record<string, { routeNumber?: string } | undefined>)[myRoute]?.routeNumber ??
-      myRoute.replace(/[^0-9]/g, '');
-    const base = import.meta.env.BASE_URL || '/';
-    Promise.all(
-      ['up', 'down'].map((dir) =>
-        fetch(`${base}routes-nav/${routeNo}-${dir}.json`)
-          .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null),
-      ),
-    ).then((list) => {
-      if (cancelled) return;
-      const lines = list
-        .map((json) => (json && Array.isArray(json.polyline) ? json.polyline : []))
-        .filter((line): line is Array<[number, number]> => Array.isArray(line) && line.length > 0);
-      setSeoulRouteLines(lines);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [myRoute]);
-  const seoulIncidentHits = useMemo(
-    () => filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines),
-    [seoulIncidents, seoulRouteLines],
+  // 노선·반경 필터 없이 API 가 내려준 활성 돌발 전체 (처리·종료된 것은 다음 갱신 때 자동으로 빠진다)
+  const seoulIncidentList = useMemo(
+    () => activeSeoulIncidents(seoulIncidents?.incidents),
+    [seoulIncidents],
   );
   const myDates = useMemo(() => snapshot?.dispatch.myDates ?? [], [snapshot]);
   const autoDisplay = useMemo(() => resolveAutoDisplayDate(myDates, now), [myDates, now]);
@@ -177,8 +148,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
 
   const selectDate = (key: string) => {
     setManualDate(key);
-    // 날짜 칩을 누르면 날짜 조회 박스는 접는다
-    setLookupDate('');
     try {
       sessionStorage.setItem(DATE_KEY, key);
     } catch {
@@ -267,26 +236,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const unreadPersonal = unreadPersonalNotices(myPersonalNotices);
   const readPersonal = readPersonalNotices(myPersonalNotices);
 
-  // 날짜로 내 배차 조회 — 본인 기록만 한 장의 요약 박스로
+  // 원창동 수소충전소 실시간 현황 (날짜 조회 칸은 '전체 배차' 탭 맨 위로 이동)
   const hydrogenStation = pickHydrogenStation(hydrogen);
-  const lookupDay = lookupDate
-    ? findMyDayForDate(snapshot.dispatch, profile.name, lookupDate, profile.name)
-    : null;
-  const lookupSummary = lookupDay ? summarizeMyDay(lookupDay) : null;
-  const lookupEstimate = lookupDate && !lookupDay
-    ? estimateDayNote({
-        dateKey: lookupDate,
-        anchor: resolveOffAnchor(
-          profile.name,
-          snapshot.dispatch.dates,
-          readStoredOffAnchor(profile.name),
-        ).anchor,
-        myLeaves: snapshot.leaves.filter(
-          (item) => item.driver_id === profile.id || item.driver_name === profile.name,
-        ),
-        dates: snapshot.dispatch.dates,
-      })
-    : '';
 
   const handleAckPersonal = async (id: string) => {
     setAckBusyId(id);
@@ -358,23 +309,23 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
         </div>
       ))}
 
-      {seoulIncidentHits.length > 0 && (
+      {seoulIncidentList.length > 0 && (
         <div className="seoul-banner-wrap">
           <button
             type="button"
             className={`seoul-banner${seoulBannerOpen ? ' open' : ''}`}
             aria-expanded={seoulBannerOpen}
-            aria-label={`서울 돌발 ${seoulIncidentHits.length}건 ${seoulBannerOpen ? '접기' : '자세히 보기'}`}
+            aria-label={`서울 돌발 ${seoulIncidentList.length}건 ${seoulBannerOpen ? '접기' : '자세히 보기'}`}
             onClick={() => setSeoulBannerOpen((open) => !open)}
           >
-            <span className="seoul-banner-text">{incidentBannerText(seoulIncidentHits)}</span>
+            <span className="seoul-banner-text">{incidentBannerText(seoulIncidentList)}</span>
             <span className="seoul-banner-caret" aria-hidden="true">
               {seoulBannerOpen ? '▲' : '▼'}
             </span>
           </button>
           {seoulBannerOpen && (
             <ul className="seoul-incident-list seoul-banner-list">
-              {seoulIncidentHits.map(({ incident }) => (
+              {seoulIncidentList.map((incident) => (
                 <li key={incident.id} className="seoul-incident-item">
                   <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
                   <span className="seoul-incident-title">{incident.title}</span>
@@ -407,22 +358,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       </div>
 
       <div className="day-lookup-row">
-        <label className="day-lookup-label" htmlFor="driver-day-lookup">
-          날짜로 내 배차 조회
-        </label>
-        <input
-          id="driver-day-lookup"
-          className="field day-lookup-input"
-          type="date"
-          aria-label="날짜로 내 배차 조회"
-          value={lookupDate}
-          onChange={(event) => setLookupDate(event.target.value)}
-        />
-        {lookupDate && (
-          <button type="button" className="btn btn-fill btn-sm" onClick={() => setLookupDate('')}>
-            지우기
-          </button>
-        )}
         {hydrogenStation && (
           <button
             type="button"
@@ -475,26 +410,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               운영·혼잡·TT 압력 정보는 아직 제공되지 않아요
               {hydrogen.currentError ? ` (${hydrogen.currentError})` : ''}
             </p>
-          )}
-        </section>
-      )}
-
-      {lookupDate && (
-        <section className="card day-lookup-result" aria-live="polite">
-          {lookupSummary ? (
-            <>
-              <div className={`day-lookup-main${lookupSummary.isOff ? ' off' : ''}`}>
-                {lookupSummary.line}
-              </div>
-              {lookupSummary.detail && (
-                <div className="day-lookup-detail">{lookupSummary.detail}</div>
-              )}
-            </>
-          ) : (
-            <>
-              <div className="day-lookup-empty">해당 날짜 배차표가 없어요.</div>
-              {lookupEstimate && <div className="day-lookup-estimate">{lookupEstimate}</div>}
-            </>
           )}
         </section>
       )}

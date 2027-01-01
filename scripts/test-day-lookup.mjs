@@ -140,12 +140,18 @@ check('3-4c 노선별 오전|오후 나란히 1장 + 좁은 화면 가로 스크
 check('3-5 관리자: 목록 더보기/접기 (공지·개인공지·수정배차표)', adminPage.includes('useShowMore') && readFileSync(path.join(root, 'src/components/PersonalNoticeAdminCard.tsx'), 'utf8').includes('ShowMoreButton'));
 
 const driverPage = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
+const allDispatchPage = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
 check('3-6 기사: 어제·오늘·내일·모레 4칸 유지', ['어제', '오늘', '내일', '모레'].every((t) => driverPage.includes(t)) && driverPage.includes('date-chip'));
-check('3-7 기사: 날짜로 내 배차 조회 + 지우기 + 빈 안내', ['날짜로 내 배차 조회', 'type="date"', '지우기', '해당 날짜 배차표가 없어요.'].every((t) => driverPage.includes(t)));
-check('3-8 기사: 날짜 칩 클릭 시 조회 박스 접기', /selectDate = \(key: string\) => \{[\s\S]{0,120}setLookupDate\(''\)/.test(driverPage));
+check(
+  '3-7 전체 배차 탭 맨상단: 날짜로 내 배차 조회 + 지우기 + 빈 안내 (배차 탭에서는 제거)',
+  ['날짜로 내 배차 조회', 'type="date"', '지우기', '해당 날짜 배차표가 없어요.', 'id="driver-day-lookup"'].every((t) => allDispatchPage.includes(t)) &&
+    allDispatchPage.indexOf('날짜로 내 배차 조회') < allDispatchPage.indexOf('전체 노선 배차표') &&
+    !driverPage.includes('날짜로 내 배차 조회') && !driverPage.includes('driver-day-lookup') &&
+    !driverPage.includes('day-lookup-result'),
+);
+check('3-8 전체 배차 탭: 날짜 칩 클릭 시 조회 박스 접기', /selectDate = \(key: string\) => \{[\s\S]{0,120}setLookupDate\(''\)/.test(allDispatchPage));
 // ── 기사 하단 탭 5칸 분리: 배차 | 전체 배차 | 노선·내비 | 신청 | 마감·공지 ──
 const driverApp = readFileSync(path.join(root, 'src/pages/driver/DriverApp.tsx'), 'utf8');
-const allDispatchPage = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
 const shellSrc = readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
 const tabLabels = [...driverApp.matchAll(/\{ id: '([A-Za-z]+)', label: '([^']+)', icon: '([a-z-]+)' \}/g)].map((m) => `${m[1]}:${m[2]}`);
 check('3-9 기사 하단 탭 5칸: 배차 | 전체 배차 | 노선·내비 | 신청 | 마감·공지 (순서대로)', tabLabels.join('|') === 'dispatch:배차|allDispatch:전체 배차|route:노선·내비|requests:신청|notices:마감·공지', tabLabels.join(' | '));

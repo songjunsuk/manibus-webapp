@@ -35,8 +35,8 @@ import {
 } from '../../lib/signalClient';
 import {
   SEOUL_INCIDENTS_POLL_INTERVAL_MS,
+  activeSeoulIncidents,
   fetchSeoulIncidents,
-  filterIncidentsNearRoute,
   formatIncidentEnd,
   incidentChipSeverity,
   incidentChipText,
@@ -211,7 +211,7 @@ export function RoutePage() {
   // 실시간 BIS(GPS) 중계 서버 — 주소가 설정된 경우에만 20초 주기로 폴링한다(미설정·오류 시 시간표 추정 폴백)
   const [bisRelayUrl, setBisRelayUrl] = useState<string>(() => getBisRelayUrl());
   const [liveSnapshot, setLiveSnapshot] = useState<LiveBusSnapshot | null>(null);
-  // 서울시 실시간 돌발정보(TOPIS) — 노선 경로 600m 이내만 걸러 배지로 표시
+  // 서울시 실시간 돌발정보(TOPIS) — 활성 돌발 전체를 배지로 표시(노선·거리 필터 없음 · 0건이면 숨김)
   const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
   const [seoulIncidentsOpen, setSeoulIncidentsOpen] = useState(false);
   // 실시간 교통안전 신호등 잔여시간 배지 (중계 서버 /api/signals · 내비 실행 중에만)
@@ -606,14 +606,10 @@ export function RoutePage() {
     }
   };
   const naverRouteUrl = buildNaverRouteUrl(route);
-  // 현재 노선·방향 경로 폴리라인 600m 이내 서울 돌발만 (0건이면 배지 숨김)
-  const seoulIncidentHits = useMemo(
-    () =>
-      filterIncidentsNearRoute(
-        seoulIncidents?.incidents ?? [],
-        (navRoute?.polyline ?? []) as Array<[number, number]>,
-      ),
-    [seoulIncidents, navRoute],
+  // 서울 돌발 배지 — 노선·방향 필터 없이 활성 돌발 전체 (0건이면 배지 숨김 · 종료되면 다음 갱신에 사라짐)
+  const seoulIncidentList = useMemo(
+    () => activeSeoulIncidents(seoulIncidents?.incidents),
+    [seoulIncidents],
   );
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;
@@ -1292,22 +1288,22 @@ export function RoutePage() {
           </span>
         </div>
 
-        {seoulIncidentHits.length > 0 && (
+        {seoulIncidentList.length > 0 && (
           <div className="seoul-incidents">
             <button
               type="button"
-              className={`seoul-incident-chip is-${incidentChipSeverity(seoulIncidentHits)}${seoulIncidentsOpen ? ' open' : ''}`}
+              className={`seoul-incident-chip is-${incidentChipSeverity(seoulIncidentList)}${seoulIncidentsOpen ? ' open' : ''}`}
               aria-expanded={seoulIncidentsOpen}
               onClick={() => setSeoulIncidentsOpen((open) => !open)}
             >
-              <span>{incidentChipText(seoulIncidentHits.length)}</span>
+              <span>{incidentChipText(seoulIncidentList.length)}</span>
               <span className="seoul-incident-caret" aria-hidden="true">
                 {seoulIncidentsOpen ? '▲' : '▼'}
               </span>
             </button>
             {seoulIncidentsOpen && (
               <ul className="seoul-incident-list">
-                {seoulIncidentHits.map(({ incident }) => (
+                {seoulIncidentList.map((incident) => (
                   <li key={incident.id} className="seoul-incident-item">
                     <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
                     <span className="seoul-incident-title">{incident.title}</span>

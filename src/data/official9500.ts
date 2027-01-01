@@ -1,5 +1,6 @@
 import type { DispatchData, DispatchDay, DispatchTrip, MyDay } from '../types';
 import { getHoliday } from '../lib/holidays';
+import { lastTurnaroundDepOf } from '../lib/date';
 
 /**
  * 9500번 공식 평일 운행시간표 (26.11.16 ~ · 평일 13대 운행) — 사용자 제공 원본 사진 전사.
@@ -241,7 +242,9 @@ export function enrichMyDatesFor9500(
       const end = trip.returnArrive || trip.end;
       return `${label} ${trip.start}${end ? `~${end}` : ''}`;
     });
-    return { ...day, trips };
+    // trips 끝 시각은 부평 도착(returnArrive)이지만, 다음 일정 자동 전환 기준은 마지막 회차 양재 출발(trip.end)+2시간이다.
+    const lastTurnaroundDep = lastTurnaroundDepOf(row.trips);
+    return { ...day, trips, ...(lastTurnaroundDep ? { lastTurnaroundDep } : {}) };
   });
 }
 

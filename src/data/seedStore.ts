@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { ROUTE_NAMES } from '../types';
 import { SEED_DISPATCH } from './seedDispatch';
+import { lastTurnaroundDepOf } from '../lib/date';
 
 /**
  * 로컬(데모) 모드에서 처음 열었을 때 채워지는 기본 데이터.
@@ -217,6 +218,8 @@ export function buildMyDatesForDriver(name: string, datesOverride?: DispatchDay[
         const end = trip.returnArrive || trip.end;
         return `${label} ${trip.start}${end ? `~${end}` : ''}`;
       });
+      // 다음 일정 자동 전환 기준: 마지막 회차의 회차지(양재) 출발 시각(trip.end) — trips 끝 시각(부평 도착)과 별개
+      const lastTurnaroundDep = lastTurnaroundDepOf(row.trips);
       result.push({
         key: day.key,
         label: day.label,
@@ -227,6 +230,7 @@ export function buildMyDatesForDriver(name: string, datesOverride?: DispatchDay[
         car: row.car.endsWith('호') ? row.car : `${row.car}호`,
         firstStart: row.trips[0]?.start || undefined,
         trips,
+        ...(lastTurnaroundDep ? { lastTurnaroundDep } : {}),
         note: '밴드 승무지시서 기준',
       });
     } else if (offRoute || day.spOffDuty.includes(name)) {

@@ -2,18 +2,23 @@ import { useState } from 'react';
 import { DispatchBoard } from '../../components/DispatchBoard';
 import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, shortLabel, toDateKey } from '../../lib/date';
+import { estimateDayNote, findMyDayForDate, summarizeMyDay } from '../../lib/dayLookup';
+import { readStoredOffAnchor, resolveOffAnchor } from '../../lib/offCycle';
 import { ROUTE_NAMES } from '../../types';
 
 const DATE_KEY = 'manibus.allDispatch.date';
 
 /**
  * 기사 · 전체 배차 탭
- * - 전 노선 전 기사 배차표(날짜 4칸 + 노선 칸 + 노선별 오전|오후 1장 카드)
+ * - 맨 위: 날짜로 내 배차 조회(본인 기록만) — 원래 `배차` 탭 첫 칸에 있던 것을 이 탭 맨 위로 옮겼다.
+ * - 그 아래: 전 노선 전 기사 배차표(날짜 4칸 + 노선 칸 + 노선별 오전|오후 1장 카드)
  * - 기사 홈(`배차`) 하단에 있던 '노선별 배차표'를 이 탭으로 분리했습니다.
  */
 export function AllDispatchPage() {
   const { profile, snapshot } = useApp();
   const [now] = useState(() => new Date());
+  // 날짜로 내 배차 조회 (YYYY-MM-DD · 비우면 조회 박스 없음)
+  const [lookupDate, setLookupDate] = useState('');
   const [manualDate, setManualDate] = useState<string>(() => {
     try {
       return sessionStorage.getItem(DATE_KEY) || '';
@@ -56,6 +61,8 @@ export function AllDispatchPage() {
 
   const selectDate = (key: string) => {
     setManualDate(key);
+    // 날짜 칩을 누르면 날짜 조회 박스는 접는다
+    setLookupDate('');
     try {
       sessionStorage.setItem(DATE_KEY, key);
     } catch {
@@ -63,7 +70,67 @@ export function AllDispatchPage() {
     }
   };
 
+  // 날짜로 내 배차 조회 — 본인 기록만 한 장의 요약 박스로
+  const lookupDay = lookupDate
+    ? findMyDayForDate(snapshot.dispatch, profile.name, lookupDate, profile.name)
+    : null;
+  const lookupSummary = lookupDay ? summarizeMyDay(lookupDay) : null;
+  const lookupEstimate = lookupDate && !lookupDay
+    ? estimateDayNote({
+        dateKey: lookupDate,
+        anchor: resolveOffAnchor(
+          profile.name,
+          snapshot.dispatch.dates,
+          readStoredOffAnchor(profile.name),
+        ).anchor,
+        myLeaves: snapshot.leaves.filter(
+          (item) => item.driver_id === profile.id || item.driver_name === profile.name,
+        ),
+        dates: snapshot.dispatch.dates,
+      })
+    : '';
+
   return (
+    <>
+      <div className="day-lookup-row">
+        <label className="day-lookup-label" htmlFor="driver-day-lookup">
+          날짜로 내 배차 조회
+        </label>
+        <input
+          id="driver-day-lookup"
+          className="field day-lookup-input"
+          type="date"
+          aria-label="날짜로 내 배차 조회"
+          value={lookupDate}
+          onChange={(event) => setLookupDate(event.target.value)}
+        />
+        {lookupDate && (
+          <button type="button" className="btn btn-fill btn-sm" onClick={() => setLookupDate('')}>
+            지우기
+          </button>
+        )}
+      </div>
+
+      {lookupDate && (
+        <section className="card day-lookup-result" aria-live="polite">
+          {lookupSummary ? (
+            <>
+              <div className={`day-lookup-main${lookupSummary.isOff ? ' off' : ''}`}>
+                {lookupSummary.line}
+              </div>
+              {lookupSummary.detail && (
+                <div className="day-lookup-detail">{lookupSummary.detail}</div>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="day-lookup-empty">해당 날짜 배차표가 없어요.</div>
+              {lookupEstimate && <div className="day-lookup-estimate">{lookupEstimate}</div>}
+            </>
+          )}
+        </section>
+      )}
+
     <section className="card card-dispatch">
       <div className="section-head">
         <h2>전체 노선 배차표{cur ? ` (${cur.label})` : ''}</h2>
@@ -113,5 +180,6 @@ export function AllDispatchPage() {
         />
       )}
     </section>
+    </>
   );
 }

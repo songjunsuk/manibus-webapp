@@ -11,7 +11,7 @@ import type {
   MyDay,
   ShiftType,
 } from '../types';
-import { dateKeyToDow, parseTrip, shortLabel } from './date';
+import { dateKeyToDow, lastTurnaroundDepOf, parseTrip, shortLabel } from './date';
 
 /** 사진 판독·DB dispatches 에서 다루는 노선 (순서 고정) */
 export const DAY_ROUTES = ['9500번', '1000번', '1400번', '1500번'] as const;
@@ -317,6 +317,8 @@ function myDayFromRows(
       if (!trip || !trip.start) return `${label} 없음`;
       return `${label} ${trip.start}${trip.end ? `~${trip.end}` : ''}`;
     });
+    // 다음 일정 자동 전환 기준: 마지막 회차의 회차지(양재) 출발 시각(trip.end)
+    const lastTurnaroundDep = lastTurnaroundDepOf(working.trips);
     return {
       key: dateKey,
       label: shortLabel(dateKey),
@@ -327,6 +329,7 @@ function myDayFromRows(
       car: carWithUnit(working.car),
       firstStart: working.trips.find((trip) => Boolean(trip.start))?.start || undefined,
       trips,
+      ...(lastTurnaroundDep ? { lastTurnaroundDep } : {}),
       note: working.note || '사진 판독 배차표',
     };
   }

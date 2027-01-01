@@ -41,6 +41,12 @@ export interface MyDay {
   car: string;
   firstStart?: string;
   trips: string[];
+  /**
+   * 마지막 회차의 회차지(9500번은 양재) 출발 시각 HH:MM (예: "10:50" · 자정 넘김은 "24:30").
+   * trips 문자열의 끝 시각은 9500번 평일 공식 시간표에서 부평 도착(returnArrive)이라,
+   * 다음 일정 자동 전환 기준(마지막 회차 양재 출발 + 2시간)은 이 값(trip.end)으로 계산한다.
+   */
+  lastTurnaroundDep?: string;
   note?: string;
 }
 

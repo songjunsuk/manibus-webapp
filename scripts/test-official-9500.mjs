@@ -161,10 +161,16 @@ check('2-7 12/31 오후 07번 3회차(18:00~20:30)=오후1회차 7번 → 부평
 // ── 3. 송준석 myDates · 자동 전환 ─────────────────────────────────
 check('3-1 송준석 12/30 trips 부평 도착 기준', JSON.stringify(SEED_DISPATCH.myDates.find((d) => d.key === '2026-12-30').trips) === JSON.stringify(['1회차 05:30~09:10', '2회차 09:50~13:40']), JSON.stringify(SEED_DISPATCH.myDates.find((d) => d.key === '2026-12-30').trips));
 check('3-2 송준석 12/31 trips = 1회차 08:30~12:20, 2회차 없음', JSON.stringify(SEED_DISPATCH.myDates.find((d) => d.key === '2026-12-31').trips) === JSON.stringify(['1회차 08:30~12:20', '2회차 없음']), JSON.stringify(SEED_DISPATCH.myDates.find((d) => d.key === '2026-12-31').trips));
-const song = SEED_DISPATCH.myDates;
+const song = applyOfficial9500ToDispatch(JSON.parse(JSON.stringify(SEED_DISPATCH)), '송준석').myDates;
 const songAt = (y, m, d, h, mi) => resolveAutoDisplayDate(song, new Date(y, m - 1, d, h, mi));
 check('3-3 송준석 12/31 12:19 → 당일 유지', songAt(2026, 12, 31, 12, 19).key === '2026-12-31' && songAt(2026, 12, 31, 12, 19).autoAdvanced === false, JSON.stringify(songAt(2026, 12, 31, 12, 19)));
-check('3-4 송준석 12/31 12:20(부평 도착) → 다음 일정(1/1)으로 자동 전환', songAt(2026, 12, 31, 12, 20).key === '2027-01-01' && songAt(2026, 12, 31, 12, 20).autoAdvanced === true, JSON.stringify(songAt(2026, 12, 31, 12, 20)));
+check(
+  '3-4 송준석 12/31: 부평 도착 12:20이 아니라 마지막 회차 양재 출발 10:50 + 2시간 = 12:50에 다음 일정(1/1)으로 자동 전환',
+  song.find((d) => d.key === '2026-12-31').lastTurnaroundDep === '10:50' &&
+    songAt(2026, 12, 31, 12, 49).key === '2026-12-31' && songAt(2026, 12, 31, 12, 49).autoAdvanced === false &&
+    songAt(2026, 12, 31, 12, 50).key === '2027-01-01' && songAt(2026, 12, 31, 12, 50).autoAdvanced === true,
+  JSON.stringify({ dep: song.find((d) => d.key === '2026-12-31').lastTurnaroundDep, at1249: songAt(2026, 12, 31, 12, 49), at1250: songAt(2026, 12, 31, 12, 50) }),
+);
 check('3-5 송준석 12/31 마지막 종료 12:20 = 740분', lastTripEndMinutes(song.find((d) => d.key === '2026-12-31')) === 12 * 60 + 20);
 check('3-6 이수동 12/30 myDates = 1회차 05:00~08:25, 2회차 09:10~13:00', JSON.stringify(buildMyDatesForDriver('이수동').find((d) => d.key === '2026-12-30').trips) === JSON.stringify(['1회차 05:00~08:25', '2회차 09:10~13:00']), JSON.stringify(buildMyDatesForDriver('이수동').find((d) => d.key === '2026-12-30').trips));
 const kim30 = buildMyDatesForDriver('김대행').find((d) => d.key === '2026-12-30');
@@ -184,6 +190,7 @@ applyOfficial9500ToDispatch(fresh, '송준석');
 const freshRow = fresh.dates.find((d) => d.key === '2026-12-31').routes['9500번'].shifts['오전'].rows.find((r) => r.driver === '송준석');
 check('4-1 새로 받은 배차표에도 공식 시간표 보강', freshRow.trips[0].returnArrive === '12:20' && freshRow.trips[0].upArrive === '');
 check('4-2 새 배차표의 myDates trip도 부평 도착으로 갱신', JSON.stringify(fresh.myDates.find((d) => d.key === '2026-12-31').trips) === JSON.stringify(['1회차 08:30~12:20', '2회차 없음']), JSON.stringify(fresh.myDates.find((d) => d.key === '2026-12-31').trips));
+check('4-2b 새 배차표의 myDates 에 자동 전환 기준(마지막 회차 양재 출발 10:50)도 채워짐', fresh.myDates.find((d) => d.key === '2026-12-31').lastTurnaroundDep === '10:50', JSON.stringify(fresh.myDates.find((d) => d.key === '2026-12-31')));
 check('4-3 enrichTrip: 이미 채운 회차는 유지·없는 회차는 매칭 실패 시 미변경', (() => {
   const a = { label: '1회차', start: '05:00', end: '06:50' };
   const ok = enrichTrip(a);

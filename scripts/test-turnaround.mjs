@@ -99,7 +99,7 @@ const at1219 = r1231(12, 19);
 check('1-5 12:19 (부평 도착 1분 전) → 아직 양재 출발 10:50', at1219.active === true && at1219.mainTime === '10:50', fmt(at1219));
 const at1220 = r1231(12, 20);
 check('1-6 12:20 (부평 도착) → 회차 종료(양재 출발 표시 해제, 기존 자동 다음 일정 규칙에 맡김)', at1220.active === false && at1220.trip === null && at1220.mainTime === '', fmt(at1220));
-check('1-7 12:20 자동 다음 일정 전환은 기존 규칙 그대로 1/1', resolveAutoDisplayDate(DATA.myDates, dt(2026, 12, 31, 12, 20)).key === '2027-01-01' && resolveAutoDisplayDate(DATA.myDates, dt(2026, 12, 31, 12, 20)).autoAdvanced === true);
+check('1-7 12:20 자동 다음 일정 전환은 양재 출발 10:50 + 2시간 = 12:50 기준 (12:49까지 12/31 유지 · 12:50 1/1 전환)', resolveAutoDisplayDate(DATA.myDates, dt(2026, 12, 31, 12, 49)).key === '2026-12-31' && resolveAutoDisplayDate(DATA.myDates, dt(2026, 12, 31, 12, 49)).autoAdvanced === false && resolveAutoDisplayDate(DATA.myDates, dt(2026, 12, 31, 12, 50)).key === '2027-01-01' && resolveAutoDisplayDate(DATA.myDates, dt(2026, 12, 31, 12, 50)).autoAdvanced === true);
 
 // ── 2. 송준석 12/30 (오전 03번: 1회차 05:30~07:40·부평 09:10 / 2회차 09:50~12:10·양재도착 11:50·부평 13:40) ──
 const r1230 = (h, mi) => resolveDriverTurnaround(songDay('2026-12-30'), dayOf('2026-12-30'), '송준석', dt(2026, 12, 30, h, mi), flags0);

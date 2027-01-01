@@ -297,10 +297,13 @@ function check(name, cond, extra) {
   const rowStart = page.indexOf('<div className="day-lookup-row">');
   const chipIndex = page.indexOf('h2-chip', rowStart);
   const rowEnd = page.indexOf('</div>', chipIndex);
-  const lookupInputIndex = page.indexOf('id="driver-day-lookup"', rowStart);
+  const allDispatch = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
+  const lookupInputIndex = allDispatch.indexOf('id="driver-day-lookup"');
   check(
-    '5-1 기사 홈: 날짜로 내 배차 조회 칸과 같은 줄(.day-lookup-row) 오른쪽에 수소충전소 칩 · 탭하면 상세 펼침',
-    rowStart > 0 && lookupInputIndex > rowStart && chipIndex > lookupInputIndex && chipIndex < rowEnd &&
+    '5-1 기사 홈: .day-lookup-row 자리에 수소충전소 칩만 깔끔하게 유지(탭하면 상세 펼침) · 날짜로 내 배차 조회 칸은 전체 배차 탭 맨 위로 이동',
+    rowStart > 0 && chipIndex > rowStart && chipIndex < rowEnd &&
+      !page.includes('driver-day-lookup') &&
+      lookupInputIndex > 0 && lookupInputIndex < allDispatch.indexOf('전체 노선 배차표') &&
       page.indexOf('{hydrogenOpen && hydrogenStation && hydrogen && (') > rowEnd &&
       page.includes('hydrogenChipText(hydrogenStation)') && page.includes('hydrogenChipSeverity(hydrogenStation)') &&
       page.includes('aria-expanded={hydrogenOpen}') && page.includes('onClick={() => setHydrogenOpen((open) => !open)}') &&
@@ -317,7 +320,7 @@ function check(name, cond, extra) {
       /\.day-lookup-row \{[^}]*flex-wrap: wrap/.test(css),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("5-3 sw.js 캐시 manibus-shell-v32", sw.includes("const CACHE_NAME = 'manibus-shell-v32'"));
+  check("5-3 sw.js 캐시 manibus-shell-v33", sw.includes("const CACHE_NAME = 'manibus-shell-v33'"));
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   check('5-4 package.json 에 test:hydrogen 스크립트 등록', pkg.scripts['test:hydrogen'] === 'node scripts/test-hydrogen.mjs');
   const fnSrc = readFileSync(path.join(root, 'supabase/functions/hydrogen-status/index.ts'), 'utf8');
