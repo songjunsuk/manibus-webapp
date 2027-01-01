@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { DispatchBoard, visibleNoteText } from '../../components/DispatchBoard';
+import { visibleNoteText } from '../../components/DispatchBoard';
 import { Icon } from '../../components/Icons';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
@@ -58,12 +58,11 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       return '';
     }
   });
-  // 전체 탭 없음 — 로그인 기사의 소속 노선을 기본 선택(맨 앞)으로 둔다.
+  // 서울 돌발 배너 판정에 쓰는 내 소속 노선 (전체 노선 배차표는 '전체 배차' 탭으로 분리)
   const myRoute: string =
     profile?.route && (ROUTE_NAMES as string[]).includes(profile.route)
       ? profile.route
       : '9500번';
-  const [routeFilter, setRouteFilter] = useState<string>(myRoute);
   // 개별 공지 '확인했어요' 처리 중인 공지 id
   const [ackBusyId, setAckBusyId] = useState<string | null>(null);
   // 날짜로 내 배차 조회 (YYYY-MM-DD · 비우면 조회 박스 없음)
@@ -141,12 +140,12 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   }, []);
 
   const today = toDateKey(now);
-  // 선택 노선의 상행·하행 경로 폴리라인 — 600m 이내 서울 돌발 판정용
+  // 내 소속 노선의 상행·하행 경로 폴리라인 — 600m 이내 서울 돌발 판정용
   useEffect(() => {
     let cancelled = false;
     const routeNo =
-      (ROUTES as Record<string, { routeNumber?: string } | undefined>)[routeFilter]?.routeNumber ??
-      routeFilter.replace(/[^0-9]/g, '');
+      (ROUTES as Record<string, { routeNumber?: string } | undefined>)[myRoute]?.routeNumber ??
+      myRoute.replace(/[^0-9]/g, '');
     const base = import.meta.env.BASE_URL || '/';
     Promise.all(
       ['up', 'down'].map((dir) =>
@@ -164,7 +163,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     return () => {
       cancelled = true;
     };
-  }, [routeFilter]);
+  }, [myRoute]);
   const seoulIncidentHits = useMemo(
     () => filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines),
     [seoulIncidents, seoulRouteLines],
@@ -241,15 +240,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           : cur.type
       : '';
 
-  const routeOrder =
-    snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
-      ? snapshot.dispatch.routeOrder
-      : [...ROUTE_NAMES];
-  // 로그인 기사의 노선을 맨 앞으로 정렬 (없으면 기본 순서 9500·1000·1400·1500)
-  const driverRouteOrder = [
-    myRoute,
-    ...routeOrder.filter((name) => name !== myRoute),
-  ];
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
   const heroNote = visibleNoteText(cur?.note);
   // 홈 알람 카드: 그 날짜 회차들의 부평 출발 · 양재 출발 10분 전 시각
@@ -633,37 +623,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           </span>
         </button>
       )}
-
-      <section className="card card-dispatch">
-        <div className="section-head">
-          <h2>노선별 배차표{cur ? ` (${cur.label})` : ''}</h2>
-          <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
-        </div>
-
-        {/* 전체 탭 없음: 9500·1000·1400·1500 노선 탭만, 로그인 기사의 노선이 맨 앞·기본 활성 */}
-        <div className="chip-row" role="tablist" aria-label="노선 선택">
-          {driverRouteOrder.map((name) => (
-            <button
-              key={name}
-              type="button"
-              role="tab"
-              aria-selected={routeFilter === name}
-              className={`chip${routeFilter === name ? ' active' : ''}`}
-              onClick={() => setRouteFilter(name)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-
-        <DispatchBoard
-          day={dayBoard}
-          routeOrder={driverRouteOrder}
-          routeFilter={routeFilter}
-          query=""
-          highlightName={profile.name}
-        />
-      </section>
 
       <section className="card">
         <div className="section-head">

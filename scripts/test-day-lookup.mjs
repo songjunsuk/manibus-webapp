@@ -143,6 +143,24 @@ const driverPage = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.t
 check('3-6 기사: 어제·오늘·내일·모레 4칸 유지', ['어제', '오늘', '내일', '모레'].every((t) => driverPage.includes(t)) && driverPage.includes('date-chip'));
 check('3-7 기사: 날짜로 내 배차 조회 + 지우기 + 빈 안내', ['날짜로 내 배차 조회', 'type="date"', '지우기', '해당 날짜 배차표가 없어요.'].every((t) => driverPage.includes(t)));
 check('3-8 기사: 날짜 칩 클릭 시 조회 박스 접기', /selectDate = \(key: string\) => \{[\s\S]{0,120}setLookupDate\(''\)/.test(driverPage));
+// ── 기사 하단 탭 5칸 분리: 배차 | 전체 배차 | 노선·내비 | 신청 | 마감·공지 ──
+const driverApp = readFileSync(path.join(root, 'src/pages/driver/DriverApp.tsx'), 'utf8');
+const allDispatchPage = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
+const shellSrc = readFileSync(path.join(root, 'src/components/AppShell.tsx'), 'utf8');
+const tabLabels = [...driverApp.matchAll(/\{ id: '([A-Za-z]+)', label: '([^']+)', icon: '([a-z-]+)' \}/g)].map((m) => `${m[1]}:${m[2]}`);
+check('3-9 기사 하단 탭 5칸: 배차 | 전체 배차 | 노선·내비 | 신청 | 마감·공지 (순서대로)', tabLabels.join('|') === 'dispatch:배차|allDispatch:전체 배차|route:노선·내비|requests:신청|notices:마감·공지', tabLabels.join(' | '));
+check('3-10 전체 배차 탭: 전 노선 배차표 전용 화면(날짜 4칸·노선 칩·DispatchBoard)',
+  driverApp.includes("{tab === 'allDispatch' && <AllDispatchPage />}") &&
+    allDispatchPage.includes('전체 노선 배차표') && allDispatchPage.includes('<DispatchBoard') && allDispatchPage.includes('date-chip') && allDispatchPage.includes('aria-label="노선 선택"') &&
+    allDispatchPage.includes("['어제', '오늘', '내일', '모레']".replace(' ', '')) === false || (['어제', '오늘', '내일', '모레'].every((t) => allDispatchPage.includes(t)) && allDispatchPage.includes('date-chip')),
+  allDispatchPage.includes('전체 노선 배차표') ? 'ok' : 'missing');
+check('3-11 배차 탭(기사 홈): 전체 노선 배차표 제거 · 본인 배차 카드·공지사항·배너만 유지',
+  !driverPage.includes('노선별 배차표') && !driverPage.includes('<DispatchBoard') && driverPage.includes('card-hero') && driverPage.includes('최근 공지') &&
+    driverPage.includes('seoul-banner-wrap') && driverPage.includes('day-lookup-row') && driverPage.includes('h2-chip') && driverPage.includes('personal-notice-banner'),
+  `hero=${driverPage.includes('card-hero')} notices=${driverPage.includes('최근 공지')}`);
+check('3-12 5칸 탭바 CSS: 5열 그리드 + 라벨 줄바꿈 없음(nowrap) · 좁은 화면 글자 크기 조정',
+  shellSrc.includes("tabs.length === 5 ? ' cols-5'") && /\.tabbar-inner\.cols-5 \{[\s\S]{0,120}grid-template-columns: repeat\(5, minmax\(0, 1fr\)\)/.test(boardCss) &&
+    /\.tab-btn span \{[^}]*white-space: nowrap/.test(boardCss) && /\.tabbar-inner\.cols-5 \.tab-btn \{[\s\S]{0,80}font-size: 10\.5px/.test(boardCss));
 
 for (const [file, label] of [
   ['src/pages/admin/ApprovalsPage.tsx', '승인 목록'],

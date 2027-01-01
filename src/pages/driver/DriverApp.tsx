@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AppShell, type TabDef } from '../../components/AppShell';
 import { useApp } from '../../context/AppContext';
+import { AllDispatchPage } from './AllDispatchPage';
 import { DispatchPage } from './DispatchPage';
 import { NoticesPage } from './NoticesPage';
 import { RequestsPage } from './RequestsPage';
@@ -8,6 +9,7 @@ import { RoutePage } from './RoutePage';
 
 const TABS: TabDef[] = [
   { id: 'dispatch', label: '배차', icon: 'calendar' },
+  { id: 'allDispatch', label: '전체 배차', icon: 'bus' },
   { id: 'route', label: '노선·내비', icon: 'map-pin' },
   { id: 'requests', label: '신청', icon: 'list' },
   { id: 'notices', label: '마감·공지', icon: 'bell' },
@@ -44,6 +46,7 @@ export function DriverApp() {
       onTabChange={changeTab}
     >
       {tab === 'dispatch' && <DispatchPage onOpenNotices={() => changeTab('notices')} />}
+      {tab === 'allDispatch' && <AllDispatchPage />}
       {tab === 'route' && <RoutePage />}
       {tab === 'requests' && <RequestsPage />}
       {tab === 'notices' && <NoticesPage />}

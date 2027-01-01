@@ -85,10 +85,16 @@ import {
   TURNAROUND_ROUTE,
 } from '../../lib/turnaround';
 import {
+  decideBupyeongAutoUp,
+  decideHeadingDirectionSwitch,
   decideTurnaroundAutoDirection,
   INITIAL_DIRECTION_AUTO_STATE,
+  INITIAL_HEADING_DIRECTION_STATE,
+  isAtBupyeongOrigin,
+  MANUAL_BEFORE_EVENT,
   manualDirectionState,
   type DirectionAutoState,
+  type HeadingDirectionState,
 } from '../../lib/routeDirectionAuto';
 import {
   collectGuidanceTriggers,
@@ -224,6 +230,9 @@ export function RoutePage() {
   // 정류장 안내 방향 자동 전환(9500번 회차 완료 → 상행→하행) 상태
   // (방향·자동/수동 모드·마지막 자동 전환 이벤트·수동 선택 이벤트 키)
   const autoDirStateRef = useRef<DirectionAutoState>({ ...INITIAL_DIRECTION_AUTO_STATE });
+  // 실제 주행 방향(폴리라인 진행 방향) 보정 상태 · 부평역 기점 반경 안 상태
+  const headingDirStateRef = useRef<HeadingDirectionState>({ ...INITIAL_HEADING_DIRECTION_STATE });
+  const bupyeongInsideRef = useRef(false);
   // 같은 안내를 두 번 읽지 않기 위한 기록 (내비 시작·노선/방향 변경 때 초기화)
   const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
   const resetVoiceLog = () => {
@@ -656,6 +665,9 @@ export function RoutePage() {
   );
   const gpsAtTurnaround =
     route === TURNAROUND_ROUTE && isNavigating && isAtYangjaeTurnaround(progress.position);
+  // GPS 내비 중 부평역 기점(반경 350m) 진입 감지 → 하행 안내를 상행으로 자동 전환
+  const gpsAtBupyeong =
+    route === TURNAROUND_ROUTE && isNavigating && isAtBupyeongOrigin(progress.position);
   const turnaroundPassedNow = Boolean(
     driverToday &&
       turnaroundTripForNow &&
@@ -735,6 +747,55 @@ export function RoutePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, turnaroundEventKey, direction, progress.mode, notify]);
 
+  // 부평역 기점 반경 350m 로 새로 들어오면(하행 안내 중) 상행(부평→양재)으로 자동 전환한다.
+  useEffect(() => {
+    const decision = decideBupyeongAutoUp({
+      route,
+      direction,
+      isNavigating,
+      atBupyeong: gpsAtBupyeong,
+      wasInside: bupyeongInsideRef.current,
+    });
+    bupyeongInsideRef.current = decision.inside;
+    if (!decision.switchTo) return;
+    autoDirStateRef.current = {
+      direction: 'up',
+      mode: 'auto',
+      autoEvent: null,
+      manualEvent: null,
+    };
+    changeDirection('up');
+    notify('부평역 도착 · 상행(부평→양재) 안내로 자동 전환했어요.');
+    if (isNavigating) setRestartGpsPending(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route, direction, isNavigating, gpsAtBupyeong]);
+
+  // 실제 주행 방향 보정: GPS 경로 진행 거리가 현재 방향 폴리라인에서 일정 거리·시간 이상
+  // 거꾸로 줄어들면(반대 방향 주행) 실제 방향으로 자동 전환한다. (수동 선택도 실제 주행이 우선)
+  useEffect(() => {
+    const decision = decideHeadingDirectionSwitch({
+      direction,
+      isNavigating: progress.mode === 'gps',
+      routeDistanceM: progress.routeDistanceM,
+      nowMs: Date.now(),
+      state: headingDirStateRef.current,
+    });
+    headingDirStateRef.current = decision.state;
+    if (!decision.switchTo) return;
+    autoDirStateRef.current = {
+      ...autoDirStateRef.current,
+      direction: decision.switchTo,
+      mode: 'manual',
+      manualEvent: turnaroundEventKey ?? MANUAL_BEFORE_EVENT,
+    };
+    changeDirection(decision.switchTo);
+    notify(
+      `실제 주행 방향에 맞춰 ${decision.switchTo === 'up' ? '상행(부평→양재)' : '하행(양재→부평)'} 안내로 자동 전환했어요.`,
+    );
+    if (progress.mode === 'gps') setRestartGpsPending(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [progress.routeDistanceM, progress.mode, direction, route, notify]);
+
   // 사용자가 상행/하행 버튼을 직접 누른 경우: 그 선택을 기록해 자동 전환이 덮지 않게 한다.
   // (다음 새 회차 이벤트가 생기면 그때는 다시 자동 전환된다.)
   const selectDirectionManually = (next: 'up' | 'down') => {
@@ -745,6 +806,7 @@ export function RoutePage() {
       turnaroundEventKey,
     );
     if (next !== direction) {
+      headingDirStateRef.current = { ...INITIAL_HEADING_DIRECTION_STATE };
       changeDirection(next);
       // GPS 내비 중이었다면 새 방향으로 안내·음성·턴바이트턴·카메라를 이어서 다시 시작한다.
       if (wasNavigating) setRestartGpsPending(true);

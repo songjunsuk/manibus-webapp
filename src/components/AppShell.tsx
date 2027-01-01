@@ -169,7 +169,7 @@ export function AppShell({ subtitle, tabs, activeTab, onTabChange, children }: A
       </div>
 
       <nav className="tabbar" aria-label="하단 메뉴">
-        <div className={`tabbar-inner${tabs.length === 3 ? ' cols-3' : ''}`}>
+        <div className={`tabbar-inner${tabs.length === 3 ? ' cols-3' : tabs.length === 5 ? ' cols-5' : ''}`}>
           {tabs.map((tab) => (
             <button
               key={tab.id}

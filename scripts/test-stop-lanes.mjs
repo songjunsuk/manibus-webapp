@@ -171,9 +171,11 @@ check('4-7 미정차·경유 지점 waypoint 문구 호환 유지',
   stageAnnouncement('고촌IC', 'waypoint', 'soon', 'center') === '잠시 후, 고촌IC 구간을 통과합니다.' &&
     stageAnnouncement('고촌IC', 'waypoint', '300', 'center') === '300미터 후, 고촌IC입니다.');
 check('4-8 "다음 정류장은 …" 별도 멘트 제거 (nextStopAnnouncement 없음)', nextStopAnnouncement === undefined);
-check('4-9 500m 단계 없음 — stageAnnouncement(…, "500") 은 2단계 문구를 만들지 않는다',
-  /^잠시 후, /.test(stageAnnouncement('논현역', 'stop', '500', 'center')) && !/500/.test(stageAnnouncement('논현역', 'stop', '500', 'center')),
-  stageAnnouncement('논현역', 'stop', '500', 'center'));
+check('4-9 정류장 500m 단계 — "500미터 후, 논현역 중앙차선입니다. 다음 정류장은 계산역입니다." · 종점은 종점 안내',
+  stageAnnouncement('논현역', 'stop', '500', 'center', '계산역') === '500미터 후, 논현역 중앙차선입니다. 다음 정류장은 계산역입니다.' &&
+    stageAnnouncement('논현역', 'stop', '500', 'center', null) === '500미터 후, 논현역 중앙차선입니다. 이번 정류장은 종점입니다.' &&
+    stageAnnouncement('논현역', 'stop', 'soon', 'center', '계산역') === '잠시 후, 논현역 중앙차선입니다. 다음 정류장은 계산역입니다.',
+  stageAnnouncement('논현역', 'stop', '500', 'center', '계산역'));
 check('4-12 cleanStopName: "(중)"·"(가상)"·"(미정차)" 제거', cleanStopName('고속터미널(중)') === '고속터미널' && cleanStopName('합정역(가상)') === '합정역' && cleanStopName('고촌IC(미정차)') === '고촌IC' && cleanStopName('계산역') === '계산역');
 check('4-13 stopLaneWord', stopLaneWord('center') === '중앙차선' && stopLaneWord('curb') === '가변차선' && stopLaneWord(null) === null);
 check('4-14 인천 16곳은 화면(괄호)·음성 모두 이름만 — 부평역(가변차선)·계산삼거리(가변차선) 아님',

@@ -1486,6 +1486,20 @@ html[data-theme='dark'] .stop-line {
 .tabbar-inner.cols-3 {
   grid-template-columns: repeat(3, 1fr);
 }
+.tabbar-inner.cols-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+.tabbar-inner.cols-5 .tab-btn {
+  font-size: 10.5px;
+  padding: 0 2px;
+}
+@media (max-width: 380px) {
+  .tabbar-inner.cols-5 .tab-btn {
+    font-size: 10px;
+    letter-spacing: -0.02em;
+  }
+}
 .tab-btn {
   min-height: 52px;
   border-radius: 14px;

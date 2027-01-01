@@ -17,6 +17,7 @@ writeFileSync(
   [
     `export * from '${join('src/lib/turnaround.ts')}';`,
     `export * from '${join('src/lib/date.ts')}';`,
+    `export * from '${join('src/lib/routeDirectionAuto.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { applyOfficial9500ToDispatch } from '${join('src/data/official9500.ts')}';`,
     `export { buildMyDatesForDriver } from '${join('src/data/seedStore.ts')}';`,
@@ -53,6 +54,9 @@ const {
   applyOfficial9500ToDispatch,
   buildMyDatesForDriver,
   resolveAutoDisplayDate,
+  decideBupyeongAutoUp,
+  isAtBupyeongOrigin,
+  BUPYEONG_RADIUS_M,
 } = mod;
 
 const results = [];
@@ -254,6 +258,14 @@ const day31 = dayOf('2026-12-31');
   });
 });
 check('9-2 12/31 9500번 전 기사: 양재 도착 5분 전 GPS 통과 플래그로 양재 출발 시각 전환', gpsFlagEverywhere);
+
+// ── 10. 부평역 기점 복귀 → 상행 자동 전환(9500번) ──
+check('10-1 부평역 기점(37.491183,126.725309) 반경 350m → 양재 회차지와 반대 방향 기준점', BUPYEONG_RADIUS_M === 350 && isAtBupyeongOrigin({ lat: 37.491183, lng: 126.725309 }) === true && isAtYangjaeTurnaround({ lat: 37.491183, lng: 126.725309 }) === false);
+check('10-2 하행(양재→부평) 안내 중 부평역 반경 진입 → 상행 자동 전환 · 반경 안 반복 전환 없음 · 상행 중엔 그대로',
+  decideBupyeongAutoUp({ route: '9500번', direction: 'down', isNavigating: true, atBupyeong: true, wasInside: false }).switchTo === 'up' &&
+    decideBupyeongAutoUp({ route: '9500번', direction: 'down', isNavigating: true, atBupyeong: true, wasInside: true }).switchTo === null &&
+    decideBupyeongAutoUp({ route: '9500번', direction: 'up', isNavigating: true, atBupyeong: true, wasInside: false }).switchTo === null &&
+    decideBupyeongAutoUp({ route: '9500번', direction: 'down', isNavigating: false, atBupyeong: true, wasInside: false }).switchTo === null);
 
 rmSync(tempDir, { recursive: true, force: true });
 

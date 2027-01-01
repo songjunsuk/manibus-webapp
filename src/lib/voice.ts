@@ -4,7 +4,8 @@
  * - window.speechSynthesis 를 지원하지 않는 환경에서는 오류 없이 조용히 건너뛴다.
  * - 거리 안내는 2단계만 쓴다:
  *   · 갈림길·IC·분기점·진출입 램프: 1km(550~1,100m) → 잠시 후(≤180m)
- *   · 일반 회전·정류장·단속카메라: 300m(180~380m) → 잠시 후(≤120m)
+ *   · 일반 회전·단속카메라: 300m(180~380m) → 잠시 후(≤120m)
+ *   · 정류장(실정차만): 500m(≤650m) → 잠시 후(300m 이내) + 다음 실정차 정류장 안내
  * - 직전 발화 후 6초(MIN_VOICE_GAP_MS) 동안은 같은 우선순위 이하 안내를 건너뛰고(지연하지 않음),
  *   카메라·갈림길 '잠시 후' 같은 안전 직결 고우선순위 안내만 통과시킨다.
  */
@@ -14,14 +15,18 @@ import type { GeoPoint, StopLane } from '../types';
 
 const VOICE_STORAGE_KEY = 'manibus.navVoice';
 
-export type VoiceStage = '1km' | '300' | 'soon';
+export type VoiceStage = '1km' | '500' | '300' | 'soon';
 
 /** 갈림길·IC·분기점·진출입 램프 1km 전 안내 구간 (m) */
 export const FORK_ANNOUNCE_MIN_M = 550;
 export const FORK_ANNOUNCE_MAX_M = 1100;
 /** 갈림길 '잠시 후' 안내 상한 거리 (m) */
 export const FORK_SOON_MAX_M = 180;
-/** 일반 회전·정류장·단속카메라 300m 전 안내 구간 (m) */
+/** 정류장 500m 전 안내 시작 거리 (m) — 이 거리 이하이면 '500' 단계 */
+export const STOP_500_MAX_M = 650;
+/** 정류장 '잠시 후' 안내 거리 (m) — 300m 이내 */
+export const STOP_SOON_MAX_M = 300;
+/** 일반 회전·단속카메라 300m 전 안내 구간 (m) */
 export const STAGE_300_MIN_M = 180;
 export const STAGE_300_MAX_M = 380;
 /** 일반 회전·정류장·단속카메라 '잠시 후' 안내 상한 거리 (m) */
@@ -47,9 +52,9 @@ export function stopLaneWord(lane: StopLane | null | undefined): string | null {
 }
 
 /**
- * 거리 구간 (m) — 2단계.
+ * 거리 구간 (m) — 일반 회전·단속카메라(및 fork=false 기본) 2단계.
  * - fork=true(갈림길·IC·분기점·진출입 램프): 550m <= d <= 1,100m → '1km', d <= 180m → 'soon'
- * - 일반 회전·정류장·단속카메라: 180m <= d <= 380m → '300', d <= 120m → 'soon'
+ * - 일반 회전·단속카메라: 180m <= d <= 380m → '300', d <= 120m → 'soon'
  * 그 밖의 거리(1km 전 이전, 1km와 300m 사이, 300m와 잠시 후 사이)는 null.
  */
 export function stageForDistance(distanceM: number, fork = false): VoiceStage | null {
@@ -65,12 +70,26 @@ export function stageForDistance(distanceM: number, fork = false): VoiceStage | 
 }
 
 /**
- * 거리 단계별 앞말 — "1킬로미터 후" / "300미터 후" / "잠시 후".
- * - "N미터 후"는 거리 먼저 → 목적지 뒤 + 존댓말: "300미터 후, 계산역입니다."
+ * 정류장 전용 거리 구간 (m).
+ * - d <= 300m → 'soon' ("잠시 후")
+ * - 300m < d <= 650m → '500' ("500미터 후")
+ * - 그 밖은 null. (회전·갈림길·단속카메라는 기존 stageForDistance 를 그대로 쓴다.)
+ */
+export function stageForStopDistance(distanceM: number): VoiceStage | null {
+  if (!Number.isFinite(distanceM) || distanceM < 0) return null;
+  if (distanceM <= STOP_SOON_MAX_M) return 'soon';
+  if (distanceM <= STOP_500_MAX_M) return '500';
+  return null;
+}
+
+/**
+ * 거리 단계별 앞말 — "1킬로미터 후" / "500미터 후" / "300미터 후" / "잠시 후".
+ * - "N미터 후"는 거리 먼저 → 목적지 뒤 + 존댓말: "500미터 후, 계산역입니다."
  * - "N미터 전"은 목적지 먼저 → 거리 뒤 + 존댓말: "계산역, 300미터 전입니다."
  */
 export function stagePrefix(stage: VoiceStage): string {
   if (stage === '1km') return '1킬로미터 후';
+  if (stage === '500') return '500미터 후';
   if (stage === '300') return '300미터 후';
   return '잠시 후';
 }
@@ -89,11 +108,24 @@ export function stageAnnouncement(
   kind: 'stop' | 'waypoint',
   stage: VoiceStage,
   lane?: StopLane | null,
+  /**
+   * 다음 실정차 정류장 이름.
+   * - undefined: 다음 정류장 문장 없음(기존 호환)
+   * - null: 이번 정류장이 종점 → "이번 정류장은 종점입니다."
+   * - 문자열: "다음 정류장은 {이름}입니다."
+   */
+  nextStopName?: string | null,
 ): string {
   if (kind === 'stop') {
     const laneWord = stopLaneWord(lane);
     const label = `${name}${laneWord ? ` ${laneWord}` : ''}`;
-    return `${stagePrefix(stage)}, ${label}입니다.`;
+    const nextPart =
+      nextStopName === undefined
+        ? ''
+        : nextStopName === null
+          ? ' 이번 정류장은 종점입니다.'
+          : ` 다음 정류장은 ${nextStopName}입니다.`;
+    return `${stagePrefix(stage)}, ${label}입니다.${nextPart}`;
   }
   if (stage === 'soon') return `잠시 후, ${name} 구간을 통과합니다.`;
   return `${stagePrefix(stage)}, ${name}입니다.`;
@@ -118,7 +150,7 @@ export function isVoiceStop(stop: NavVoiceStop): boolean {
 
 /** 실시간 내비 정류장 음성 안내 중복 방지 기록 */
 export interface StopVoiceLog {
-  /** 노드별로 이미 읽은 단계 ('300' / 'soon') */
+  /** 노드별로 이미 읽은 단계 ('500' / 'soon') */
   stages: Map<number, Set<VoiceStage>>;
   /** 노드별 직전 직선거리(m) — 가까워질 때만 발화하기 위한 기록 */
   lastDist: Map<number, number>;
@@ -137,11 +169,14 @@ export function rollbackStopVoice(log: StopVoiceLog, stops: NavVoiceStop[], text
   stops.forEach((stop, nodeIndex) => {
     if (isVoiceStop(stop)) actualIndexes.push(nodeIndex);
   });
+  const actualStops = actualIndexes.map((nodeIndex) => stops[nodeIndex]);
   actualIndexes.forEach((nodeIndex, actualIndex) => {
     const stop = stops[nodeIndex];
     const name = cleanStopName(stop.name);
-    (['300', 'soon'] as VoiceStage[]).forEach((stage) => {
-      const text = stageAnnouncement(name, 'stop', stage, stop.lane ?? null);
+    const nextStop = actualStops[actualIndex + 1];
+    const nextName = nextStop ? cleanStopName(nextStop.name) : null;
+    (['500', 'soon'] as VoiceStage[]).forEach((stage) => {
+      const text = stageAnnouncement(name, 'stop', stage, stop.lane ?? null, nextName);
       if (!want.has(text)) return;
       log.stages.get(nodeIndex)?.delete(stage);
       if (stage === 'soon') log.arrived.delete(actualIndex);
@@ -173,8 +208,10 @@ export interface StopVoicePlan {
 /**
  * 실시간 내비 정류장 음성 안내 한 틱 계산 (순수 함수).
  * - 미정차(경유)·가상 노드(`isPassThrough === true` 또는 `isStop === false`)는
- *   300m · 잠시 후 안내를 모두 건너뛴다(거리 기록도 하지 않는다).
- * - 별도의 "다음 정류장은 …" 멘트는 두지 않는다(출발 직후 중복 안내 방지).
+ *   500m · 잠시 후 안내를 모두 건너뛴다(거리 기록도 하지 않는다).
+ * - 정류장은 500m(≤650m) → 잠시 후(≤300m) 2단계이며, 각 멘트 뒤에
+ *   다음 실정차 정류장(미정차·가상 노드 건너뜀)을 붙인다: "다음 정류장은 X입니다."
+ *   종점이면 "이번 정류장은 종점입니다."
  */
 export function planStopVoice(
   stops: NavVoiceStop[],
@@ -200,7 +237,7 @@ export function planStopVoice(
     // 멀어지는 중이면(역주행·이미 지나침) 발화하지 않음
     if (prev !== undefined && distance > prev + 10) return;
 
-    const stage = stageForDistance(distance);
+    const stage = stageForStopDistance(distance);
     if (!stage) return;
     const done = log.stages.get(nodeIndex) ?? new Set<VoiceStage>();
     if (done.has(stage)) return;
@@ -211,8 +248,15 @@ export function planStopVoice(
       log.arrived.add(actualIndex);
       arrivedNow = true;
     }
+    const nextStop = actualStops[actualIndex + 1];
     stageMessages.push(
-      stageAnnouncement(cleanStopName(stop.name), 'stop', stage, stop.lane ?? null),
+      stageAnnouncement(
+        cleanStopName(stop.name),
+        'stop',
+        stage,
+        stop.lane ?? null,
+        nextStop ? cleanStopName(nextStop.name) : null,
+      ),
     );
   });
 
