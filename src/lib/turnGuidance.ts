@@ -139,8 +139,8 @@ export function maneuverPlace(m: NavManeuver): string {
 }
 
 export function maneuverBase(m: NavManeuver): string {
-  // 이정표식 지시문("OO 방면 왼쪽 도로" · "OO 방면 오른쪽 출구" · "OO 방면 도로")은 그대로 쓴다
-  const sign = normalizeInstruction(m).match(/^(.+?)\s*방면\s+(?:(왼쪽|오른쪽)\s*)?(도로|출구)$/);
+  // 이정표식 지시문("OO 방면 왼쪽 도로" · "OO 방면 오른쪽 출구" · "OO 방면 도로" · "OO 방면 직진")은 그대로 쓴다
+  const sign = normalizeInstruction(m).match(/^(.+?)\s*방면\s+(?:(왼쪽|오른쪽)\s*)?(도로|출구|직진)$/);
   if (sign) return `${sign[1].trim()} 방면 ${sign[2] ? `${sign[2]} ` : ''}${sign[3]}`;
   const place = maneuverPlace(m);
   const action = maneuverAction(m.type);
@@ -195,13 +195,13 @@ function sanitizeSpoken(s: string): string {
 }
 
 /**
- * 지시문을 이정표식 한글 멘트로 바꾼다: "OO 방면 왼쪽 도로" / "OO 방면 오른쪽 출구".
+ * 지시문을 이정표식 한글 멘트로 바꾼다: "OO 방면 왼쪽 도로" / "OO 방면 오른쪽 출구" / "OO 방면 직진".
  * - 이미 이정표식으로 다듬은 지시문은 그대로 돌려준다.
  * - Valhalla 원문("올림픽대로/김포공항 방면 88 출구로 진출" 등)은 방면 목적지와 좌/우만 남긴다.
  * - 방면 목적지가 없으면 null → 기존 축약 로직으로 넘긴다.
  */
 function signpostPhrase(m: NavManeuver, ins: string): string | null {
-  const curated = ins.match(/^(.+?)\s*방면\s+(?:(왼쪽|오른쪽)\s*)?(도로|출구)$/);
+  const curated = ins.match(/^(.+?)\s*방면\s+(?:(왼쪽|오른쪽)\s*)?(도로|출구|직진)$/);
   if (curated) return `${curated[1].trim()} 방면 ${curated[2] ? `${curated[2]} ` : ''}${curated[3]}`;
   if (!ins.includes('방면')) return null;
   const body = ins

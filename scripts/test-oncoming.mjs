@@ -620,7 +620,8 @@ try {
     '5-1 웹앱 정류장 목록: "현재" 배지·현재 행 강조 제거 (내비 카드 현재 정류장 안내는 유지)',
     !/<span className="tag tag-red">현재<\/span>/.test(page) &&
       !/stop-link\$\{isCurrent \? ' current' : ''\}/.test(page) &&
-      /nav-current-line">현재 \{stopLabel\(currentStop\)/.test(page),
+      /nav-current-line">[\s\S]{0,220}stopLabel\(currentStop\)/.test(page) &&
+      /nav-current-line">[\s\S]{0,120}stop-lane-(?:center|normal)/.test(page),
   );
   check(
     '5-2 웹앱 정류장 차량 배지: 로그인 기사 본인 차량(isOwnBus)에만 mine 클래스',

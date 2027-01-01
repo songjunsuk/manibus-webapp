@@ -32,6 +32,69 @@ export interface NavProgress {
 }
 
 export const ARRIVE_THRESHOLD_M = 150;
+/** 정류장 핀을 이만큼(m) 지나면 통과로 인정 — 지나자마자 다음 정류장으로 즉시 전환 */
+export const STOP_PASS_MARGIN_M = 15;
+/** GPS 튐으로 앞 정류장으로 되돌아가는 것을 막는 허용 폭(m) — 경로 진행이 이만큼 뒤로 가야만 되돌림 */
+export const STOP_REGRESS_RESET_M = 120;
+
+/** 각 정류장의 경로 진행 거리(m) — 폴리라인이 없거나 스냅 실패면 null (순수 함수) */
+export function computeStopRouteDistances(
+  stops: GeoPoint[],
+  polyline: number[][] | null | undefined,
+): Array<number | null> | null {
+  if (!polyline || polyline.length < 2 || stops.length === 0) return null;
+  return stops.map((stop) => {
+    const snap = snapToPolyline(polyline, stop);
+    return snap ? snap.distanceM : null;
+  });
+}
+
+/**
+ * 현재(또는 다가가는) 정류장 인덱스 (순수 함수).
+ * - 경로 폴리라인 진행 거리(routeDistanceM)가 정류장 경로 위치 + 15m 를 넘으면 그 정류장은 통과 → 즉시 다음 정류장.
+ * - 인덱스가 한 번에 두 칸 이상 뛰지 않게 가까운 정류장(nearestIndex)+1 로 제한.
+ * - GPS 튐으로 뒤로 되돌아가지 않도록, 경로 진행이 120m 이상 뒤로 간 경우에만 되돌림.
+ * - 폴리라인 투영을 못 쓰면 가장 가까운 정류장(정류장 150m 안의 튐만 가드).
+ */
+export function decideCurrentStopIndex(input: {
+  stops: GeoPoint[];
+  position: GeoPoint;
+  routeDistanceM: number | null;
+  stopRouteDistances: Array<number | null> | null;
+  lastIndex: number | null;
+}): number {
+  const { stops, position, routeDistanceM, stopRouteDistances, lastIndex } = input;
+  const n = stops.length;
+  if (n === 0) return 0;
+  const nearestIndex = findNearestStopIndex(position, stops);
+  const dists =
+    stopRouteDistances && stopRouteDistances.length === n && stopRouteDistances.every((d) => d !== null)
+      ? (stopRouteDistances as number[])
+      : null;
+  if (routeDistanceM !== null && Number.isFinite(routeDistanceM) && dists) {
+    let passed = 0;
+    for (let i = 0; i < n; i += 1) {
+      if (routeDistanceM >= dists[i] + STOP_PASS_MARGIN_M) passed = i + 1;
+    }
+    let candidate = Math.min(passed, n - 1);
+    if (candidate > nearestIndex + 1) candidate = nearestIndex + 1;
+    if (
+      lastIndex !== null &&
+      candidate < lastIndex &&
+      !(routeDistanceM < dists[lastIndex - 1] - STOP_REGRESS_RESET_M)
+    ) {
+      // 지나온 정류장 핀에서 120m 넘게 뒤로 간 게 아니면 GPS 튐으로 보고 되돌리지 않는다
+      candidate = lastIndex;
+    }
+    return Math.max(0, Math.min(candidate, n - 1));
+  }
+  let idx = nearestIndex;
+  if (lastIndex !== null && idx < lastIndex) {
+    const dToLast = haversineMeters(position, stops[lastIndex]);
+    if (dToLast <= ARRIVE_THRESHOLD_M) idx = lastIndex;
+  }
+  return idx;
+}
 
 /** 일시적인 GPS 오류 뒤 다시 위치 추적을 시작하기까지 기다리는 시간(ms) */
 const GPS_RETRY_DELAY_MS = 2000;
@@ -57,6 +120,8 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
   const retryTimerRef = useRef<number | null>(null);
   const modeRef = useRef<NavMode>('idle');
   const mountedRef = useRef(true);
+  /** 직전 현재 정류장 인덱스 — GPS 튐으로 뒤로 되돌아가지 않게 하는 히스테리시스 */
+  const lastStopIndexRef = useRef<number | null>(null);
 
   const clearWatch = useCallback(() => {
     if (watchIdRef.current !== null) {
@@ -131,6 +196,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
   const stop = useCallback(() => {
     clearTimers();
     modeRef.current = 'idle';
+    lastStopIndexRef.current = null;
     setMode('idle');
     setPosition(null);
     setAccuracy(null);
@@ -141,6 +207,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
 
   const startGps = useCallback(() => {
     clearTimers();
+    lastStopIndexRef.current = null;
     setGpsError(null);
     setAccuracy(null);
     setHeading(null);
@@ -165,6 +232,7 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
     if (prevStopsKeyRef.current === stopsKey) return;
     prevStopsKeyRef.current = stopsKey;
     clearTimers();
+    lastStopIndexRef.current = null;
     setPosition(null);
     setAccuracy(null);
     setHeading(null);
@@ -174,8 +242,16 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
     if (modeRef.current === 'gps') beginWatch();
   }, [stopsKey, clearTimers, beginWatch]);
 
+  // 각 정류장의 경로 진행 거리(폴리라인 스냅) — 정류장 목록·경로가 바뀔 때만 다시 계산
+  const stopRouteDistances = useMemo(
+    () => computeStopRouteDistances(stops, routePolyline ?? null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stopsKey, routePolyline],
+  );
+
   const progress = useMemo<NavProgress>(() => {
     if (mode === 'idle' || !position || stops.length === 0) {
+      lastStopIndexRef.current = null;
       return {
         mode,
         position,
@@ -193,25 +269,40 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
       };
     }
 
-    const currentIndex = findNearestStopIndex(position, stops);
-    const distanceToNearestM = haversineMeters(position, stops[currentIndex]);
+    const snap =
+      routePolyline && routePolyline.length >= 2 ? snapToPolyline(routePolyline, position) : null;
+    const routeDistanceM = snap ? snap.distanceM : null;
+
+    // 폴리라인 진행 거리 기준으로 정류장 핀을 15m 지나면 즉시 다음 정류장으로 전환
+    const currentIndex = decideCurrentStopIndex({
+      stops,
+      position,
+      routeDistanceM,
+      stopRouteDistances,
+      lastIndex: lastStopIndexRef.current,
+    });
+    lastStopIndexRef.current = currentIndex;
+
+    const nearestIndex = findNearestStopIndex(position, stops);
+    const distanceToNearestM = haversineMeters(position, stops[nearestIndex]);
+    const distanceToCurrentM = haversineMeters(position, stops[currentIndex]);
     let nextIndex: number | null;
     let distanceToNextM: number | null = null;
     let isAtLastStop = false;
+    const lastDist = stopRouteDistances ? stopRouteDistances[stops.length - 1] : null;
+    const passedLast =
+      routeDistanceM !== null && typeof lastDist === 'number' && routeDistanceM >= lastDist + STOP_PASS_MARGIN_M;
 
-    if (currentIndex === stops.length - 1 && distanceToNearestM <= ARRIVE_THRESHOLD_M) {
+    if (currentIndex === stops.length - 1 && (distanceToCurrentM <= ARRIVE_THRESHOLD_M || passedLast)) {
       isAtLastStop = true;
       nextIndex = null;
-    } else if (distanceToNearestM <= ARRIVE_THRESHOLD_M) {
+    } else if (distanceToCurrentM <= ARRIVE_THRESHOLD_M) {
       nextIndex = currentIndex + 1;
       distanceToNextM = haversineMeters(position, stops[nextIndex]);
     } else {
       nextIndex = currentIndex;
-      distanceToNextM = distanceToNearestM;
+      distanceToNextM = distanceToCurrentM;
     }
-
-    const snap =
-      routePolyline && routePolyline.length >= 2 ? snapToPolyline(routePolyline, position) : null;
 
     return {
       mode,
@@ -223,12 +314,12 @@ export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] |
       nextIndex,
       distanceToNextM,
       isAtLastStop,
-      routeDistanceM: snap ? snap.distanceM : null,
+      routeDistanceM,
       routeOffsetM: snap ? snap.offsetM : null,
       gpsError,
       lastUpdated,
     };
-  }, [mode, position, accuracy, heading, gpsError, lastUpdated, stops, routePolyline]);
+  }, [mode, position, accuracy, heading, gpsError, lastUpdated, stops, routePolyline, stopRouteDistances]);
 
   return { progress, startGps, stop };
 }

@@ -485,13 +485,13 @@ check('6-4 시작점보다 뒤면 진행거리 0', snapStart && snapStart.distan
       r.maneuvers.filter(isVoiceManeuver).filter(isForkManeuver).forEach((m) => {
         forkPhraseCount += 1;
         for (const t of [maneuverVoiceText(m, '1km'), maneuverVoiceText(m, 'soon')]) {
-          if (!/방면\s+(?:(?:왼쪽|오른쪽)\s+)?(?:도로|출구)입니다\.$/.test(t) || /[A-Za-z]/.test(t) || /\d+\s*출구/.test(t)) notSignpost.push(`${rn}-${dir}:${t}`);
+          if (!/방면\s+(?:(?:왼쪽|오른쪽)\s+)?(?:도로|출구|직진)입니다\.$/.test(t) || /[A-Za-z]/.test(t) || /\d+\s*출구/.test(t)) notSignpost.push(`${rn}-${dir}:${t}`);
         }
       });
     }
   }
   check(
-    '8-5 전 노선 갈림길 멘트 이정표식 한글("OO 방면 왼쪽 도로 / 오른쪽 출구입니다") — 영문·출구번호 없음',
+    '8-5 전 노선 갈림길 멘트 이정표식 한글("OO 방면 왼쪽 도로 / 오른쪽 출구 / 직진입니다") — 영문·출구번호 없음',
     forkPhraseCount >= 30 && notSignpost.length === 0,
     `forks=${forkPhraseCount} bad=${notSignpost.slice(0, 2).join(' | ') || 'none'}`,
   );
@@ -510,6 +510,22 @@ check('6-4 시작점보다 뒤면 진행거리 0', snapStart && snapStart.distan
       /GPS_RETRY_DELAY_MS/.test(liveSrc) && /if \(mountedRef\.current && modeRef\.current === 'gps'\) beginWatch\(\)/.test(liveSrc) &&
       !/clearTimers\(\);\s*setMode\('idle'\);\s*setGpsError\(message\)/.test(liveSrc),
   );
+}
+
+// ── 9. 9500번 하행 이수교차로: 김포공항 방면 출구 아님 → 현충원 방면 직진 ──
+try {
+  const downJson = JSON.parse(readFileSync(path.join(root, 'public', 'routes-nav', '9500-down.json'), 'utf8'));
+  const isu = downJson.maneuvers.find((m) => Math.abs(m.lat - 37.5018) < 0.003 && Math.abs(m.lon - 126.9815) < 0.003);
+  check('9-1 9500번 하행 이수교차로 부근 매뉴버 = "현충원 방면 직진" (김포공항 방면 아님)',
+    Boolean(isu) && isu.instruction === '현충원 방면 직진' && !JSON.stringify(downJson.maneuvers).includes('김포공항 방면'),
+    isu ? `${isu.instruction} @ ${isu.lat},${isu.lon} (${isu.distanceM}m)` : 'not found');
+  const isuVoice = isu ? [maneuverVoiceText(isu, '1km'), maneuverVoiceText(isu, 'soon')] : [];
+  check('9-2 이수교차로 음성: "1킬로미터 후/잠시 후, 현충원 방면 직진입니다." (갈림길 2단계 유지)',
+    isuVoice[0] === '1킬로미터 후, 현충원 방면 직진입니다.' && isuVoice[1] === '잠시 후, 현충원 방면 직진입니다.', isuVoice.join(' / '));
+  const mStraightSign = { lat: 0, lon: 0, distanceM: 5000, type: 20, instruction: '현충원 방면 직진', streetName: '88 / 올림픽대로', exitNumber: null, exitName: null };
+  check('9-3 이정표식 "OO 방면 직진" 문구 지원 — 기본 문구·음성 모두', maneuverBase(mStraightSign) === '현충원 방면 직진' && maneuverVoiceText(mStraightSign, 'soon') === '잠시 후, 현충원 방면 직진입니다.', maneuverBase(mStraightSign));
+} catch (e) {
+  check('9-0 9500-down.json 검사', false, String(e));
 }
 
 rmSync(tempDir, { recursive: true, force: true });

@@ -86,15 +86,15 @@ import {
 } from '../../lib/turnaround';
 import {
   decideBupyeongAutoUp,
-  decideHeadingDirectionSwitch,
+  decideTravelDirectionSwitch,
   decideTurnaroundAutoDirection,
   INITIAL_DIRECTION_AUTO_STATE,
-  INITIAL_HEADING_DIRECTION_STATE,
+  INITIAL_TRAVEL_DIRECTION_STATE,
   isAtBupyeongOrigin,
   MANUAL_BEFORE_EVENT,
   manualDirectionState,
   type DirectionAutoState,
-  type HeadingDirectionState,
+  type TravelDirectionState,
 } from '../../lib/routeDirectionAuto';
 import {
   collectGuidanceTriggers,
@@ -231,7 +231,8 @@ export function RoutePage() {
   // (방향·자동/수동 모드·마지막 자동 전환 이벤트·수동 선택 이벤트 키)
   const autoDirStateRef = useRef<DirectionAutoState>({ ...INITIAL_DIRECTION_AUTO_STATE });
   // 실제 주행 방향(폴리라인 진행 방향) 보정 상태 · 부평역 기점 반경 안 상태
-  const headingDirStateRef = useRef<HeadingDirectionState>({ ...INITIAL_HEADING_DIRECTION_STATE });
+  const travelDirStateRef = useRef<TravelDirectionState>({ ...INITIAL_TRAVEL_DIRECTION_STATE });
+  const lastTravelPosRef = useRef<{ lat: number; lng: number } | null>(null);
   const bupyeongInsideRef = useRef(false);
   // 같은 안내를 두 번 읽지 않기 위한 기록 (내비 시작·노선/방향 변경 때 초기화)
   const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
@@ -328,6 +329,31 @@ export function RoutePage() {
 
   const data = ROUTES[route];
   const orderedNodes: RouteStop[] = direction === 'up' ? data.upStops : data.downStops;
+
+  // 실제 주행 방향 판정용: 상행·하행 두 경로 폴리라인을 모두 불러 둔다 (노선이 바뀔 때만)
+  const [dirPolylines, setDirPolylines] = useState<{
+    up: number[][] | null;
+    down: number[][] | null;
+  }>({ up: null, down: null });
+  useEffect(() => {
+    let cancelled = false;
+    const base = import.meta.env.BASE_URL || '/';
+    Promise.all(
+      ['up', 'down'].map((dir) =>
+        fetch(`${base}routes-nav/${data.routeNumber}-${dir}.json`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((json: { polyline?: number[][] } | null) =>
+            json && Array.isArray(json.polyline) ? json.polyline : null,
+          )
+          .catch(() => null),
+      ),
+    ).then(([up, down]) => {
+      if (!cancelled) setDirPolylines({ up, down });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [data.routeNumber]);
 
   // 노선·방향이 바뀌면 해당 경로의 회전 안내·단속카메라 JSON을 불러온다.
   useEffect(() => {
@@ -770,17 +796,23 @@ export function RoutePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route, direction, isNavigating, gpsAtBupyeong]);
 
-  // 실제 주행 방향 보정: GPS 경로 진행 거리가 현재 방향 폴리라인에서 일정 거리·시간 이상
-  // 거꾸로 줄어들면(반대 방향 주행) 실제 방향으로 자동 전환한다. (수동 선택도 실제 주행이 우선)
+  // 실제 주행 방향 보정: 직전 GPS 위치 → 현재 위치 이동을 상·하행 폴리라인 진행 방향과 대조해
+  // 반대 방향 주행이 연속 4회·10초·150m 이상 확인되면 실제 방향으로 자동 전환한다.
+  // (수동 선택·회차 이벤트 이력과 무관하게 실제 주행이 우선 · 정지/회전 직전 튐은 히스테리시스로 차단)
   useEffect(() => {
-    const decision = decideHeadingDirectionSwitch({
-      direction,
+    const decision = decideTravelDirectionSwitch({
+      current: direction,
       isNavigating: progress.mode === 'gps',
-      routeDistanceM: progress.routeDistanceM,
+      prev: lastTravelPosRef.current,
+      curr: progress.position,
+      upPolyline: dirPolylines.up,
+      downPolyline: dirPolylines.down,
       nowMs: Date.now(),
-      state: headingDirStateRef.current,
+      state: travelDirStateRef.current,
     });
-    headingDirStateRef.current = decision.state;
+    lastTravelPosRef.current =
+      progress.mode === 'gps' && progress.position ? { ...progress.position } : null;
+    travelDirStateRef.current = decision.state;
     if (!decision.switchTo) return;
     autoDirStateRef.current = {
       ...autoDirStateRef.current,
@@ -794,7 +826,7 @@ export function RoutePage() {
     );
     if (progress.mode === 'gps') setRestartGpsPending(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [progress.routeDistanceM, progress.mode, direction, route, notify]);
+  }, [progress.position, progress.mode, direction, dirPolylines, route, notify]);
 
   // 사용자가 상행/하행 버튼을 직접 누른 경우: 그 선택을 기록해 자동 전환이 덮지 않게 한다.
   // (다음 새 회차 이벤트가 생기면 그때는 다시 자동 전환된다.)
@@ -806,7 +838,8 @@ export function RoutePage() {
       turnaroundEventKey,
     );
     if (next !== direction) {
-      headingDirStateRef.current = { ...INITIAL_HEADING_DIRECTION_STATE };
+      travelDirStateRef.current = { ...INITIAL_TRAVEL_DIRECTION_STATE };
+      lastTravelPosRef.current = null;
       changeDirection(next);
       // GPS 내비 중이었다면 새 방향으로 안내·음성·턴바이트턴·카메라를 이어서 다시 시작한다.
       if (wasNavigating) setRestartGpsPending(true);
@@ -1033,7 +1066,13 @@ export function RoutePage() {
                     <div className="nav-next-label">
                       {progress.isAtLastStop ? '종점 도착' : '다음 정류장'}
                     </div>
-                    <div className="nav-next-name">
+                    <div
+                      className={`nav-next-name ${
+                        (progress.isAtLastStop ? currentStop : nextStop)?.lane === 'center'
+                          ? 'stop-lane-center'
+                          : 'stop-lane-normal'
+                      }`}
+                    >
                       {progress.isAtLastStop
                         ? stopLabel(currentStop) || '종점'
                         : stopLabel(nextStop) || '위치 확인 중…'}
@@ -1045,7 +1084,12 @@ export function RoutePage() {
                       : '도착'}
                   </div>
                 </div>
-                <div className="nav-current-line">현재 {stopLabel(currentStop) || '-'}</div>
+                <div className="nav-current-line">
+                  현재{' '}
+                  <span className={currentStop?.lane === 'center' ? 'stop-lane-center' : 'stop-lane-normal'}>
+                    {stopLabel(currentStop) || '-'}
+                  </span>
+                </div>
                 {oncomingBus && oncomingBus.source === 'bis' ? (
                   <div
                     className="nav-oncoming-chip"
@@ -1446,7 +1490,11 @@ export function RoutePage() {
                   <div className="stop-num">{stopNo}</div>
                 </div>
                 <div className="stop-main">
-                  <div className="stop-name">
+                  <div
+                    className={`stop-name ${
+                      getStopLane(route, node.id) === 'center' ? 'stop-lane-center' : 'stop-lane-normal'
+                    }`}
+                  >
                     {formatStopWithLane(node.name, getStopLane(route, node.id))}
                     {isNext && <span className="tag tag-neutral">다음</span>}
                     {busList.map((bus) => {

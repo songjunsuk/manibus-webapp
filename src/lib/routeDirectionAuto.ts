@@ -10,6 +10,7 @@
  */
 
 import { haversineMeters } from './geo';
+import { snapToPolyline } from './turnGuidance';
 import type { GeoPoint } from '../types';
 
 
@@ -151,91 +152,147 @@ export function decideBupyeongAutoUp(input: {
   return { switchTo: null, inside: atBupyeong };
 }
 
-/** 실제 주행 방향 판정 상태 */
-export interface HeadingDirectionState {
-  /** 반대 방향(폴리라인 뒤로 이동) 증거가 이어진 횟수 */
-  wrongCount: number;
-  /** 반대 방향 증거가 처음 시작된 시각(ms) */
-  wrongSinceMs: number | null;
-  /** 반대 방향으로 이동한 누적 거리(m) */
-  wrongMoveM: number;
-  /** 직전 routeDistanceM(m) */
-  lastDistanceM: number | null;
+/** 실제 주행 방향 판정 상태 (GPS 이동 벡터 vs 상·하행 폴리라인 진행 방향) */
+export interface TravelDirectionState {
+  /** 현재 쌓이고 있는 주행 방향 증거 */
+  candidate: Direction | null;
+  /** 같은 증거가 이어진 GPS 관측 횟수 */
+  count: number;
+  /** 증거가 시작된 시각(ms) */
+  sinceMs: number | null;
+  /** 같은 증거로 이동한 누적 거리(m) */
+  movedM: number;
 }
 
-export const INITIAL_HEADING_DIRECTION_STATE: HeadingDirectionState = {
-  wrongCount: 0,
-  wrongSinceMs: null,
-  wrongMoveM: 0,
-  lastDistanceM: null,
+export const INITIAL_TRAVEL_DIRECTION_STATE: TravelDirectionState = {
+  candidate: null,
+  count: 0,
+  sinceMs: null,
+  movedM: 0,
 };
 
-/** 반대 방향 전환에 필요한 연속 관측 횟수 · 시간(ms) · 누적 이동 거리(m) — 정지·회전 직전 튐 방지 히스테리시스 */
-export const WRONG_DIRECTION_MIN_COUNT = 5;
-export const WRONG_DIRECTION_MIN_MS = 12000;
-export const WRONG_DIRECTION_MIN_MOVE_M = 120;
-/** 관측 1회당 의미 있는 이동으로 보는 최소 거리(m) */
-export const WRONG_DIRECTION_STEP_M = 3;
+/** 방향 판정에 쓰는 최소 GPS 이동 거리(m) — 정지·미세 노이즈 무시 */
+export const TRAVEL_MIN_STEP_M = 8;
+/** 반대 방향 전환에 필요한 연속 관측 횟수 · 시간(ms) · 누적 이동 거리(m) — 회전 직전 튐 방지 히스테리시스 */
+export const TRAVEL_SWITCH_MIN_COUNT = 4;
+export const TRAVEL_SWITCH_MIN_MS = 10000;
+export const TRAVEL_SWITCH_MIN_MOVE_M = 150;
+/** 폴리라인 스냅 허용 거리(m) — 도로에서 이보다 멀면 그 폴리라인은 판정에 쓰지 않는다 */
+export const TRAVEL_SNAP_MAX_OFFSET_M = 120;
 
-export interface HeadingDirectionDecision {
-  switchTo: Direction | null;
-  state: HeadingDirectionState;
+function travelSnapDelta(
+  polyline: number[][] | null | undefined,
+  prev: GeoPoint,
+  curr: GeoPoint,
+): number | null {
+  if (!polyline || polyline.length < 2) return null;
+  const a = snapToPolyline(polyline, prev);
+  const b = snapToPolyline(polyline, curr);
+  if (!a || !b) return null;
+  if (a.offsetM > TRAVEL_SNAP_MAX_OFFSET_M || b.offsetM > TRAVEL_SNAP_MAX_OFFSET_M) return null;
+  return b.distanceM - a.distanceM;
+}
+
+export interface TravelDirectionInference {
+  /** 실제 주행 방향 추정 — 'up' | 'down' | null(정지·판정 불가) */
+  direction: Direction | null;
+  /** 직전 관측에서 이동한 거리(m) */
+  movedM: number;
 }
 
 /**
- * GPS 내비의 경로 진행 거리(routeDistanceM — 현재 방향 폴리라인 스냅 위치)로 실제 주행 방향을 판정한다.
- * - 현재 방향 폴리라인에서 routeDistanceM 이 줄어들면 = 실제로 반대 방향으로 주행 중.
- * - 연속 5회 · 12초 이상 · 120m 이상 반대 방향으로 이동했을 때만 전환한다(정지·노이즈·회전 직전 튐 방지).
- * - 수동으로 방향을 골라 둔 상태여도 실제 주행이 반대 방향으로 확인되면 전환한다.
+ * 직전·현재 GPS 위치 사이의 이동을 상행·하행 폴리라인 진행 방향과 대조해 실제 주행 방향을 추정한다.
+ * - 상행 폴리라인 진행 거리가 늘면 상행, 줄면 하행.
+ * - 하행 폴리라인 진행 거리가 늘면 하행, 줄면 상행.
+ * - 두 폴리라인의 투표를 합산하고, 어느 쪽도 확실하지 않거나 이동이 8m 미만(정지)이면 null.
  */
-export function decideHeadingDirectionSwitch(input: {
-  direction: Direction;
+export function inferTravelDirection(input: {
+  prev: GeoPoint | null;
+  curr: GeoPoint | null;
+  upPolyline: number[][] | null | undefined;
+  downPolyline: number[][] | null | undefined;
+}): TravelDirectionInference {
+  const { prev, curr, upPolyline, downPolyline } = input;
+  if (!prev || !curr) return { direction: null, movedM: 0 };
+  const movedM = haversineMeters(prev, curr);
+  if (movedM < TRAVEL_MIN_STEP_M) return { direction: null, movedM };
+  let score = 0;
+  const upDelta = travelSnapDelta(upPolyline, prev, curr);
+  if (upDelta !== null && Math.abs(upDelta) >= 4) score += upDelta > 0 ? 1 : -1;
+  const downDelta = travelSnapDelta(downPolyline, prev, curr);
+  if (downDelta !== null && Math.abs(downDelta) >= 4) score += downDelta > 0 ? -1 : 1;
+  if (score > 0) return { direction: 'up', movedM };
+  if (score < 0) return { direction: 'down', movedM };
+  return { direction: null, movedM };
+}
+
+export interface TravelDirectionDecision {
+  /** 바꿀 방향 (null 이면 그대로) */
+  switchTo: Direction | null;
+  state: TravelDirectionState;
+  evidence: Direction | null;
+}
+
+/**
+ * 실제 주행 방향이 현재 안내 방향과 다르다는 증거가 연속 4회 · 10초 · 150m 이상 이어지면
+ * 그 방향으로 자동 전환한다.
+ * - 수동 선택(manualEvent) 여부와 무관하게 실제 주행이 우선한다.
+ * - 정지·회전 직전의 짧은 튐(이동 < 8m, 한두 번의 반대 관측)으로는 전환하지 않는다.
+ * - 현재 안내 방향대로 주행 중이면 반대 증거를 초기화한다.
+ */
+export function decideTravelDirectionSwitch(input: {
+  current: Direction;
   isNavigating: boolean;
-  routeDistanceM: number | null;
+  prev: GeoPoint | null;
+  curr: GeoPoint | null;
+  upPolyline: number[][] | null | undefined;
+  downPolyline: number[][] | null | undefined;
   nowMs: number;
-  state: HeadingDirectionState;
+  state: TravelDirectionState;
   minCount?: number;
   minMs?: number;
   minMoveM?: number;
-}): HeadingDirectionDecision {
-  const { direction, isNavigating, routeDistanceM, nowMs, state } = input;
-  const minCount = input.minCount ?? WRONG_DIRECTION_MIN_COUNT;
-  const minMs = input.minMs ?? WRONG_DIRECTION_MIN_MS;
-  const minMoveM = input.minMoveM ?? WRONG_DIRECTION_MIN_MOVE_M;
-  if (!isNavigating || routeDistanceM === null || !Number.isFinite(routeDistanceM)) {
-    return { switchTo: null, state: { ...INITIAL_HEADING_DIRECTION_STATE } };
+}): TravelDirectionDecision {
+  const { current, isNavigating, prev, curr, upPolyline, downPolyline, nowMs, state } = input;
+  if (!isNavigating || !curr) {
+    return { switchTo: null, state: { ...INITIAL_TRAVEL_DIRECTION_STATE }, evidence: null };
   }
-  if (state.lastDistanceM === null) {
-    return { switchTo: null, state: { ...state, lastDistanceM: routeDistanceM } };
+  const { direction: evidence, movedM } = inferTravelDirection({
+    prev,
+    curr,
+    upPolyline,
+    downPolyline,
+  });
+  if (!evidence) {
+    // 정지·노이즈: 쌓인 증거는 그대로 둔다(신호 대기 중 사라지지 않게)
+    return { switchTo: null, state, evidence: null };
   }
-  const delta = routeDistanceM - state.lastDistanceM;
-  if (delta >= WRONG_DIRECTION_STEP_M) {
-    // 현재 방향대로 전진 → 반대 방향 증거 초기화
-    return {
-      switchTo: null,
-      state: { wrongCount: 0, wrongSinceMs: null, wrongMoveM: 0, lastDistanceM: routeDistanceM },
-    };
+  if (evidence === current) {
+    return { switchTo: null, state: { ...INITIAL_TRAVEL_DIRECTION_STATE }, evidence };
   }
-  if (delta > -WRONG_DIRECTION_STEP_M) {
-    // 정지·GPS 노이즈: 기록만 갱신
-    return { switchTo: null, state: { ...state, lastDistanceM: routeDistanceM } };
-  }
-  const next: HeadingDirectionState = {
-    wrongCount: state.wrongCount + 1,
-    wrongSinceMs: state.wrongSinceMs ?? nowMs,
-    wrongMoveM: state.wrongMoveM + Math.abs(delta),
-    lastDistanceM: routeDistanceM,
-  };
+  const sameCandidate = state.candidate === evidence;
+  const next: TravelDirectionState = sameCandidate
+    ? {
+        candidate: evidence,
+        count: state.count + 1,
+        sinceMs: state.sinceMs ?? nowMs,
+        movedM: state.movedM + movedM,
+      }
+    : { candidate: evidence, count: 1, sinceMs: nowMs, movedM };
+  const minCount = input.minCount ?? TRAVEL_SWITCH_MIN_COUNT;
+  const minMs = input.minMs ?? TRAVEL_SWITCH_MIN_MS;
+  const minMoveM = input.minMoveM ?? TRAVEL_SWITCH_MIN_MOVE_M;
   if (
-    next.wrongCount >= minCount &&
-    next.wrongSinceMs !== null &&
-    nowMs - next.wrongSinceMs >= minMs &&
-    next.wrongMoveM >= minMoveM
+    next.count >= minCount &&
+    next.sinceMs !== null &&
+    nowMs - next.sinceMs >= minMs &&
+    next.movedM >= minMoveM
   ) {
     return {
-      switchTo: direction === 'up' ? 'down' : 'up',
-      state: { ...INITIAL_HEADING_DIRECTION_STATE },
+      switchTo: evidence,
+      state: { ...INITIAL_TRAVEL_DIRECTION_STATE },
+      evidence,
     };
   }
-  return { switchTo: null, state: next };
+  return { switchTo: null, state: next, evidence };
 }

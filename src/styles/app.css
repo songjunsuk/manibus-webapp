@@ -4019,3 +4019,26 @@ html[data-theme='dark'] .parse-changes {
 .seoul-banner-list {
   margin-top: 8px;
 }
+
+/* 정류장 차선별 글자색 — 중앙차선 정류장: 파랑 / 일반(가변차선·미표시): 다크 모드 흰색·라이트 기본 진한 글자 */
+.stop-name.stop-lane-center,
+.nav-next-name.stop-lane-center,
+.nav-current-line .stop-lane-center {
+  color: #1d4ed8;
+}
+html[data-theme='dark'] .stop-name.stop-lane-center,
+html[data-theme='dark'] .nav-next-name.stop-lane-center,
+html[data-theme='dark'] .nav-current-line .stop-lane-center {
+  color: #60a5fa;
+}
+html[data-theme='dark'] .stop-name.stop-lane-normal,
+html[data-theme='dark'] .nav-next-name.stop-lane-normal,
+html[data-theme='dark'] .nav-current-line .stop-lane-normal {
+  color: #f8fafc;
+}
+.nav-current-line .stop-lane-normal {
+  color: var(--text);
+}
+html[data-theme='dark'] .nav-current-line .stop-lane-normal {
+  color: #f8fafc;
+}

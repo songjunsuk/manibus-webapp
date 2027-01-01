@@ -18,6 +18,7 @@ writeFileSync(
     `export * from '${join('src/data/stopLanes.ts')}';`,
     `export * from '${join('src/lib/voice.ts')}';`,
     `export { ROUTES } from '${join('src/data/routes.ts')}';`,
+    `export { computeStopRouteDistances, decideCurrentStopIndex, STOP_PASS_MARGIN_M, STOP_REGRESS_RESET_M, ARRIVE_THRESHOLD_M } from '${join('src/hooks/useLiveNavigation.ts')}';`,
   ].join('\n'),
 );
 
@@ -40,6 +41,11 @@ const {
   cleanStopName,
   stopLaneWord,
   ROUTES,
+  computeStopRouteDistances,
+  decideCurrentStopIndex,
+  STOP_PASS_MARGIN_M,
+  STOP_REGRESS_RESET_M,
+  ARRIVE_THRESHOLD_M,
 } = mod;
 
 const results = [];
@@ -210,6 +216,63 @@ try {
       expectedIncheon.every((id) => !(id in JSON.parse(m[1])['9500번'])));
 } catch (e) {
   check('5-0 미니앱 파일 검사', false, String(e));
+}
+
+// ── 6. 현재→다음 정류장 전환 속도 (경로 진행 거리 기준 · 핀 15m 통과 즉시) ──
+{
+  const poly = [[37.49, 127.0], [37.53, 127.0]];
+  const stops = [
+    { id: 'A', name: '정류장A', lat: 37.5, lng: 127.0 },
+    { id: 'B', name: '정류장B', lat: 37.51, lng: 127.0 },
+    { id: 'C', name: '정류장C', lat: 37.52, lng: 127.0 },
+  ];
+  const dists = computeStopRouteDistances(stops, poly);
+  const dA = dists[0]; const dB = dists[1]; const dC = dists[2];
+  check('6-1 각 정류장의 경로 진행 거리 계산 (A<B<C, A≈1112m, 간격≈1112m)', dists.length === 3 && dA < dB && dB < dC && Math.abs(dA - 1112) < 15 && Math.abs(dB - dA - 1112) < 15, JSON.stringify(dists.map((d) => Math.round(d))));
+  check('6-2 폴리라인 없음·정류장 없음 → null', computeStopRouteDistances(stops, null) === null && computeStopRouteDistances(stops, [[37.5, 127.0]]) === null && computeStopRouteDistances([], poly) === null);
+  const idx = (routeDistanceM, pos, lastIndex = null) =>
+    decideCurrentStopIndex({ stops, position: pos, routeDistanceM, stopRouteDistances: dists, lastIndex });
+  const atA = { lat: 37.5, lng: 127.0 };
+  const atB = { lat: 37.51, lng: 127.0 };
+  check('6-3 접근 중(A 500m 전) → 현재 인덱스 0(A)', idx(dA - 500, atA) === 0);
+  check('6-4 핀 14m 전 → 아직 A (통과 전)', idx(dA + STOP_PASS_MARGIN_M - 1, atA) === 0);
+  check('6-5 핀을 15m 지나는 순간 즉시 다음 정류장 B 로 전환', idx(dA + STOP_PASS_MARGIN_M, atA) === 1 && idx(dA + 25, atA) === 1);
+  check('6-6 B 핀 20m 통과 → C 로 즉시 전환', idx(dB + 20, atB, 1) === 2);
+  // GPS 튐으로 경로 진행이 살짝 뒤로 가도 다시 A 로 되돌아가지 않는다
+  check('6-7 하행 중 GPS 튐(경로 진행 10m→ -5m 되돌림)에도 인덱스 유지(뒤로 안 감)',
+    idx(dA + 16, atA, null) === 1 && idx(dA - 5, atA, 1) === 1 && idx(dA + 8, atA, 1) === 1);
+  // 지나온 정류장에서 120m 넘게 실제로 뒤로 간 경우에만 되돌림 허용
+  check('6-8 B를 지난 뒤 120m 넘게 뒤로 가면(B-130m) 실제 후진으로 보고 B로 되돌림', idx(dB - 130, atB, 2) === 1 && idx(dB - 50, atB, 2) === 2);
+  // 과도한 점프 방지: 경로 거리 값이 비정상적으로 커도 가까운 정류장+1 까지만
+  check('6-9 경로 거리가 비정상적으로 커도 가까운 정류장+1 로 제한(한 번에 두 칸 점프 없음)', idx(99999, atA, null) === 1 && idx(99999, atB, null) === 2);
+  // 마지막 정류장에서는 그대로 마지막 인덱스 유지
+  check('6-10 마지막 정류장 C 핀 통과 후에도 인덱스는 C(2) 유지 · 15m 미만', idx(dC + 30, { lat: 37.52, lng: 127.0 }, 2) === 2);
+  // 폴리라인 투영 불가 시 가까운 정류장 폴백 + 정류장 150m 안 튐만 가드
+  const fb = (pos, lastIndex) => decideCurrentStopIndex({ stops, position: pos, routeDistanceM: null, stopRouteDistances: null, lastIndex });
+  check('6-11 폴리라인 없음 → 가까운 정류장 폴백(B 위치 → 1, A 위치 → 0)',
+    fb(atB, null) === 1 && fb(atA, null) === 0 && fb(atA, 1) === 0);
+  check('6-12 기본 상수: 통과 여유 15m · 되돌림 리셋 120m · 도착 반경 150m', STOP_PASS_MARGIN_M === 15 && STOP_REGRESS_RESET_M === 120 && ARRIVE_THRESHOLD_M === 150);
+  const hookSrc = readFileSync(path.join(root, 'src/hooks/useLiveNavigation.ts'), 'utf8');
+  check('6-13 useLiveNavigation: 경로 진행 거리 기준 전환·passedLast 종점 판정·정류장 바뀔 때만 거리 재계산',
+    hookSrc.includes('decideCurrentStopIndex({') && hookSrc.includes('stopRouteDistances') && hookSrc.includes('passedLast') && hookSrc.includes('computeStopRouteDistances(stops, routePolyline ?? null)') && hookSrc.includes('lastStopIndexRef'));
+}
+
+// ── 7. 정류장 차선별 글자색 (중앙차선 파랑 / 일반 다크 흰색·라이트 기본) ──
+{
+  const pageSrc = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
+  const cssSrc = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
+  check('7-1 정류장 목록: 중앙차선=stop-lane-center · 그 외=stop-lane-normal 클래스',
+    /stop-name \$\{[\s\S]{0,120}getStopLane\(route, node\.id\) === 'center' \? 'stop-lane-center' : 'stop-lane-normal'/.test(pageSrc));
+  check('7-2 상단 내비 다음 정류장 카드: 다음 정류장 차선에 따라 stop-lane-center/normal',
+    /nav-next-name \$\{\s*\(progress\.isAtLastStop \? currentStop : nextStop\)\?\.lane === 'center'\s*\? 'stop-lane-center'\s*: 'stop-lane-normal'/.test(pageSrc));
+  check('7-3 상단 내비 현재 정류장 줄: 현재 정류장 이름을 span 으로 감싸 차선 클래스 적용',
+    /nav-current-line[\s\S]{0,120}currentStop\?\.lane === 'center' \? 'stop-lane-center' : 'stop-lane-normal'[\s\S]{0,80}stopLabel\(currentStop\)/.test(pageSrc));
+  check('7-4 CSS: 라이트 중앙차선 #1d4ed8 · 다크 중앙차선 #60a5fa (목록·다음 카드·현재 줄 공통)',
+    /\.stop-name\.stop-lane-center,\s*\.nav-next-name\.stop-lane-center,\s*\.nav-current-line \.stop-lane-center \{\s*color: #1d4ed8;/.test(cssSrc) &&
+      /html\[data-theme='dark'\] \.stop-name\.stop-lane-center,\s*html\[data-theme='dark'\] \.nav-next-name\.stop-lane-center,\s*html\[data-theme='dark'\] \.nav-current-line \.stop-lane-center \{\s*color: #60a5fa;/.test(cssSrc));
+  check('7-5 CSS: 다크 일반 정류장 #f8fafc (가변차선·미표시 포함) · 라이트 일반은 기존 글자색 유지(흰색 강제 없음)',
+    /html\[data-theme='dark'\] \.stop-name\.stop-lane-normal,\s*html\[data-theme='dark'\] \.nav-next-name\.stop-lane-normal,\s*html\[data-theme='dark'\] \.nav-current-line \.stop-lane-normal \{\s*color: #f8fafc;/.test(cssSrc) &&
+      !/^\.stop-name\.stop-lane-normal \{/m.test(cssSrc) && /\.nav-current-line \.stop-lane-normal \{\s*color: var\(--text\);/.test(cssSrc));
 }
 
 rmSync(tempDir, { recursive: true, force: true });

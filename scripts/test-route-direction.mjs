@@ -36,18 +36,22 @@ const mod = await import(pathToFileURL(outFile).href);
 const {
   decideTurnaroundAutoDirection,
   decideBupyeongAutoUp,
-  decideHeadingDirectionSwitch,
+  decideTravelDirectionSwitch,
+  inferTravelDirection,
   isAtBupyeongOrigin,
   BUPYEONG_ORIGIN,
   BUPYEONG_RADIUS_M,
-  INITIAL_HEADING_DIRECTION_STATE,
-  WRONG_DIRECTION_MIN_COUNT,
-  WRONG_DIRECTION_MIN_MS,
-  WRONG_DIRECTION_MIN_MOVE_M,
+  INITIAL_TRAVEL_DIRECTION_STATE,
+  TRAVEL_MIN_STEP_M,
+  TRAVEL_SWITCH_MIN_COUNT,
+  TRAVEL_SWITCH_MIN_MS,
+  TRAVEL_SWITCH_MIN_MOVE_M,
+  haversineMeters,
   manualDirectionState,
   INITIAL_DIRECTION_AUTO_STATE,
   MANUAL_BEFORE_EVENT,
   resolveDriverTurnaround,
+  markTurnaroundPassed,
   SEED_DISPATCH,
   applyOfficial9500ToDispatch,
 } = mod;
@@ -148,53 +152,145 @@ check('8-4 반경 밖 · GPS 내비 아님 · 9500번 외 노선 → 전환 없�
     bp({ isNavigating: false }).switchTo === null && bp({ isNavigating: false }).inside === false &&
     bp({ route: '1000번' }).switchTo === null && bp({ route: '1000번' }).inside === false);
 
-// ── 9. 실제 주행 방향(폴리라인 진행 방향) 보정 — 히스테리시스 ──
-const stepWrong = (state, dir, dist, t) => decideHeadingDirectionSwitch({ direction: dir, isNavigating: true, routeDistanceM: dist, nowMs: t, state });
-// 상행 안내 중 routeDistanceM 이 줄어듦 = 실제로 하행 방향 주행
-let hs = { ...INITIAL_HEADING_DIRECTION_STATE };
-let sw = null;
-let dist = 5000;
-let t = 1000000;
-hs = stepWrong(hs, 'up', dist, t).state; // 첫 관측: 기준 거리
-for (let i = 0; i < 4; i++) { t += 3000; dist -= 30; const r = stepWrong(hs, 'up', dist, t); hs = r.state; sw = r.switchTo; }
-check('9-1 반대 방향 4회(12초·120m)만으로는 아직 전환 안 함 (5회 미만)',
-  sw === null && hs.wrongCount === 4 && hs.wrongSinceMs === 1003000 && hs.wrongMoveM === 120, JSON.stringify(hs));
-t += 3000; dist -= 30; let r5 = stepWrong(hs, 'up', dist, t);
-check('9-2 반대 방향 연속 5회·15초·150m → 실제 방향(하행)으로 자동 전환', r5.switchTo === 'down' && r5.state.wrongCount === 0 && r5.state.lastDistanceM === null, JSON.stringify(r5));
-// 하행 안내 중 routeDistanceM 이 줄어들면(폴리라인 뒤로) 실제 상행 → up
-hs = { ...INITIAL_HEADING_DIRECTION_STATE }; dist = 2000; t = 2000000;
-hs = stepWrong(hs, 'down', dist, t).state;
-for (let i = 0; i < 5; i++) { t += 3000; dist -= 30; const r = stepWrong(hs, 'down', dist, t); hs = r.state; sw = r.switchTo; }
-check('9-3 하행 안내 중 반대 진행 5회 → 상행으로 자동 전환', sw === 'up', String(sw));
-// 시간 조건 미달(빠른 연속 10회, 1초 간격 → 10초)은 전환 안 함
-hs = { ...INITIAL_HEADING_DIRECTION_STATE }; dist = 3000; t = 3000000; sw = null;
-hs = stepWrong(hs, 'up', dist, t).state;
-for (let i = 0; i < 10; i++) { t += 1000; dist -= 30; const r = stepWrong(hs, 'up', dist, t); hs = r.state; sw = r.switchTo; }
-check('9-4 12초 미만의 짧은 반대 움직임(회전 직전 튐)은 전환 안 함', sw === null && hs.wrongCount > 0 && hs.wrongMoveM >= 300, JSON.stringify(hs));
-// 전진하면 반대 증거 초기화
-hs = { ...INITIAL_HEADING_DIRECTION_STATE }; dist = 4000; t = 4000000;
-hs = stepWrong(hs, 'up', dist, t).state;
-for (let i = 0; i < 4; i++) { t += 3000; dist -= 30; hs = stepWrong(hs, 'up', dist, t).state; }
-t += 3000; dist += 25; const forward = stepWrong(hs, 'up', dist, t);
-check('9-5 다시 현재 방향으로 전진하면 반대 증거 초기화', forward.switchTo === null && forward.state.wrongCount === 0 && forward.state.wrongSinceMs === null && forward.state.wrongMoveM === 0 && forward.state.lastDistanceM === dist, JSON.stringify(forward.state));
-// 정지·노이즈(±2m)는 증거를 쌓지도 지우지도 않는다
-hs = { wrongCount: 2, wrongSinceMs: 5000000, wrongMoveM: 60, lastDistanceM: 1000 };
-const still = stepWrong(hs, 'up', 1001, 5006000);
-check('9-6 정지·GPS 노이즈(±2m)는 증거 유지·전환 없음', still.switchTo === null && still.state.wrongCount === 2 && still.state.wrongSinceMs === 5000000 && still.state.lastDistanceM === 1001, JSON.stringify(still.state));
-// 내비 아님·거리 없음 → 상태 초기화
-const off = decideHeadingDirectionSwitch({ direction: 'up', isNavigating: false, routeDistanceM: 100, nowMs: 1, state: hs });
-const noDist = decideHeadingDirectionSwitch({ direction: 'up', isNavigating: true, routeDistanceM: null, nowMs: 1, state: hs });
-check('9-7 내비 꺼짐·경로 거리 없음 → 상태 초기화', off.switchTo === null && off.state.wrongCount === 0 && noDist.switchTo === null && noDist.state.wrongCount === 0);
-// 첫 관측은 기준 거리만 기록
-const first = decideHeadingDirectionSwitch({ direction: 'up', isNavigating: true, routeDistanceM: 4321, nowMs: 1, state: { ...INITIAL_HEADING_DIRECTION_STATE } });
-check('9-8 첫 관측은 기준 거리만 기록', first.switchTo === null && first.state.lastDistanceM === 4321 && first.state.wrongCount === 0);
-check('9-9 히스테리시스 상수(5회·12초·120m) · 기본값 적용', WRONG_DIRECTION_MIN_COUNT === 5 && WRONG_DIRECTION_MIN_MS === 12000 && WRONG_DIRECTION_MIN_MOVE_M === 120);
-// 화면 연결: RoutePage 가 부평 자동 상행·주행 방향 보정을 호출
+// ── 9. 실제 주행 방향(상·하행 폴리라인 진행 방향 매칭) 보정 — 실제 9500번 경로 시뮬레이션 ──
+const upPoly = JSON.parse(readFileSync(path.join(root, 'public/routes-nav/9500-up.json'), 'utf8')).polyline;
+const downPoly = JSON.parse(readFileSync(path.join(root, 'public/routes-nav/9500-down.json'), 'utf8')).polyline;
+// polyline[i] → [lat, lng]
+const ptOf = (p) => ({ lat: p[0], lng: p[1] });
+// 일정 거리(stepM)씩 전진하는 샘플 위치 목록
+function walkAlong(poly, startIdx, stepM, count) {
+  const out = [ptOf(poly[startIdx])];
+  let i = startIdx;
+  while (out.length <= count && i < poly.length - 1) {
+    const from = ptOf(poly[i]);
+    let acc = 0;
+    while (i < poly.length - 1 && acc < stepM) {
+      acc += haversineMeters(ptOf(poly[i]), ptOf(poly[i + 1]));
+      i += 1;
+    }
+    out.push(ptOf(poly[i]));
+  }
+  return out;
+}
+const nearestIdx = (poly, p) => { let bi = 0; let bd = Infinity; poly.forEach((q, i) => { const d = haversineMeters(ptOf(q), p); if (d < bd) { bd = d; bi = i; } }); return { idx: bi, dist: bd }; };
+// 하행 도로(신반포역 37.5033,126.9955)는 상행 폴리라인(경부 방면)과 494m 떨어져 있다 → 상행 폴리라인 델타는 못 쓰고 하행 폴리라인만으로 판정해야 한다
+const SINBANPO = { lat: 37.5033, lng: 126.9955 };
+const sinDown = nearestIdx(downPoly, SINBANPO);
+const sinUp = nearestIdx(upPoly, SINBANPO);
+check('9-1 [실경로] 신반포역은 하행 폴리라인 위(10m 이내) · 상행 폴리라인과는 400m 이상 떨어짐 → 하행 폴리라인만으로 판정 가능',
+  sinDown.dist <= 15 && sinUp.dist >= 400, `down=${sinDown.dist.toFixed(1)}m up=${sinUp.dist.toFixed(1)}m`);
+
+// 9-2: 하행 도로를 따라 양재→신반포 방향으로 주행 → 'down' 추정 (상행 폴리라인이 494m 밖이라 상행 델타는 무시됨)
+const downWalk = walkAlong(downPoly, sinDown.idx - 14, 25, 10); // 신반포 도착 전 약 350m 구간
+const inferDown = [];
+for (let i = 1; i < downWalk.length; i++) inferDown.push(inferTravelDirection({ prev: downWalk[i - 1], curr: downWalk[i], upPolyline: upPoly, downPolyline: downPoly }).direction);
+check('9-2 [실경로] 신반포 부근 하행 도로 주행 → 모든 관측이 "down" (상행 폴리라인 494m 밖이어도 정확)',
+  inferDown.length >= 8 && inferDown.every((d) => d === 'down'), inferDown.join(','));
+
+// 9-3: 상행 도로를 따라 부평 방향(상행)으로 주행 → 'up'
+const upWalk = walkAlong(upPoly, 620, 25, 10); // 신반포 부근 상행 도로
+const inferUp = [];
+for (let i = 1; i < upWalk.length; i++) inferUp.push(inferTravelDirection({ prev: upWalk[i - 1], curr: upWalk[i], upPolyline: upPoly, downPolyline: downPoly }).direction);
+check('9-3 [실경로] 상행 도로 주행 → 모든 관측이 "up"', inferUp.length >= 6 && inferUp.every((d) => d === 'up'), inferUp.join(','));
+
+// 9-4: 안내 방향이 up 인데 실제로는 양재→신반포 하행 주행 → 연속 4회·10초·150m 이상이면 down 자동 전환
+function simulateTravel({ current, positions, t0 = 1_000_000, stepMs = 3000, state = { ...INITIAL_TRAVEL_DIRECTION_STATE } }) {
+  let st = state;
+  let t = t0;
+  let prev = null;
+  let switchedAt = -1;
+  let switchTo = null;
+  const trace = [];
+  positions.forEach((curr, i) => {
+    if (i > 0) t += stepMs;
+    const r = decideTravelDirectionSwitch({ current, isNavigating: true, prev, curr, upPolyline: upPoly, downPolyline: downPoly, nowMs: t, state: st });
+    st = r.state;
+    trace.push(r.evidence || '-');
+    if (r.switchTo && switchedAt < 0) { switchedAt = i; switchTo = r.switchTo; }
+    prev = curr;
+  });
+  return { switchTo, switchedAt, state: st, trace };
+}
+const simDownFromUp = simulateTravel({ current: 'up', positions: downWalk });
+check('9-4 [실경로] 안내 up + 실제 하행 주행(양재→신반포) → down 자동 전환', simDownFromUp.switchTo === 'down' && simDownFromUp.switchedAt >= 4 && simDownFromUp.switchedAt <= 8,
+  `switchedAt=${simDownFromUp.switchedAt} trace=${simDownFromUp.trace.join('')}`);
+
+// 9-5: 수동으로 up 을 눌러 둔 상태(manualEvent 남음)여도 실제 하행 주행이면 down 으로 전환된다 (전환 함수는 manualEvent 와 무관)
+let manualState = manualDirectionState({ ...INITIAL_DIRECTION_AUTO_STATE, direction: 'up', mode: 'auto' }, 'up', E1);
+check('9-5a 수동 up 선택 상태: mode=manual · manualEvent=E1', manualState.mode === 'manual' && manualState.manualEvent === E1 && manualState.direction === 'up');
+const simManual = simulateTravel({ current: manualState.direction, positions: downWalk });
+check('9-5b manualEvent 가 남아 있어도 실제 하행 주행 → down 전환 (수동 이력이 전환을 막지 않음)', simManual.switchTo === 'down' && simManual.switchedAt >= 4, `switchedAt=${simManual.switchedAt}`);
+
+// 9-6: 반대로 안내 down + 실제 상행 주행 → up 전환
+const upWalkLong = walkAlong(upPoly, 600, 25, 12);
+const simUpFromDown = simulateTravel({ current: 'down', positions: upWalkLong });
+check('9-6 [실경로] 안내 down + 실제 상행 주행 → up 자동 전환', simUpFromDown.switchTo === 'up' && simUpFromDown.switchedAt >= 4 && simUpFromDown.switchedAt <= 8, `switchedAt=${simUpFromDown.switchedAt}`);
+
+// 9-7: 올바른 방향 주행 중에는 전환 없음 · 반대 증거 초기화
+const simCorrectDown = simulateTravel({ current: 'down', positions: downWalk });
+const simCorrectUp = simulateTravel({ current: 'up', positions: upWalk });
+check('9-7 맞는 방향으로 주행 중에는 전환 없음 · 반대 증거 0', simCorrectDown.switchTo === null && simCorrectUp.switchTo === null && simCorrectDown.state.count === 0 && simCorrectUp.state.count === 0);
+
+// 9-8: 정지·신호 대기·GPS 미세 튐은 전환을 유발하지 않고, 쌓인 증거를 지우지도 않는다
+const stopped = decideTravelDirectionSwitch({ current: 'up', isNavigating: true, prev: downWalk[0], curr: { lat: downWalk[0].lat + 0.00003, lng: downWalk[0].lng }, upPolyline: upPoly, downPolyline: downPoly, nowMs: 1, state: { ...INITIAL_TRAVEL_DIRECTION_STATE } });
+check('9-8 8m 미만 미세 이동(정지·노이즈)은 판정 없음(null evidence)', stopped.evidence === null && stopped.switchTo === null);
+// 신호 대기 중(정지) 증거 유지: 3회 하행 관측 → 정지 → 다시 1회 하행 관측 → 전환
+{
+  let st = { ...INITIAL_TRAVEL_DIRECTION_STATE };
+  let prev = null; let t = 2_000_000; let sw = null; let at = -1;
+  const seq = [downWalk[0], downWalk[1], downWalk[2], downWalk[3], downWalk[3], { lat: downWalk[3].lat + 0.00003, lng: downWalk[3].lng }, downWalk[4]];
+  seq.forEach((curr, i) => {
+    if (i > 0) t += 3000;
+    const r = decideTravelDirectionSwitch({ current: 'up', isNavigating: true, prev, curr, upPolyline: upPoly, downPolyline: downPoly, nowMs: t, state: st });
+    st = r.state;
+    if (r.switchTo) { sw = r.switchTo; at = i; }
+    prev = curr;
+  });
+  check('9-9 신호 대기(정지) 중에도 쌓인 반대 방향 증거 유지 → 정지 후 4번째 하행 관측에서 down 전환', sw === 'down' && at === 6, `switchedAt=${at}`);
+}
+// 회전 직전 한두 번의 반대 관측(뒤로 20m)은 전환하지 않는다
+{
+  const back = walkAlong(downPoly, sinDown.idx - 14, 25, 10); // 하행 진행
+  // up 안내 중 down 방향 3관측(짧게) 후 다시 up 방향(반대)으로 → 전환 없음
+  const mixed = [downWalk[0], downWalk[1], downWalk[2], downWalk[3], downWalk[2], downWalk[1], downWalk[0]];
+  const simMixed = simulateTravel({ current: 'up', positions: mixed });
+  check('9-10 반대 방향 관측이 3회 이어지다 되돌아가면 전환 없음 (히스테리시스)', simMixed.switchTo === null, `switchedAt=${simMixed.switchedAt} trace=${simMixed.trace.join('')}`);
+  void back;
+}
+check('9-11 히스테리시스 상수: 최소 이동 8m · 연속 4회 · 10초 · 150m', TRAVEL_MIN_STEP_M === 8 && TRAVEL_SWITCH_MIN_COUNT === 4 && TRAVEL_SWITCH_MIN_MS === 10000 && TRAVEL_SWITCH_MIN_MOVE_M === 150);
+
+// 9-12: 부평역 기점 복귀(37.491183,126.725309) → 상행 자동 전환 (하행 안내 중 반경 350m 진입)
+const bupEnter = decideBupyeongAutoUp({ route: '9500번', direction: 'down', isNavigating: true, atBupyeong: isAtBupyeongOrigin({ lat: 37.491183, lng: 126.725309 }), wasInside: false });
+const upNearBup = nearestIdx(upPoly, { lat: 37.491183, lng: 126.725309 });
+check('9-12 [실경로] 부평역 기점 = 상행 폴리라인 시작점 부근 · 하행 안내 중 반경 진입 → up 자동 전환',
+  bupEnter.switchTo === 'up' && upNearBup.dist <= 50, `bup dist=${upNearBup.dist.toFixed(1)}m`);
+
+// 9-13: RoutePage 연결 확인 — 상·하행 폴리라인 둘 다 불러 실제 이동 벡터로 판정 · manualEvent 로 막지 않음 · 양재 진입 down 자동
 const pageSrc = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
-check('9-10 RoutePage: 부평역 진입 상행 자동 전환 + 실제 주행 방향 전환(수동 선택도 실제 주행 우선) 연결',
-  pageSrc.includes('decideBupyeongAutoUp(') && pageSrc.includes('isAtBupyeongOrigin(progress.position)') && pageSrc.includes('decideHeadingDirectionSwitch(') &&
-    pageSrc.includes('progress.routeDistanceM') && pageSrc.includes('상행(부평→양재) 안내로 자동 전환했어요.') && pageSrc.includes('headingDirStateRef') &&
-    pageSrc.includes('bupyeongInsideRef'));
+const travelBlockStart = pageSrc.indexOf('const decision = decideTravelDirectionSwitch({');
+const travelBlock = travelBlockStart >= 0 ? pageSrc.slice(travelBlockStart, travelBlockStart + 1500) : '';
+check('9-13 RoutePage: 상·하행 폴리라인 둘 다 로드 + GPS 이동(prev→curr) 판정 + 양재 회차 down · 부평 복귀 up 자동 연결',
+  pageSrc.includes('decideBupyeongAutoUp(') && pageSrc.includes('isAtBupyeongOrigin(progress.position)') &&
+    pageSrc.includes('decideTravelDirectionSwitch(') && pageSrc.includes('dirPolylines.up') && pageSrc.includes('dirPolylines.down') &&
+    /\['up', 'down'\]\.map/.test(pageSrc) && pageSrc.includes('lastTravelPosRef') && pageSrc.includes('travelDirStateRef') &&
+    pageSrc.includes('상행(부평→양재) 안내로 자동 전환했어요.') && pageSrc.includes('부평역 도착 · 상행(부평→양재) 안내로 자동 전환했어요.') &&
+    pageSrc.includes('decideTurnaroundAutoDirection(') && travelBlock.length > 0 && !/\.mode === 'manual'/.test(travelBlock),
+  travelBlock.length > 0 ? 'ok' : 'travel block missing');
+
+// 9-14: 오래된 localStorage 회차 플래그·manualEvent 가 오늘 회차 전환을 막지 않는다
+{
+  // 어제(12/31) 통과 플래그만 있는 상태에서 오늘(1/1) 회차는 미통과 → 시간 기준 전환 이벤트가 살아 있다
+  const flags = markTurnaroundPassed('2026-12-31', '오전|1회차|08:30', 1, (() => { const m = new Map(); return { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: (k) => m.delete(k) }; })());
+  const DATA101 = applyOfficial9500ToDispatch(JSON.parse(JSON.stringify(SEED_DISPATCH)), '송준석');
+  const day101 = DATA101.dates.find((x) => x.key === '2027-01-01');
+  const my101 = DATA101.myDates.find((x) => x.key === '2027-01-01');
+  const at101 = resolveDriverTurnaround(my101, day101, '송준석', dt(2027, 1, 1, 8, 13), flags);
+  check('9-14 어제 통과 플래그는 오늘(1/1) 회차에 영향 없음 → 08:13 양재 출발 구간 자동 전환 이벤트 발생', at101.active === true && at101.trip !== null && at101.trip.key !== undefined, `active=${at101.active} trip=${at101.trip ? at101.trip.key : 'null'}`);
+  // manualEvent 는 날짜·회차가 박힌 키라 다음 회차 이벤트(E2)와 겹치지 않아 새 회차에서는 다시 자동 전환된다
+  const stManualE1 = manualDirectionState({ ...INITIAL_DIRECTION_AUTO_STATE, direction: 'down', mode: 'auto' }, 'up', E1);
+  const dE2 = decideTurnaroundAutoDirection({ state: stManualE1, eventKey: E2, isTurnaroundRoute: true, isNavigating: true });
+  check('9-15 manualEvent 가 E1 에 남아 있어도 새 회차 이벤트 E2 가 오면 다시 down 자동 전환', dE2.nextDirection === 'down' && dE2.state.autoEvent === E2, JSON.stringify(dE2.state));
+}
 
 rmSync(tempDir, { recursive: true, force: true });
 
