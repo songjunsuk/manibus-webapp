@@ -130,6 +130,52 @@ const parsedCarDayOnlyOne = parseDirectSwapText('85호 정비 16호 대차', {
 });
 check('2-9 배차표에 그 차량 운행 행이 한 명뿐이면 그 기사만 매칭', parsedCarDayOnlyOne.length === 1 && parsedCarDayOnlyOne[0].driverName === '석성근' && parsedCarDayOnlyOne[0].confirmed);
 
+// ── 2-10. '정비휴차 -> ○○호 운행' 형태(기사 이름 없는 카톡) ────────
+const dayRows0102 = SEED_DISPATCH.byDate['2027-01-02'];
+const parsedHoliday = parseDirectSwapText('9500번 4585호 정비휴차 -> 4574호 운행', { drivers: directory, knownCars, dayRows: dayRows0102 });
+check(
+  '2-10 9500번 4585호 정비휴차 -> 4574호 운행 → 1/2 4585호 오전·오후 기사 자동 매칭',
+  parsedHoliday.length === 2 &&
+    parsedHoliday.some((r) => r.driverName === '권현태' && r.driverRoute === '9500번' && r.driverMatched) &&
+    parsedHoliday.some((r) => r.driverName === '석성근' && r.driverRoute === '9500번' && r.driverMatched) &&
+    parsedHoliday.every((r) => r.origRaw === '4585호' && r.replaceRaw === '4574호' && r.origCar === '4585호' && r.replaceCar === '4574호' && r.confirmed),
+  JSON.stringify(parsedHoliday.map((r) => [r.driverName, r.driverRoute, r.origCar, r.replaceCar, r.confirmed, r.reason])),
+);
+const parsedHolidayUni = parseDirectSwapText('9500번 4585호 정비휴차 → 4574호 운행', { drivers: directory, knownCars, dayRows: dayRows0102 });
+check(
+  '2-11 9500번 4585호 정비휴차 → 4574호 운행 (유니코드 화살표) → 동일하게 2명 매칭',
+  parsedHolidayUni.length === 2 &&
+    parsedHolidayUni.some((r) => r.driverName === '권현태') &&
+    parsedHolidayUni.some((r) => r.driverName === '석성근') &&
+    parsedHolidayUni.every((r) => r.origCar === '4585호' && r.replaceCar === '4574호' && r.confirmed),
+  JSON.stringify(parsedHolidayUni.map((r) => [r.driverName, r.origCar, r.replaceCar, r.confirmed, r.reason])),
+);
+const parsedHolidayTwo = parseDirectSwapText(
+  '9500번 4585호 정비휴차 -> 4574호 운행\n9500번 4602호 정비휴차 -> 4590호 운행',
+  { drivers: directory, knownCars, dayRows: dayRows0102 },
+);
+check(
+  '2-12 기사 미기재 2줄 연속 문구 모두 파싱 (4585→4574 · 4602→4590, 4명)',
+  parsedHolidayTwo.length === 4 &&
+    ['권현태', '석성근'].every((name) => parsedHolidayTwo.some((r) => r.driverName === name && r.origCar === '4585호' && r.replaceCar === '4574호' && r.confirmed)) &&
+    ['김대행', '최영현'].every((name) => parsedHolidayTwo.some((r) => r.driverName === name && r.origCar === '4602호' && r.replaceCar === '4590호' && r.confirmed)),
+  JSON.stringify(parsedHolidayTwo.map((r) => [r.driverName, r.origCar, r.replaceCar, r.confirmed, r.reason])),
+);
+const parsedHolidayVariants = [
+  ['9500/권현태기사 4585호 정비 -> 4574호 운행', '4585호', '4574호'],
+  ['9500/권현태기사 4585호 정비휴차 -> 4574호 운행', '4585호', '4574호'],
+  ['9500/석성근기사 85호 휴차 16호 운행', '4585호', '4516호'],
+  ['9500/권현태기사 4585호 → 4574호 운행', '4585호', '4574호'],
+];
+parsedHolidayVariants.forEach(([text, orig, rep], index) => {
+  const rows = parseDirectSwapText(text, { drivers: directory, knownCars });
+  check(
+    `2-13-${index + 1} 변형 문구 "${text}" → ${orig}→${rep}`,
+    rows.length === 1 && rows[0].origCar === orig && rows[0].replaceCar === rep && rows[0].confirmed,
+    JSON.stringify(rows.map((r) => [r.driverName, r.origCar, r.replaceCar, r.confirmed, r.reason])),
+  );
+});
+
 // ── 3. 2자리 끝번호 자동 매칭 · 후보가 여럿이면 미확인 ───────────
 check('3-1 85호 → 4585호 (유일)', resolveCarToken('85호', knownCars).car === '4585호');
 check('3-2 16호 → 4516호 (유일)', resolveCarToken('16호', knownCars).car === '4516호');
