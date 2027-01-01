@@ -235,6 +235,9 @@ export function planStopVoice(
   let arrivedNow = false;
 
   actualStops.forEach((stop, actualIndex) => {
+    // 출발 정류장(인덱스 0)은 내비를 시작하는 현재 위치이므로 "잠시 후, 출발 정류장" 안내를 하지 않는다.
+    // (하행 4개 노선에서 0m 위치가 300m 이내로 잡혀 곧바로 "잠시 후"가 발화되던 문제 방지)
+    if (actualIndex === 0) return;
     if (actualIndex < input.anchorActual) return;
     if (log.arrived.has(actualIndex)) return;
     const nodeIndex = actualIndexes[actualIndex];
@@ -307,6 +310,8 @@ export interface VoiceUtterance {
   priority: number;
   /** true 이면 6초 쿨다운 중에도 통과 (카메라·갈림길 잠시 후·종점 도착) */
   bypass: boolean;
+  /** 회전·갈림길·카메라 안내 트리거 키 — 실제로 발화된 후보만 announced 에 등록한다 */
+  key?: string;
 }
 
 /** 종류·단계에서 우선순위와 쿨다운 통과 여부를 채운 후보를 만든다 */

@@ -545,31 +545,160 @@ try {
   const downPoly = downJson.polyline;
   const distM = (a, b) => { const R = 6371000; const t = Math.PI / 180; const h = Math.sin(((b[0] - a[0]) * t) / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(((b[1] - a[1]) * t) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
   const cum = [0]; for (let i = 0; i < downPoly.length - 1; i++) cum.push(cum[i] + distM(downPoly[i], downPoly[i + 1]));
-  const rampPt = [37.517103, 126.941083]; // 63빌딩 아래 램프(여의상류IC) 정점
+  const rampPt = [37.517978, 126.94108]; // Naver 공식 busPath 63빌딩 아래 램프(여의상류IC) 정점
   let bi = 0; let bd = Infinity; downPoly.forEach((p, i) => { const d = distM(p, rampPt); if (d < bd) { bd = d; bi = i; } });
-  check('9-4 [실경로] 9500-down 폴리라인: 이수(현충원 직진) 뒤 63빌딩 아래 램프(37.5171,126.9411)를 따라 올림픽대로 합류',
+  check('9-4 [실경로] 9500-down 폴리라인: 이수(현충원 직진) 뒤 63빌딩 아래 램프(37.51798,126.94108)를 따라 올림픽대로 합류',
     bd <= 3 && cum[bi] > 12000 && cum[bi] < 13500, `nearest=${bd.toFixed(1)}m @ ${Math.round(cum[bi])}m`);
   // 램프 구간(12~14km)에 직선 끊김(>200m) 없음
   let maxGap = 0; for (let i = 0; i < downPoly.length - 1; i++) { if (cum[i] >= 11800 && cum[i] < 13280) maxGap = Math.max(maxGap, distM(downPoly[i], downPoly[i + 1])); }
   check('9-5 9500-down 램프 구간 폴리라인 촘촘함(합류 전까지 최대 점 간격 ≤130m) · 전체 길이 = distanceM', maxGap <= 130 && Math.abs(cum[cum.length - 1] - downJson.distanceM) <= 1, `maxGap=${maxGap.toFixed(0)}m len=${Math.round(cum[cum.length - 1])} json=${downJson.distanceM}`);
   const mergeM = downJson.maneuvers.find((m) => m.instruction === '올림픽대로 합류');
-  check('9-6 올림픽대로 합류 매뉴버: 램프 끝(≈13.28km) · 음성 "500미터 후, 올림픽대로 합류입니다."',
-    Boolean(mergeM) && mergeM.type === 25 && mergeM.distanceM > cum[bi] && mergeM.distanceM - cum[bi] < 600 && mergeM.distanceM < 14000 && maneuverVoiceText(mergeM, '500') === '500미터 후, 올림픽대로 합류입니다.', mergeM ? `${mergeM.distanceM}m ${maneuverVoiceText(mergeM, '500')}` : 'missing');
+  check('9-6 올림픽대로 합류 매뉴버: 램프 정점(≈12.86km) 뒤 공식 합류(≈13.56km) · 음성 "500미터 후, 올림픽대로 합류입니다."',
+    Boolean(mergeM) && mergeM.type === 25 && mergeM.distanceM > cum[bi] && mergeM.distanceM - cum[bi] < 800 && mergeM.distanceM < 14000 && maneuverVoiceText(mergeM, '500') === '500미터 후, 올림픽대로 합류입니다.', mergeM ? `${mergeM.distanceM}m ${maneuverVoiceText(mergeM, '500')}` : 'missing');
   // 단속카메라: 바뀐 폴리라인 기준 거리 재계산 일치 · 기존 가양대교 구간단속 보존
   const downCams = JSON.parse(readFileSync(path.join(root, 'public/cameras/9500-down.json'), 'utf8')).cameras;
   const snapDist = (lat, lon) => { let best = Infinity; let bc = 0; for (let i = 0; i < downPoly.length - 1; i++) { const a = downPoly[i]; const b = downPoly[i + 1]; const ml = ((a[0] + b[0]) / 2) * Math.PI / 180; const vx = (lo0, la0, lo1, la1) => [(lo1 - lo0) * 111320 * Math.cos(ml), (la1 - la0) * 110574]; const [abx, aby] = vx(a[1], a[0], b[1], b[0]); const [acx, acy] = vx(a[1], a[0], lon, lat); const l2 = abx * abx + aby * aby; const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, (abx * acx + aby * acy) / l2)); const d = Math.hypot(acx - abx * t, acy - aby * t); if (d < best) { best = d; bc = cum[i] + Math.hypot(abx, aby) * t; } } return { dist: bc, offset: best }; };
   const camMismatch = downCams.filter((c) => Math.abs(snapDist(c.lat, c.lon).dist - c.distanceM) > 2 || snapDist(c.lat, c.lon).offset > 60);
   const sortedCams = [...downCams].every((c, i) => i === 0 || c.distanceM > downCams[i - 1].distanceM);
   const secs = downCams.filter((c) => c.type === 'section');
-  check('9-7 단속카메라 6개 모두 새 폴리라인 기준 거리 일치(±2m) · 순서 오름차순 · 속도카메라(한강철교 전 11.93km) 유지',
-    downCams.length === 6 && camMismatch.length === 0 && sortedCams && downCams.some((c) => c.type === 'speed' && c.speedLimit === 80 && Math.abs(c.distanceM - 11934) <= 20 && /한강철교/.test(c.location)),
-    camMismatch.map((c) => `${c.location}:${c.distanceM}→${Math.round(snapDist(c.lat, c.lon).dist)}`).join(' | ') || downCams.map((c) => `${c.type}:${c.distanceM}`).join(' '));
-  check('9-8 가양대교 구간단속 보존: 한강공원양화지구 → 궁산근린공원 (5.094km·80) · 거리 재계산(≈18.97km → ≈24.07km)',
+  check('9-7 단속카메라 6개 모두 새 폴리라인 기준 거리 일치(±2m) · 순서 오름차순 · 올림픽대로 본선 J7879 제외 · 현충로→노들로 J9476 포함',
+    downCams.length === 6 && camMismatch.length === 0 && sortedCams &&
+      !downCams.some((c) => c.id === 'J7879') &&
+      downCams.some((c) => c.id === 'J9476' && c.type === 'signal' && /동작역.*노들역/.test(c.location || '')),
+    camMismatch.map((c) => `${c.location}:${c.distanceM}→${Math.round(snapDist(c.lat, c.lon).dist)}`).join(' | ') || downCams.map((c) => `${c.id}:${c.type}:${c.distanceM}`).join(' '));
+  check('9-8 가양대교 구간단속 보존: 한강공원양화지구 → 궁산근린공원 (5.094km·80) · 거리 재계산(≈19.2km → ≈24.3km)',
     secs.length === 2 && secs.every((c) => c.sectionLengthM === 5.094 && c.speedLimit === 80) &&
-      secs.some((c) => c.sectionPos === 'start' && Math.abs(c.distanceM - 18966) <= 10) && secs.some((c) => c.sectionPos === 'end' && Math.abs(c.distanceM - 24072) <= 10),
+      secs.some((c) => c.sectionPos === 'start' && Math.abs(c.distanceM - 19205) <= 10) && secs.some((c) => c.sectionPos === 'end' && Math.abs(c.distanceM - 24318) <= 10),
     secs.map((c) => `${c.sectionPos}:${c.distanceM}`).join(' '));
 } catch (e) {
   check('9-0 9500-down.json 검사', false, String(e));
+}
+
+// ── 10. 전수 감사(2027-01-01) 확정 버그 수정 검증 ─────────────────
+{
+  const loadNav = (id) => JSON.parse(readFileSync(path.join(root, 'public', 'routes-nav', `${id}.json`), 'utf-8'));
+  const loadCams = (id) => JSON.parse(readFileSync(path.join(root, 'public', 'cameras', `${id}.json`), 'utf-8'));
+  const routesSrc = readFileSync(path.join(root, 'src', 'data', 'routes.ts'), 'utf-8');
+  const routeBody = routesSrc.slice(routesSrc.indexOf('export const ROUTES'))
+    .replace(/export const ROUTES\s*:\s*Record<RouteName,\s*RouteData>\s*=/, 'const ROUTES =')
+    .replace(/export const /g, 'const ');
+  const ROUTES_DATA = new Function(`${routeBody}\nreturn ROUTES;`)();
+  const keyByNum = {};
+  for (const k of Object.keys(ROUTES_DATA)) keyByNum[ROUTES_DATA[k].routeNumber] = k;
+
+  const expectedLengths = { '9500-up': 48475, '9500-down': 46252, '1000-up': 26657, '1000-down': 27360, '1400-up': 30628, '1400-down': 30669, '1500-up': 27074, '1500-down': 25606 };
+  const lenBad = [];
+  for (const [id, exp] of Object.entries(expectedLengths)) {
+    const r = loadNav(id);
+    const srcOk = /네이버 지도/.test(r.source) && /OpenStreetMap/.test(r.source);
+    if (Math.abs(r.distanceM - exp) > 1 || !srcOk) lenBad.push(`${id}:${r.distanceM}${srcOk ? '' : ':src'}`);
+  }
+  check('10-1 8개 노선 폴리라인 = Naver 공식 busPath(트림·증밀) 거리 일치 · source 표기', lenBad.length === 0, lenBad.join(' ') || Object.entries(expectedLengths).map(([k, v]) => `${k}:${v}`).join(' '));
+
+  // H2 9500-up: 벌말로 → 개화동로 우측 유턴 → 88/올림픽대로
+  const up9500 = loadNav('9500-up');
+  const uturn = up9500.maneuvers.find((m) => m.type === 12 && /개화동로.*유턴/.test(m.instruction));
+  const uturnSnap = snapToPolyline(up9500.polyline, { lat: 37.5822, lng: 126.79823 });
+  check('10-2 H2 9500-up 개화동로 우측 유턴 매뉴버 · 공식 경로 통과 · 벌말로 매뉴버 제거',
+    Boolean(uturn) && uturn.distanceM > 18900 && uturn.distanceM < 19200 &&
+      Boolean(uturnSnap) && uturnSnap.offsetM < 5 && uturnSnap.distanceM > 18900 && uturnSnap.distanceM < 19300 &&
+      !up9500.maneuvers.some((m) => /벌말로/.test(String(m.streetName || '')) || /벌말로/.test(String(m.instruction || ''))),
+    uturn ? `${uturn.distanceM}m ${uturn.instruction} · snap=${uturnSnap ? `${uturnSnap.offsetM.toFixed(1)}m@${Math.round(uturnSnap.distanceM)}` : 'none'}` : 'missing');
+  const uturnVoice = uturn ? [maneuverVoiceText(uturn, '500'), maneuverVoiceText(uturn, 'soon')] : [];
+  check('10-3 H2 유턴 음성 안내(2단계) — "500미터 후/잠시 후, 개화동로 유턴입니다."',
+    Boolean(uturn) && isVoiceManeuver(uturn) && uturnVoice[0] === '500미터 후, 개화동로 유턴입니다.' && uturnVoice[1] === '잠시 후, 개화동로 유턴입니다.',
+    uturnVoice.join(' / ') || 'missing');
+
+  // H1 9500-down: 현충로 → 노들로 → 63빌딩 램프, 구 올림픽대로 본선 이탈
+  const down9500 = loadNav('9500-down');
+  const hcSnap = snapToPolyline(down9500.polyline, { lat: 37.50213, lng: 126.97870 });
+  const oldMainSnap = snapToPolyline(down9500.polyline, { lat: 37.50533, lng: 126.97783 });
+  const isuChk = down9500.maneuvers.find((m) => m.instruction === '현충원 방면 직진');
+  check('10-4 H1 9500-down 현충로→노들로 통과 · 구 올림픽대로 본선(228m 이탈 지점) 제거 · 이수/현충원 매뉴버',
+    Boolean(hcSnap) && hcSnap.offsetM < 5 && hcSnap.distanceM > 8700 && hcSnap.distanceM < 8900 &&
+      Boolean(oldMainSnap) && oldMainSnap.offsetM > 100 &&
+      Boolean(isuChk) && isuChk.distanceM > 8400 && isuChk.distanceM < 8600 &&
+      !down9500.maneuvers.some((m) => m.instruction === '분기점에서 왼쪽으로 계속' && m.distanceM < 9000),
+    `hyeonchung=${hcSnap ? `${hcSnap.offsetM.toFixed(1)}m@${Math.round(hcSnap.distanceM)}` : 'none'} oldMain=${oldMainSnap ? oldMainSnap.offsetM.toFixed(0) : '-'}m isu=${isuChk ? isuChk.distanceM : 'none'}`);
+
+  // H9 1400-up 단독 구간단속 제거 + 전 노선 section 짝 정합
+  const cams1400up = loadCams('1400-up').cameras;
+  const id10 = cams1400up.find((c) => c.id === '10');
+  check('10-5 H9 1400-up 단독 구간단속 0 — id "10"은 통행위반(lane)으로 재분류(sectionPos·길이 null)',
+    cams1400up.filter((c) => c.type === 'section').length === 0 && Boolean(id10) && id10.type === 'lane' && id10.sectionPos === null && !id10.sectionLengthM,
+    `sections=${cams1400up.filter((c) => c.type === 'section').length} id10=${id10 ? `${id10.type}/${id10.sectionPos}/${id10.sectionLengthM}` : 'missing'}`);
+  const soloSections = [];
+  for (const rn of ROUTES) for (const dir of DIRS) {
+    const secs = loadCams(`${rn}-${dir}`).cameras.filter((c) => c.type === 'section');
+    const s = secs.filter((c) => c.sectionPos === 'start').length;
+    const e = secs.filter((c) => c.sectionPos === 'end').length;
+    if (s !== e) soloSections.push(`${rn}-${dir}:${s}/${e}`);
+  }
+  check('10-6 전 노선 단독 구간단속(짝 없는 section) 0 · 9500 상·하 구간단속 2쌍 보존',
+    soloSections.length === 0 && loadCams('9500-up').cameras.filter((c) => c.type === 'section').length === 2 && loadCams('9500-down').cameras.filter((c) => c.type === 'section').length === 2,
+    soloSections.join(' ') || 'all paired');
+
+  // H4 1400-down 종점 인천터미널 스냅
+  const down1400 = loadNav('1400-down');
+  const terminalStop = ROUTES_DATA[keyByNum['1400']].downStops.find((s) => s.name === '인천터미널');
+  const termSnap = terminalStop ? snapToPolyline(down1400.polyline, terminalStop) : null;
+  check('10-7 H4 1400-down 종점: 인천터미널 핀 스냅 ≤40m(이전 63.9m) · 매소홀로→연남로→터미널 입구 매뉴버',
+    Boolean(termSnap) && termSnap.offsetM <= 40 && termSnap.distanceM > down1400.distanceM - 80 &&
+      down1400.maneuvers.some((m) => m.instruction === '매소홀로에서 우회전') &&
+      down1400.maneuvers.some((m) => m.instruction === '연남로에서 우회전') &&
+      !down1400.maneuvers.some((m) => /문예회관|예술로/.test(m.instruction)),
+    termSnap ? `snap=${termSnap.offsetM.toFixed(1)}m @${Math.round(termSnap.distanceM)}/${down1400.distanceM}m` : 'missing');
+
+  // H6 1500-up 출발 공식 경로
+  const up1500 = loadNav('1500-up');
+  const startSnap = snapToPolyline(up1500.polyline, { lat: 37.53883, lng: 126.73877 });
+  check('10-8 H6 1500-up 출발: 공식 오조산로89번길→오조산로 경유 · 계산새로 좌회전 가짜 매뉴버 제거',
+    Boolean(startSnap) && startSnap.offsetM < 5 && startSnap.distanceM > 220 && startSnap.distanceM < 280 &&
+      up1500.maneuvers.some((m) => m.instruction === '오조산로89번길에서 좌회전') &&
+      up1500.maneuvers.some((m) => m.instruction === '오조산로에서 우회전') &&
+      !up1500.maneuvers.some((m) => m.instruction === '계산새로에서 좌회전') &&
+      !loadCams('1500-up').cameras.some((c) => c.id === 'H3012'),
+    startSnap ? `snap=${startSnap.offsetM.toFixed(1)}m @${Math.round(startSnap.distanceM)}m` : 'missing');
+
+  // H3 가짜 꼬리·블록루프 매뉴버 제거(정상 부평IC 램프는 유지)
+  const fakePatterns = {
+    '9500-up': /^(우회전)$|계양대로\/55에서 우회전|서초대로77길|강남대로69길/,
+    '1000-up': /신현사거리에서 우회전|가경주로/,
+    '1400-up': /부평대로12번길|시장로|인하로\/16/,
+    '1400-down': /문예회관사거리|예술로|급좌회전회전/,
+    '1500-down': /오조산로62번길|까치말로에서 우회전/,
+  };
+  const loopLeft = [];
+  for (const [id, re] of Object.entries(fakePatterns)) {
+    const r = loadNav(id);
+    r.maneuvers.forEach((m) => { if (re.test(m.instruction)) loopLeft.push(`${id}:${m.instruction}`); });
+  }
+  const dupCoord = Object.keys(expectedLengths).filter((id) => {
+    const ms = loadNav(id).maneuvers;
+    return ms.some((m, i) => i > 0 && m.lat === ms[i - 1].lat && m.lon === ms[i - 1].lon);
+  });
+  check('10-9 H3 가짜 꼬리·블록루프 매뉴버 제거 · 연속 동일 좌표 매뉴버 0쌍', loopLeft.length === 0 && dupCoord.length === 0, loopLeft.slice(0, 3).join(' | ') || `dup=${dupCoord.join(',') || 'none'}`);
+
+  // 정류장 핀 스냅(전 노선) 최대 ≤40m
+  let maxStop = 0, maxStopName = '';
+  for (const rn of ROUTES) for (const dir of DIRS) {
+    const r = loadNav(`${rn}-${dir}`);
+    const stops = (dir === 'up' ? ROUTES_DATA[keyByNum[rn]].upStops : ROUTES_DATA[keyByNum[rn]].downStops);
+    stops.forEach((s) => { const sn = snapToPolyline(r.polyline, s); if (sn && sn.offsetM > maxStop) { maxStop = sn.offsetM; maxStopName = `${rn}-${dir} ${s.name}`; } });
+  }
+  check('10-10 H3 정류장 핀(전 노선 전 노드) 폴리라인 이탈 ≤40m', maxStop <= 40, `max=${maxStop.toFixed(1)}m ${maxStopName}`);
+
+  // H10① 쿨다운에 걸린 회전·갈림길·카메라 트리거는 발화 전에는 announced 에 등록하지 않는다
+  const pageSrc = readFileSync(path.join(root, 'src', 'pages', 'driver', 'RoutePage.tsx'), 'utf-8');
+  const keyedUtterance = { ...voiceUtterance('turn', '500미터 후, 강남대로 우회전입니다.', '500'), key: 'turn:test:500' };
+  const skippedRes = filterVoiceQueue([keyedUtterance], { lastSpokenAt: 1000, lastPriority: 3 }, 2000);
+  const retriedRes = filterVoiceQueue([keyedUtterance], { lastSpokenAt: 1000, lastPriority: 3 }, 8000);
+  check('10-11 H10① 쿨다운으로 밀린 회전 트리거는 키가 보존되어 쿨다운 후 재시도 · announced 등록은 실제 발화 후에만',
+    skippedRes.skipped.length === 1 && skippedRes.skipped[0].key === 'turn:test:500' && retriedRes.speak.length === 1 && retriedRes.speak[0].key === 'turn:test:500' &&
+      !pageSrc.includes('guidance.forEach((t) => log.announced.add(t.key));') &&
+      /items\.push\(\{ \.\.\.voiceUtterance\(kind, t\.text, t\.stage\), key: t\.key \}\)/.test(pageSrc) &&
+      /if \(item\.key\) log\.announced\.add\(item\.key\)/.test(pageSrc),
+    `skipped=${skippedRes.skipped.length} retried=${retriedRes.speak.length} key=${retriedRes.speak[0]?.key}`);
 }
 
 rmSync(tempDir, { recursive: true, force: true });

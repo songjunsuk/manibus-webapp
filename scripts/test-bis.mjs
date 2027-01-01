@@ -1158,12 +1158,12 @@ try {
   check(
     '8-16 노선 전체 CCTV PC: 중심좌표+전체 노선 줌(11~13)+CCTV 레이어 cdh · 4개 노선 모두 m.map #mapExtend 모바일 링크',
     !!b9500 && !!b1000 && !!b1400 && !!b1500 &&
-      b9500.centerLat === 37.529874 && Math.abs(b9500.centerLng - 126.8797635) < 1e-6 &&
+      Math.abs(b9500.centerLat - 37.530207) < 1e-6 && Math.abs(b9500.centerLng - 126.8797635) < 1e-6 &&
       naverRouteMapZoom(b9500, { viewportWidth: 1920, viewportHeight: 1080 }) === 12 &&
       naverRouteMapZoom(b9500, { viewportWidth: 1280, viewportHeight: 800 }) === 11 &&
-      cctv9500pc === 'https://map.naver.com/p?c=126.879763,37.529874,12,0,0,0,cdh' &&
-      cctv9500wide === 'https://map.naver.com/p?c=126.879763,37.529874,11,0,0,0,cdh' &&
-      cctv1500pc === 'https://map.naver.com/p?c=126.823421,37.540165,13,0,0,0,cdh' &&
+      cctv9500pc === 'https://map.naver.com/p?c=126.879763,37.530207,12,0,0,0,cdh' &&
+      cctv9500wide === 'https://map.naver.com/p?c=126.879763,37.530207,11,0,0,0,cdh' &&
+      cctv1500pc === 'https://map.naver.com/p?c=126.823294,37.540041,13,0,0,0,cdh' &&
       buildNaverRouteCctvUrl('9500번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21152#mapExtend' &&
       buildNaverRouteCctvUrl('1000번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21130#mapExtend' &&
       buildNaverRouteCctvUrl('1400번', { mobile: true }) === 'https://m.map.naver.com/bus/lane?busID=21170#mapExtend' &&

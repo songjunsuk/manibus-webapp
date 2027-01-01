@@ -1078,7 +1078,8 @@ export function RoutePage() {
       camerasOn,
       announced: log.announced,
     });
-    guidance.forEach((t) => log.announced.add(t.key));
+    // 회전·갈림길·카메라 키는 실제로 발화된 뒤(쿨다운·3건 제한 통과 후)에만 announced 에 등록한다.
+    // 미리 등록하면 6초 쿨다운에 걸린 단계가 다시 안내되지 않고 영구 누락된다.
 
     // 4) 반대편 교행 차량 안내 (토글 ON · 내 앞쪽 1km 이내 · 한 번 만날 때 1회)
     const oncomingNote = oncomingOn
@@ -1091,7 +1092,7 @@ export function RoutePage() {
     const items: VoiceUtterance[] = [];
     guidance.forEach((t) => {
       const kind = t.kind === 'camera' ? 'camera' : t.fork ? 'fork' : 'turn';
-      items.push(voiceUtterance(kind, t.text, t.stage));
+      items.push({ ...voiceUtterance(kind, t.text, t.stage), key: t.key });
     });
     if (oncomingNote) items.push(voiceUtterance('oncoming', oncomingNote.text));
     stopPlan.stageMessages.forEach((text) => items.push(voiceUtterance('stop', text)));
@@ -1106,7 +1107,10 @@ export function RoutePage() {
     if (spoken.length > 0) {
       log.lastSpokenAt = nowMs;
       log.lastPriority = spoken.reduce((max, item) => Math.max(max, item.priority), -1);
-      spoken.forEach((item, i) => speakKorean(item.text, i === 0));
+      spoken.forEach((item, i) => {
+        if (item.key) log.announced.add(item.key);
+        speakKorean(item.text, i === 0);
+      });
     }
     // 6초 쿨다운·3건 제한으로 이번 틱에 읽지 못한 정류장 안내는 기록을 되돌려 다음 틱에 다시 안내한다
     // (같은 자리의 단속카메라 안내가 정류장 안내를 삼키지 않도록)

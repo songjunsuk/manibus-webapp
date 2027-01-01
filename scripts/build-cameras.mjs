@@ -30,7 +30,31 @@ const SOURCE =
   process.argv[2] ||
   path.resolve(ROOT, '..', 'downloads', 'manibus-cameras-national-2026-12-31.json');
 const BUFFER_M = Number(process.argv[3] || 30);
+/** 자동 선별의 우측 오프셋 하한(반대 차로 제외). */
 const MIN_LATERAL_M = -5;
+/**
+ * 네이버 공식 busPath 를 노선선으로 쓰면 차로 중심·좌우 오프셋이 기존 Valhalla 선과 달라져
+ * 실제 단속카메라 몇 대가 왼쪽 오프셋(−5m 미만)으로 자동 제외될 수 있다.
+ * 기존 카메라 목록에서 검증됐고 새 공식 경로에서도 35m 이내인 카메라는 명시적으로 복원한다.
+ */
+const RESTORE_CAMERA_IDS = {
+  '9500-up': ['3', 'H1075', 'G6853'],
+  '9500-down': ['3'],
+  '1000-up': ['J2192', 'J2191'],
+  '1000-down': ['G6854', 'J2192'],
+  '1400-up': ['6', '7', 'J3476', '3', 'G0573'],
+  '1400-down': ['G6854', '3', '7'],
+  '1500-up': ['J3788', 'G0573'],
+  '1500-down': ['G6854'],
+};
+/** 진행 방향 표기와 반대여서 자동 선별에서 제외할 카메라(예: 인천→부천 표기는 하행 반대 방향). */
+const EXCLUDE_CAMERA_IDS = {
+  '1000-down': ['G6975'],
+  '1500-down': ['G6975'],
+};
+const RESTORE_MAX_OFFSET_M = 35;
+const OUTPUT_BUFFER_M = Math.max(BUFFER_M, RESTORE_MAX_OFFSET_M);
+const OUTPUT_MIN_LATERAL_M = -30;
 
 const ROUTES = ['9500', '1000', '1400', '1500'];
 const DIRS = ['up', 'down'];
@@ -195,14 +219,20 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
   const findNode = (tok) =>
     nodes.find((n) => n.name.includes(tok) || tok.includes(n.name)) || null;
 
+  const routeId = `${routeData.routeNumber}-${dir}`;
+  const restoreIds = new Set(RESTORE_CAMERA_IDS[routeId] ?? []);
+  const excludeIds = new Set(EXCLUDE_CAMERA_IDS[routeId] ?? []);
   const out = [];
   for (const c of cameras) {
     const camLat = Number(c.LATITUDE);
     const camLon = Number(c.LONGITUDE);
     if (camLat < minLat - padLat || camLat > maxLat + padLat || camLon < minLon - padLon || camLon > maxLon + padLon) continue;
 
+    const camId = String(c.MNLSS_REGLT_CAMERA_MANAGE_NO ?? '');
+    if (excludeIds.has(camId)) continue;
+    const isRestore = restoreIds.has(camId);
     const { best, bestI, bestT } = nearestOnRoute(camLat, camLon);
-    if (bestI < 0 || best > BUFFER_M) continue;
+    if (bestI < 0 || best > (isRestore ? RESTORE_MAX_OFFSET_M : BUFFER_M)) continue;
 
     // 진행 방향 기준 좌우 오프셋(양수 = 오른쪽)
     const a = pl[bestI];
@@ -211,7 +241,7 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
     const [wx, wy] = metersVector(a[0], a[1], camLat, camLon);
     const vLen = Math.hypot(vx, vy) || 1;
     const lateral = -(vx * wy - vy * wx) / vLen;
-    if (lateral < MIN_LATERAL_M) continue;
+    if (!isRestore && lateral < MIN_LATERAL_M) continue;
 
     const distanceM = Math.round(cum[bestI] + (cum[bestI + 1] - cum[bestI]) * bestT);
     const itlpc = String(c.ITLPC || '');
@@ -237,10 +267,27 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
     let type = classify(c.REGLT_SE);
     if (!type && !sectionBy99) continue;
     if (sectionBy99) type = 'section';
+    // 구간단속은 원천의 구간 길이·시점/종점(1/2)이 확인될 때만 인정한다.
+    // ITLPC 문자열에 '구간단속'이 있다는 이유만으로 일반(통행위반·신호·과속) 단속을 구간단속으로 덮어쓰지 않는다.
+    const sectionPosRaw = sectionPosRaw0;
+    const sectionLengthM = sectionLen0;
+    const isSection =
+      type === 'section' ||
+      ((type === 'speed' || type === 'speed_signal') &&
+        sectionLengthM !== null &&
+        (sectionPosRaw === '1' || sectionPosRaw === '2'));
     let sectionPos = null;
-    if (itlpc.includes('구간단속')) {
-      type = 'section';
-      sectionPos = itlpc.includes('종점') ? 'end' : itlpc.includes('시점') ? 'start' : null;
+    if (isSection) {
+      sectionPos =
+        sectionPosRaw === '1'
+          ? 'start'
+          : sectionPosRaw === '2'
+            ? 'end'
+            : itlpc.includes('종점')
+              ? 'end'
+              : itlpc.includes('시점')
+                ? 'start'
+                : null;
     }
 
     // ⑤ 고속도로 주행 구간에서 표면도로 카메라 제외
@@ -252,9 +299,6 @@ function extractForRoute(routeJson, routeData, dir, cameras) {
 
     const speedRaw = Number(String(c.LMTT_VE ?? '').trim());
     const speedLimit = Number.isFinite(speedRaw) && speedRaw > 0 ? speedRaw : null;
-    const sectionPosRaw = sectionPosRaw0;
-    const sectionLengthM = sectionLen0;
-    const isSection = type === 'section' || (type === 'speed' && sectionLengthM !== null && (sectionPosRaw === '1' || sectionPosRaw === '2'));
 
     const finalType = isSection ? 'section' : type;
     out.push({
@@ -327,7 +371,43 @@ function main() {
       const dataDate = dates.length ? dates[dates.length - 1] : null;
       const extras = EXTRA_CAMERAS[`${rn}-${dir}`] ?? [];
       if (extras.length) {
-        cams.push(...extras.map((c) => ({ ...c })));
+        // 현장 제보 보강 카메라도 바뀐 노선 폴리라인 기준으로 거리·오프셋을 다시 계산한다.
+        const pl = routeJson.polyline;
+        const cum = [0];
+        for (let i = 1; i < pl.length; i += 1) cum[i] = cum[i - 1] + haversine(pl[i - 1], pl[i]);
+        const recomputed = extras.map((c) => {
+          let best = Infinity;
+          let bestI = -1;
+          let bestT = 0;
+          for (let i = 0; i < pl.length - 1; i += 1) {
+            const a = pl[i];
+            const b = pl[i + 1];
+            const [vx, vy] = metersVector(a[0], a[1], b[0], b[1]);
+            const [wx, wy] = metersVector(a[0], a[1], c.lat, c.lon);
+            const len2 = vx * vx + vy * vy;
+            const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, (vx * wx + vy * wy) / len2));
+            const d = Math.hypot(wx - vx * t, wy - vy * t);
+            if (d < best) {
+              best = d;
+              bestI = i;
+              bestT = t;
+            }
+          }
+          if (bestI < 0) return { ...c };
+          const a = pl[bestI];
+          const b = pl[bestI + 1];
+          const [vx, vy] = metersVector(a[0], a[1], b[0], b[1]);
+          const [wx, wy] = metersVector(a[0], a[1], c.lat, c.lon);
+          const vLen = Math.hypot(vx, vy) || 1;
+          const lateral = -(vx * wy - vy * wx) / vLen;
+          return {
+            ...c,
+            distanceM: Math.round(cum[bestI] + (cum[bestI + 1] - cum[bestI]) * bestT),
+            offsetM: Math.round(best * 10) / 10,
+            lateralM: Math.round(lateral * 10) / 10,
+          };
+        });
+        cams.push(...recomputed);
         cams.sort((x, y) => x.distanceM - y.distanceM || x.offsetM - y.offsetM);
       }
       const out = {
@@ -336,8 +416,8 @@ function main() {
         source: '전국무인교통단속카메라표준데이터 (경찰청, 공공데이터포털 15028200)',
         sourceUrl: 'https://www.data.go.kr/data/15028200/standard.do',
         dataDate,
-        bufferM: BUFFER_M,
-        minLateralM: MIN_LATERAL_M,
+        bufferM: OUTPUT_BUFFER_M,
+        minLateralM: OUTPUT_MIN_LATERAL_M,
         generatedAt: new Date().toISOString(),
         cameras: cams,
       };

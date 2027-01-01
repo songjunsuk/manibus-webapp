@@ -511,7 +511,7 @@ try {
   );
   check(
     '3-2 음성 우선순위: 단속카메라 → 회전 → 교행 → 정류장 (후보를 순서대로 모아 6초 쿨다운 필터)',
-    /guidance\.forEach\(\(t\) => \{\s*\n\s*const kind = t\.kind === 'camera' \? 'camera' : t\.fork \? 'fork' : 'turn';\s*\n\s*items\.push\(voiceUtterance\(kind, t\.text, t\.stage\)\);\s*\n\s*\}\);\s*\n\s*if \(oncomingNote\) items\.push\(voiceUtterance\('oncoming', oncomingNote\.text\)\);\s*\n\s*stopPlan\.stageMessages\.forEach\(\(text\) => items\.push\(voiceUtterance\('stop', text\)\)\);/.test(page) &&
+    /guidance\.forEach\(\(t\) => \{\s*\n\s*const kind = t\.kind === 'camera' \? 'camera' : t\.fork \? 'fork' : 'turn';\s*\n\s*items\.push\(\{ \.\.\.voiceUtterance\(kind, t\.text, t\.stage\), key: t\.key \}\);\s*\n\s*\}\);\s*\n\s*if \(oncomingNote\) items\.push\(voiceUtterance\('oncoming', oncomingNote\.text\)\);\s*\n\s*stopPlan\.stageMessages\.forEach\(\(text\) => items\.push\(voiceUtterance\('stop', text\)\)\);/.test(page) &&
       /const \{ speak \} = filterVoiceQueue\(\s*\n?\s*items,\s*\n?\s*\{ lastSpokenAt: log\.lastSpokenAt, lastPriority: log\.lastPriority \},\s*\n?\s*nowMs,\s*\n?\s*\);/.test(page) &&
       /log\.lastSpokenAt = nowMs;/.test(page) && /log\.lastPriority = spoken\.reduce/.test(page),
   );

@@ -60,14 +60,22 @@ export interface CameraData {
   cameras: CameraItem[];
 }
 
-/** 음성으로 안내하지 않는 maneuver 종류: 출발·도착·방향유지·유턴·직진유지 */
-const SKIP_MANEUVER_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 12, 13, 22]);
+/** 음성으로 안내하지 않는 maneuver 종류: 출발·도착·방향유지·직진유지 (유턴 12·13은 별도 판정) */
+const SKIP_MANEUVER_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 22]);
+/** 유턴 maneuver 종류 — 실제 도로 유턴을 명시한 지시문(유턴 단어 포함 + 장소 있음)만 안내한다. */
+const U_TURN_MANEUVER_TYPES = new Set([12, 13]);
 
 /** 유의미한 회전·분기·출구만 음성 대상으로 삼는다. */
 export function isVoiceManeuver(m: NavManeuver): boolean {
-  if (!m || SKIP_MANEUVER_TYPES.has(m.type)) return false;
+  if (!m) return false;
   const ins = String(m.instruction || '').trim();
   if (!ins) return false;
+  if (U_TURN_MANEUVER_TYPES.has(m.type)) {
+    // 경유지 스냅 오류로 생긴 유턴은 지시문에 '유턴'이 없어 제외되고,
+    // 실제 도로 유턴(예: "개화동로/39 방향 우측 유턴")만 500m → 잠시 후로 안내한다.
+    return /유턴/.test(ins) && Boolean(maneuverPlace(m));
+  }
+  if (SKIP_MANEUVER_TYPES.has(m.type)) return false;
   if (m.type === 9 || m.type === 16) {
     // 이름 없는 "왼편"/"오른편"은 사소한 차선 표시
     if (!m.streetName && /^(왼편|오른편)$/.test(ins)) return false;
@@ -110,6 +118,9 @@ export function maneuverAction(type: number): string {
     case 26:
     case 27:
       return '회전교차로 진출';
+    case 12:
+    case 13:
+      return '유턴';
     default:
       return '';
   }

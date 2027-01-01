@@ -89,7 +89,7 @@ const syn = [
     const plan = planStopVoice(syn, { position: pos, anchorActual: currentIndex }, log);
     messages.push(...plan.stageMessages);
     if (i === 0) {
-      check('2-1 정류장 A(중앙차선) 300m 이내 → "잠시 후, 정류장A 중앙차선입니다. 다음 정류장은 정류장B입니다." 안내', plan.stageMessages.some((m) => m === '잠시 후, 정류장A 중앙차선입니다. 다음 정류장은 정류장B입니다.'), plan.stageMessages.join(' / '));
+      check('2-1 출발 정류장 A(인덱스 0, 현재 위치)는 "잠시 후" 안내를 하지 않는다', plan.stageMessages.length === 0, plan.stageMessages.join(' / ') || '출발 정류장 안내 없음');
       check('2-2 다음 정류장 안내는 stageMessages 안에 포함(별도 nextMessage 없음)', Object.keys(plan).sort().join(',') === 'arrivedNow,stageMessages' && plan.nextMessage === undefined, Object.keys(plan).join(','));
     }
     void dA;
@@ -111,8 +111,8 @@ const syn = [
     messages.join(' | '),
   );
   check(
-    '2-6 전체 발화 = A 잠시 후 1 + B 2단계 2 = 3개 (A 는 300m 이내라 잠시 후부터)',
-    messages.length === 3,
+    '2-6 전체 발화 = B 2단계 2개 (출발 정류장 A의 "잠시 후"는 억제)',
+    messages.length === 2 && messages.every((m) => m.includes('정류장B')) && !messages.some((m) => m.includes('정류장A')),
     `${messages.length}: ${messages.join(' | ')}`,
   );
 }
@@ -179,8 +179,8 @@ const syn = [
     `500=${stage500Names.size} soon=${soonNames.size} unknown=${unknownStage.join(',') || 'none'}`,
   );
   check(
-    '3-3 실정차 21곳 모두 "잠시 후" 안내 완료 · 출발지 제외 20곳 "500미터 후" 안내',
-    soonNames.size === 21 && stage500Names.size === 20 && messages.every((m) => /^(?:500미터 후, |잠시 후, ).+입니다\. (?:다음 정류장은 .+입니다\.|이번 정류장은 종점입니다\.)$/.test(m)),
+    '3-3 출발지(인덱스 0) 제외 실정차 20곳 모두 "500미터 후"·"잠시 후" 안내 완료 · 출발 정류장은 어떤 안내도 없음',
+    soonNames.size === 20 && stage500Names.size === 20 && !soonNames.has('부평역') && !stage500Names.has('부평역') && messages.every((m) => /^(?:500미터 후, |잠시 후, ).+입니다\. (?:다음 정류장은 .+입니다\.|이번 정류장은 종점입니다\.)$/.test(m)),
     `500=${stage500Names.size} soon=${soonNames.size} total=${messages.length}`,
   );
   // 다음 정류장 문장이 실제 다음 실정차 정류장(미정차 건너뜀)과 일치하는지
