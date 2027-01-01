@@ -97,6 +97,15 @@ import {
   type TravelDirectionState,
 } from '../../lib/routeDirectionAuto';
 import {
+  decideTerminusAutoStop,
+  INITIAL_TERMINUS_AUTO_STOP_STATE,
+  TERMINUS_SPEECH_SAFETY_MS,
+  TERMINUS_SPEECH_TAIL_MS,
+  TERMINUS_STOP_GRACE_MS,
+  TERMINUS_STOP_TOAST,
+  type TerminusAutoStopState,
+} from '../../lib/terminusAutoStop';
+import {
   collectGuidanceTriggers,
   loadCamerasEnabled,
   loadTurnsEnabled,
@@ -238,6 +247,50 @@ export function RoutePage() {
   const voiceRef = useRef<VoiceLog>(emptyVoiceLog());
   const resetVoiceLog = () => {
     voiceRef.current = emptyVoiceLog();
+  };
+
+  // ===== 하행 종점 도착 → 종점 안내 음성 뒤 내비 자동 종료 =====
+  // - 종점 안내가 중간에 끊기지 않게: 음성이 있으면 speech onend + 짧은 여유(안전 타임아웃 포함),
+  //   음성이 없으면(음성 OFF·미지원) 짧은 여유 뒤 종료한다.
+  // - 상행(양재 회차지)은 자동 종료하지 않는다(기존 회차 → 하행 자동 전환 유지).
+  const terminusAutoStopRef = useRef<TerminusAutoStopState>({ ...INITIAL_TERMINUS_AUTO_STOP_STATE });
+  /** 종점 자동 종료 예약 중(안내 음성 대기 포함) — 해제되면 예약된 콜백은 아무 일도 하지 않는다 */
+  const terminusArmRef = useRef(false);
+  const terminusStopTimerRef = useRef<number | null>(null);
+
+  const clearTerminusStopTimer = () => {
+    if (terminusStopTimerRef.current !== null) {
+      window.clearTimeout(terminusStopTimerRef.current);
+      terminusStopTimerRef.current = null;
+    }
+  };
+
+  /** 내비 시작·방향/노선 변경·수동 종료 때 종점 자동 종료 예약과 기록을 모두 지운다 */
+  const resetTerminusAutoStop = () => {
+    clearTerminusStopTimer();
+    terminusArmRef.current = false;
+    terminusAutoStopRef.current = { ...INITIAL_TERMINUS_AUTO_STOP_STATE };
+  };
+
+  /** 내비 자동 종료 실행 — GPS 추적 중지(+ Wake Lock 해제) · 저장된 내비 삭제 · 짧은 토스트 */
+  const finishTerminusAutoStop = () => {
+    clearTerminusStopTimer();
+    terminusArmRef.current = false;
+    terminusAutoStopRef.current = { ...INITIAL_TERMINUS_AUTO_STOP_STATE };
+    stop(); // GPS watch 중지 + mode idle → useNavWakeLock 이 Wake Lock 을 release 한다
+    clearSavedNav(); // sessionStorage('manibus.navActive') 삭제
+    resetVoiceLog();
+    notify(TERMINUS_STOP_TOAST);
+  };
+
+  /** 종점 자동 종료를 delayMs 뒤로 예약한다(예약 중이 아니면 무시 · 기존 예약은 새 예약으로 교체) */
+  const scheduleTerminusStop = (delayMs: number) => {
+    if (!terminusArmRef.current) return;
+    clearTerminusStopTimer();
+    terminusStopTimerRef.current = window.setTimeout(() => {
+      terminusStopTimerRef.current = null;
+      finishTerminusAutoStop();
+    }, delayMs);
   };
 
   // 30초마다 + 화면 복귀 시 현재 시각 기준 운행 차량 위치를 다시 계산
@@ -507,6 +560,7 @@ export function RoutePage() {
   );
 
   // 실시간 내비 중에는 팝업·토스트·진동·브라우저 알림을 보내지 않는다.
+  // (하행 종점 자동 종료 때 내비가 끝난 뒤 띄우는 짧은 종료 토스트만 예외.)
   // 화면의 현재/다음 정류장·거리 표시와 GPS 추적을 갱신하고, 음성이 켜져 있으면 음성 안내만 읽어 준다.
   const { progress, startGps, stop } = useLiveNavigation(navStops, navRoute?.polyline ?? null);
 
@@ -531,6 +585,7 @@ export function RoutePage() {
     }
     if (saved.direction !== direction) setDirection(saved.direction);
     resetVoiceLog();
+    resetTerminusAutoStop();
     startGps();
     if (voiceOn) {
       speakKorean(
@@ -570,6 +625,7 @@ export function RoutePage() {
 
   const changeRoute = (next: RouteName) => {
     if (next === route) return;
+    resetTerminusAutoStop();
     stop();
     clearSavedNav();
     cancelSpeech();
@@ -584,6 +640,7 @@ export function RoutePage() {
 
   const changeDirection = (next: 'up' | 'down') => {
     if (next === direction) return;
+    resetTerminusAutoStop();
     stop();
     cancelSpeech();
     resetVoiceLog();
@@ -736,6 +793,7 @@ export function RoutePage() {
     if (!restartGpsPending) return;
     setRestartGpsPending(false);
     resetVoiceLog();
+    resetTerminusAutoStop();
     startGps();
     if (voiceOn) {
       speakKorean(
@@ -780,6 +838,8 @@ export function RoutePage() {
     });
     bupyeongInsideRef.current = decision.inside;
     if (!decision.switchTo) return;
+    // 하행 종점 자동 종료가 예약된 뒤에는 상행 자동 전환·재시작으로 내비를 되살리지 않는다
+    if (terminusArmRef.current) return;
     autoDirStateRef.current = {
       direction: 'up',
       mode: 'auto',
@@ -871,6 +931,7 @@ export function RoutePage() {
   // 내비 시작: 사용자 탭 이벤트 안에서 바로 첫 음성을 읽어 모바일 브라우저의 음성 잠금을 푼다.
   const handleStartGps = () => {
     resetVoiceLog();
+    resetTerminusAutoStop();
     saveNav(route, direction);
     startGps();
     if (voiceOn) {
@@ -885,6 +946,7 @@ export function RoutePage() {
   };
 
   const handleStopGps = () => {
+    resetTerminusAutoStop();
     stop();
     clearSavedNav();
     cancelSpeech();
@@ -919,8 +981,34 @@ export function RoutePage() {
     if (!next) cancelSpeech();
   };
 
-  // 화면을 떠나면 진행 중인 음성 안내를 멈춘다.
-  useEffect(() => () => cancelSpeech(), []);
+  // 화면을 떠나면 진행 중인 음성 안내를 멈추고 종점 자동 종료 예약도 정리한다.
+  useEffect(
+    () => () => {
+      cancelSpeech();
+      clearTerminusStopTimer();
+    },
+    [],
+  );
+
+  // ===== 하행 종점 도착 감지 → 종점 안내 음성 뒤 내비 자동 종료 예약 =====
+  // - 하행(direction === 'down')에서 종점 도착 전환 엣지일 때만 1회 예약한다(상행 양재 회차지는 제외).
+  // - 종점 근처에서 수동으로 다시 시작한 경우에는 도착 전환 엣지가 없어 바로 종료되지 않는다.
+  // - 음성 안내 effect 보다 먼저 선언해 같은 렌더에서 먼저 예약하고, 종점 안내를 실제로 읽으면
+  //   voice effect 가 onend·안전 타임아웃 기준으로 예약을 다시 잡는다.
+  useEffect(() => {
+    const decision = decideTerminusAutoStop({
+      direction,
+      isNavigating: progress.mode === 'gps',
+      hasPosition: progress.position !== null,
+      isAtLastStop: progress.isAtLastStop,
+      state: terminusAutoStopRef.current,
+    });
+    terminusAutoStopRef.current = decision.state;
+    if (!decision.trigger) return;
+    terminusArmRef.current = true;
+    scheduleTerminusStop(TERMINUS_STOP_GRACE_MS);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [direction, progress.mode, progress.position, progress.isAtLastStop]);
 
   // ===== 실시간 내비 음성 안내 (2단계 거리 · 6초 쿨다운) =====
   // - 회전·갈림길·정류장 500m → 잠시 후(300m 이내) / 단속카메라 300m 전 → 잠시 후, 각 단계당 1회.
@@ -953,7 +1041,15 @@ export function RoutePage() {
         if (arrivalRes.speak.length > 0) {
           log.lastSpokenAt = nowMs;
           log.lastPriority = arrivalRes.speak[0].priority;
-          speakKorean(arrivalText, true);
+          // 하행 종점 자동 종료: 안내 음성이 끝난 뒤(또는 안전 타임아웃) 내비를 종료한다
+          const autoStopArmed = direction === 'down' && terminusArmRef.current;
+          if (autoStopArmed) scheduleTerminusStop(TERMINUS_SPEECH_SAFETY_MS);
+          const spoke = speakKorean(
+            arrivalText,
+            true,
+            autoStopArmed ? () => scheduleTerminusStop(TERMINUS_SPEECH_TAIL_MS) : undefined,
+          );
+          if (autoStopArmed && !spoke) scheduleTerminusStop(TERMINUS_STOP_GRACE_MS);
         }
       }
       return;
@@ -1013,6 +1109,7 @@ export function RoutePage() {
     progress,
     voiceOn,
     speechSupported,
+    direction,
     currentStop,
     voiceStops,
     navRoute,

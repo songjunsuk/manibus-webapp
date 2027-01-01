@@ -16,8 +16,10 @@ writeFileSync(
   entryFile,
   [
     `export * from '${join('src/lib/routeDirectionAuto.ts')}';`,
+    `export * from '${join('src/lib/terminusAutoStop.ts')}';`,
     `export * from '${join('src/lib/geo.ts')}';`,
     `export * from '${join('src/lib/turnaround.ts')}';`,
+    `export { ROUTES } from '${join('src/data/routes.ts')}';`,
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { applyOfficial9500ToDispatch } from '${join('src/data/official9500.ts')}';`,
   ].join('\n'),
@@ -34,6 +36,13 @@ await build({
 
 const mod = await import(pathToFileURL(outFile).href);
 const {
+  decideTerminusAutoStop,
+  INITIAL_TERMINUS_AUTO_STOP_STATE,
+  TERMINUS_STOP_GRACE_MS,
+  TERMINUS_SPEECH_TAIL_MS,
+  TERMINUS_SPEECH_SAFETY_MS,
+  TERMINUS_STOP_TOAST,
+  ROUTES,
   decideTurnaroundAutoDirection,
   decideBupyeongAutoUp,
   decideTravelDirectionSwitch,
@@ -291,6 +300,100 @@ check('9-13 RoutePage: 상·하행 폴리라인 둘 다 로드 + GPS 이동(prev
   const dE2 = decideTurnaroundAutoDirection({ state: stManualE1, eventKey: E2, isTurnaroundRoute: true, isNavigating: true });
   check('9-15 manualEvent 가 E1 에 남아 있어도 새 회차 이벤트 E2 가 오면 다시 down 자동 전환', dE2.nextDirection === 'down' && dE2.state.autoEvent === E2, JSON.stringify(dE2.state));
 }
+
+// ── 10. 하행 종점 도착 → 종점 안내 뒤 내비 자동 종료 ──
+const tStop = (state, direction, isAtLastStop, extra = {}) =>
+  decideTerminusAutoStop({ direction, isNavigating: true, hasPosition: true, isAtLastStop, state, ...extra });
+
+// 10-1 하행 주행 중에는 종점 전 위치를 기록만 하고 발동하지 않는다
+let tst = { ...INITIAL_TERMINUS_AUTO_STOP_STATE };
+let td = tStop(tst, 'down', false);
+check('10-1 하행 주행 중(종점 전) → 발동 없음 · sawNonTerminus=true', td.trigger === false && td.state.sawNonTerminus === true && td.state.arrived === false, JSON.stringify(td));
+tst = td.state;
+// 10-2 종점 도착 전환 엣지에서 1회 발동
+td = tStop(tst, 'down', true);
+check('10-2 하행 종점 도착 전환(false→true) → 자동 종료 1회 발동 · arrived=true', td.trigger === true && td.state.arrived === true && td.eligible === true, JSON.stringify(td));
+tst = td.state;
+// 10-3 같은 세션에서 반복 틱·GPS 튐에도 다시 발동하지 않는다
+const again1 = tStop(tst, 'down', true);
+const again2 = tStop(tStop(tst, 'down', false).state, 'down', true);
+check('10-3 같은 세션 재틱·GPS 튐에도 재발동 없음 (1회 엣지)', again1.trigger === false && again2.trigger === false, `a=${again1.trigger} b=${again2.trigger}`);
+
+// 10-4 상행(양재 회차지)은 종점 도착이어도 절대 자동 종료하지 않는다
+let ust = { ...INITIAL_TERMINUS_AUTO_STOP_STATE };
+const u1 = tStop(ust, 'up', false);
+ust = u1.state;
+const u2 = tStop(ust, 'up', true);
+const u3 = tStop(u2.state, 'up', true);
+check('10-4 상행 종점(양재 회차지) 도착 → 자동 종료 없음(eligible=false) · 기존 하행 자동 전환 유지', u1.trigger === false && u2.trigger === false && u3.trigger === false && u2.eligible === false && u2.state.arrived === false, JSON.stringify(u2));
+
+// 10-5 종점 근처에서 내비를 수동 재시작(첫 위치부터 종점) → 즉시 종료 루프 없음
+const rst = { ...INITIAL_TERMINUS_AUTO_STOP_STATE };
+const r1 = tStop(rst, 'down', true);
+const r2 = tStop(r1.state, 'down', true);
+check('10-5 종점에서 수동 재시작 → 첫 틱부터 isAtLastStop 이어도 발동 없음(무한 루프 방지)', r1.trigger === false && r2.trigger === false && r2.state.arrived === false && r2.state.sawNonTerminus === false, JSON.stringify(r2));
+// 종점을 벗어났다가 다시 도착하면 새 엣지로 1회 발동
+const away = tStop(r2.state, 'down', false);
+const back = tStop(away.state, 'down', true);
+check('10-5b 재시작 후 종점을 벗어났다 다시 도착하면 새 엣지로 1회 발동', away.trigger === false && away.state.sawNonTerminus === true && back.trigger === true, JSON.stringify(back.state));
+
+// 10-6 내비 중이 아니거나 위치가 없으면 상태를 바꾸지 않는다
+const idleState = tStop({ ...INITIAL_TERMINUS_AUTO_STOP_STATE }, 'down', true, { isNavigating: false });
+const noPosState = tStop({ ...INITIAL_TERMINUS_AUTO_STOP_STATE }, 'down', true, { hasPosition: false });
+check('10-6 내비 중 아님·위치 없음 → 판정 없음 · 상태 변화 없음', idleState.trigger === false && idleState.state.arrived === false && idleState.state.sawNonTerminus === false && noPosState.trigger === false && noPosState.state.sawNonTerminus === false);
+
+// 10-7 타이밍 상수·토스트 문구
+check('10-7 종점 종료 여유 2.5~4초 · speech tail < 여유 < 안전 타임아웃 · 토스트 문구',
+  TERMINUS_STOP_GRACE_MS >= 2500 && TERMINUS_STOP_GRACE_MS <= 4000 &&
+  TERMINUS_SPEECH_TAIL_MS > 0 && TERMINUS_SPEECH_TAIL_MS < TERMINUS_STOP_GRACE_MS &&
+  TERMINUS_SPEECH_SAFETY_MS > TERMINUS_STOP_GRACE_MS && TERMINUS_SPEECH_SAFETY_MS <= 10000 &&
+  TERMINUS_STOP_TOAST === '종점에 도착해 내비게이션을 종료했습니다.',
+  `${TERMINUS_STOP_GRACE_MS}/${TERMINUS_SPEECH_TAIL_MS}/${TERMINUS_SPEECH_SAFETY_MS} "${TERMINUS_STOP_TOAST}"`);
+
+// 10-8 9500번 외 다른 노선도 하행 종점이 실정차 정류장(자동 종료 판정은 노선 공통)
+const downTermini = ['9500번', '1000번', '1400번', '1500번'].map((rn) => {
+  const stops = ROUTES[rn].downStops;
+  const last = stops[stops.length - 1];
+  return { rn, name: last.name, ok: last.stops === true && last.kind === 'stop' };
+});
+check('10-8 전 노선 하행 종점이 실정차 정류장 → 9500번 외 노선도 같은 규칙으로 자동 종료',
+  downTermini.every((x) => x.ok), downTermini.map((x) => `${x.rn}:${x.name}`).join(' · '));
+
+// 10-9 RoutePage 연결: 하행 종점 엣지 감지 → 예약 → 음성 onend/안전 타임아웃/여유 뒤 stop()+clearSavedNav()+토스트
+const finishStart = pageSrc.indexOf('const finishTerminusAutoStop = () => {');
+const finishBlock = finishStart >= 0 ? pageSrc.slice(finishStart, finishStart + 700) : '';
+check('10-9 RoutePage: decideTerminusAutoStop 연결 + 자동 종료 실행(stop · clearSavedNav · Wake Lock 해제 · 종료 토스트)',
+  pageSrc.includes("from '../../lib/terminusAutoStop'") &&
+  pageSrc.includes('decideTerminusAutoStop({') &&
+  pageSrc.includes('scheduleTerminusStop(TERMINUS_STOP_GRACE_MS)') &&
+  pageSrc.includes('scheduleTerminusStop(TERMINUS_SPEECH_SAFETY_MS)') &&
+  pageSrc.includes('scheduleTerminusStop(TERMINUS_SPEECH_TAIL_MS)') &&
+  finishBlock.includes('stop();') && finishBlock.includes('clearSavedNav();') && finishBlock.includes('notify(TERMINUS_STOP_TOAST);') &&
+  pageSrc.includes('useNavWakeLock(navActive)'),
+  finishBlock.length > 0 ? 'ok' : 'finish block missing');
+
+// 10-10 RoutePage: 하행에서만 발동 · 상행 회차 자동 전환 유지 · 부평 상행 자동 전환 가드 · 내비 시작/방향 변경/수동 종료 때 초기화
+const downGuardIdx = pageSrc.indexOf("const autoStopArmed = direction === 'down' && terminusArmRef.current;");
+const bupGuardIdx = pageSrc.indexOf('if (terminusArmRef.current) return;');
+check('10-10 RoutePage: 하행에서만 종점 자동 종료 · 부평 자동 상행 전환 가드 · 시작/종료/방향 변경 때 예약 초기화',
+  downGuardIdx >= 0 && bupGuardIdx >= 0 &&
+  (pageSrc.match(/resetTerminusAutoStop\(\)/g) || []).length >= 6 &&
+  pageSrc.includes('decideTurnaroundAutoDirection({'),
+  `guard=${downGuardIdx >= 0} bup=${bupGuardIdx >= 0} resets=${(pageSrc.match(/resetTerminusAutoStop\(\)/g) || []).length}`);
+
+// 10-11 RoutePage: 종점 안내 speech onend 연결 (speakKorean 3번째 인자 콜백) + voice.ts onEnd 지원
+const voiceSrc = readFileSync(path.join(root, 'src/lib/voice.ts'), 'utf8');
+check('10-11 종점 안내 onend → tail 예약 연결 · voice.ts speakKorean onEnd 지원',
+  /speakKorean\(\s*arrivalText,\s*true,\s*autoStopArmed \? \(\) => scheduleTerminusStop\(TERMINUS_SPEECH_TAIL_MS\) : undefined,?\s*\)/.test(pageSrc) &&
+  voiceSrc.includes('export function speakKorean(text: string, interrupt = true, onEnd?: () => void): boolean') &&
+  voiceSrc.includes("utterance.addEventListener('end', fire)") &&
+  voiceSrc.includes("utterance.addEventListener('error', fire)"),
+  '');
+
+// 10-12 Wake Lock 훅: 내비 비활성(종료) 시 sentinel release
+const lockSrc = readFileSync(path.join(root, 'src/hooks/useNavWakeLock.ts'), 'utf8');
+check('10-12 useNavWakeLock: active=false(종료) 시 화면 잠금 해제 release() 호출',
+  lockSrc.includes('if (!active) return undefined;') && lockSrc.includes('current.release()') && pageSrc.includes("const navActive = progress.mode === 'gps';"));
 
 rmSync(tempDir, { recursive: true, force: true });
 

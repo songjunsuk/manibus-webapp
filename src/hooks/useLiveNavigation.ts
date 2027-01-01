@@ -106,7 +106,8 @@ const GPS_PERMISSION_RETRY_DELAY_MS = 8000;
  * - 가장 가까운 정류장·다음 정류장까지 직선 거리와 150m 이내 도착 여부를 계산만 한다.
  * - 내비 실행 중에는 도착 알림·진동·소리·브라우저 Notification 을 보내지 않는다.
  * - 터널·실내 등으로 위치 확인이 잠시 실패해도 내비를 자동 종료하지 않고
- *   오류 문구만 보여 준 뒤 다시 추적한다(종료는 사용자가 직접 누를 때만).
+ *   오류 문구만 보여 준 뒤 다시 추적한다(종료는 사용자가 직접 누르거나, 하행 종점 도착 안내가
+ *   끝난 뒤 RoutePage 의 종점 자동 종료가 `stop()` 을 부를 때만).
  */
 export function useLiveNavigation(stops: NavStop[], routePolyline?: number[][] | null) {
   const [mode, setMode] = useState<NavMode>('idle');

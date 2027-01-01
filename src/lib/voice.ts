@@ -408,14 +408,26 @@ export function saveVoiceEnabled(on: boolean): void {
 /**
  * 한국어 문장 하나를 읽는다.
  * interrupt=true 이면 진행 중·대기 중인 발화를 끊고 바로 읽는다.
+ * onEnd 를 주면 이 발화가 끝났을 때(또는 엔진 오류로 중단됐을 때) 한 번 호출한다 —
+ * 종점 안내 뒤 내비 자동 종료 같은 후속 동작용.
  * 지원하지 않는 환경이면 아무것도 하지 않고 false 를 돌려준다.
  */
-export function speakKorean(text: string, interrupt = true): boolean {
+export function speakKorean(text: string, interrupt = true, onEnd?: () => void): boolean {
   if (!isSpeechSupported()) return false;
   try {
     const synth = window.speechSynthesis;
     if (interrupt) synth.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    if (onEnd) {
+      let called = false;
+      const fire = () => {
+        if (called) return;
+        called = true;
+        onEnd();
+      };
+      utterance.addEventListener('end', fire);
+      utterance.addEventListener('error', fire);
+    }
     utterance.lang = 'ko-KR';
     // 버스 소음 속에서도 또렷하게 들리도록 볼륨은 최대치, 속도·음높이는 약간 또렷한 쪽으로
     utterance.volume = 1;
