@@ -29,7 +29,8 @@
     "test:driver-search": "node scripts/test-driver-search.mjs",
     "test:parse-dispatch": "node scripts/test-parse-dispatch.mjs",
     "test:seoul-incidents": "node scripts/test-seoul-incidents.mjs",
-    "test:hydrogen": "node scripts/test-hydrogen.mjs"
+    "test:hydrogen": "node scripts/test-hydrogen.mjs",
+    "test:ex-incidents": "node scripts/test-ex-incidents.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

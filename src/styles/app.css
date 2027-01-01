@@ -4043,6 +4043,11 @@ html[data-theme='dark'] .parse-changes {
 .seoul-banner:active {
   opacity: 0.75;
 }
+.seoul-banner.is-alert {
+  border-color: var(--red);
+  background: var(--red-bg);
+  color: var(--red);
+}
 .seoul-banner-text {
   flex: 1;
   min-width: 0;

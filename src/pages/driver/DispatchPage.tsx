@@ -40,6 +40,15 @@ import {
   incidentBannerText,
   type SeoulIncidentsSnapshot,
 } from '../../lib/seoulIncidentsClient';
+import {
+  EX_INCIDENTS_POLL_INTERVAL_MS,
+  exIncidentBannerText,
+  exIncidentChipSeverity,
+  exIncidentSummary,
+  fetchExIncidents,
+  filterExIncidentsForRoute,
+  type ExIncidentsSnapshot,
+} from '../../lib/exIncidents';
 import { ROUTES } from '../../data/routes';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 
@@ -70,6 +79,9 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
   const [seoulRouteLines, setSeoulRouteLines] = useState<Array<[number, number]>[]>([]);
   const [seoulBannerOpen, setSeoulBannerOpen] = useState(false);
+  // 고속도로 돌발(경인·수도권제1순환) — 실시간은 노선 경로 300m 이내, 공사는 지나는 구간만 (0건이면 숨김)
+  const [exIncidents, setExIncidents] = useState<ExIncidentsSnapshot | null>(null);
+  const [exBannerOpen, setExBannerOpen] = useState(false);
 
   // 서울 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
   useEffect(() => {
@@ -84,6 +96,30 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     const timer = window.setInterval(() => {
       void load();
     }, SEOUL_INCIDENTS_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // 고속도로 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const snap = await fetchExIncidents();
+      if (cancelled) return;
+      if (snap) setExIncidents(snap);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, EX_INCIDENTS_POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (!document.hidden) void load();
     };
@@ -164,6 +200,11 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const seoulIncidentList = useMemo(
     () => filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines).map((hit) => hit.incident),
     [seoulIncidents, seoulRouteLines],
+  );
+  // 고속도로 돌발 — 실시간(SMS)은 우리 노선 경로 300m 이내, 공사는 이 노선이 지나는 고속도로 구간만
+  const exIncidentList = useMemo(
+    () => filterExIncidentsForRoute(exIncidents?.items ?? [], myRoute, seoulRouteLines),
+    [exIncidents, myRoute, seoulRouteLines],
   );
   const myDates = useMemo(() => snapshot?.dispatch.myDates ?? [], [snapshot]);
   const autoDisplay = useMemo(() => resolveAutoDisplayDate(myDates, now), [myDates, now]);
@@ -360,6 +401,33 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
                       {formatIncidentEnd(incident.expectedEndAt, now)}
                     </span>
                   )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {exIncidentList.length > 0 && (
+        <div className="seoul-banner-wrap ex-banner-wrap">
+          <button
+            type="button"
+            className={`seoul-banner ex-banner is-${exIncidentChipSeverity(exIncidentList)}${exBannerOpen ? ' open' : ''}`}
+            aria-expanded={exBannerOpen}
+            aria-label={`고속도로 사고·공사 ${exIncidentList.length}건 ${exBannerOpen ? '접기' : '자세히 보기'}`}
+            onClick={() => setExBannerOpen((open) => !open)}
+          >
+            <span className="seoul-banner-text">{exIncidentBannerText(exIncidentList)}</span>
+            <span className="seoul-banner-caret" aria-hidden="true">
+              {exBannerOpen ? '▲' : '▼'}
+            </span>
+          </button>
+          {exBannerOpen && (
+            <ul className="seoul-incident-list seoul-banner-list">
+              {exIncidentList.map((incident) => (
+                <li key={incident.id} className="seoul-incident-item">
+                  <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
+                  <span className="seoul-incident-title">{exIncidentSummary(incident)}</span>
                 </li>
               ))}
             </ul>

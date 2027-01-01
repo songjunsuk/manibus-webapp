@@ -42,6 +42,15 @@ import {
   incidentChipText,
   type SeoulIncidentsSnapshot,
 } from '../../lib/seoulIncidentsClient';
+import {
+  EX_INCIDENTS_POLL_INTERVAL_MS,
+  exIncidentChipSeverity,
+  exIncidentChipText,
+  exIncidentSummary,
+  fetchExIncidents,
+  filterExIncidentsForRoute,
+  type ExIncidentsSnapshot,
+} from '../../lib/exIncidents';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import {
@@ -223,6 +232,9 @@ export function RoutePage() {
   // 서울시 실시간 돌발정보(TOPIS) — 현재 노선의 상·하행 경로 300m 이내만 걸러 배지로 표시
   const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
   const [seoulIncidentsOpen, setSeoulIncidentsOpen] = useState(false);
+  // 고속도로 돌발(경인·수도권제1순환) — 실시간은 현재 노선 경로 300m 이내, 공사는 지나는 구간만
+  const [exIncidents, setExIncidents] = useState<ExIncidentsSnapshot | null>(null);
+  const [exIncidentsOpen, setExIncidentsOpen] = useState(false);
   // 실시간 교통안전 신호등 잔여시간 배지 (중계 서버 /api/signals · 내비 실행 중에만)
   const [signalSnapshot, setSignalSnapshot] = useState<SignalSnapshot | null>(null);
   const speechSupported = isSpeechSupported();
@@ -369,6 +381,30 @@ export function RoutePage() {
     const timer = window.setInterval(() => {
       void load();
     }, SEOUL_INCIDENTS_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
+
+  // 고속도로 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배지를 숨긴다.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const snap = await fetchExIncidents();
+      if (cancelled) return;
+      if (snap) setExIncidents(snap);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, EX_INCIDENTS_POLL_INTERVAL_MS);
     const onVisibility = () => {
       if (!document.hidden) void load();
     };
@@ -677,6 +713,11 @@ export function RoutePage() {
         (hit) => hit.incident,
       ),
     [seoulIncidents, seoulRouteLines],
+  );
+  // 고속도로 돌발 배지 — 실시간(SMS)은 현재 노선 상·하행 경로 300m 이내, 공사는 이 노선이 지나는 구간만
+  const exIncidentList = useMemo(
+    () => filterExIncidentsForRoute(exIncidents?.items ?? [], route, seoulRouteLines),
+    [exIncidents, route, seoulRouteLines],
   );
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;
@@ -1423,6 +1464,32 @@ export function RoutePage() {
                         {formatIncidentEnd(incident.expectedEndAt, now)}
                       </span>
                     )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {exIncidentList.length > 0 && (
+          <div className="seoul-incidents ex-incidents">
+            <button
+              type="button"
+              className={`seoul-incident-chip ex-incident-chip is-${exIncidentChipSeverity(exIncidentList)}${exIncidentsOpen ? ' open' : ''}`}
+              aria-expanded={exIncidentsOpen}
+              onClick={() => setExIncidentsOpen((open) => !open)}
+            >
+              <span>{exIncidentChipText(exIncidentList.length)}</span>
+              <span className="seoul-incident-caret" aria-hidden="true">
+                {exIncidentsOpen ? '▲' : '▼'}
+              </span>
+            </button>
+            {exIncidentsOpen && (
+              <ul className="seoul-incident-list">
+                {exIncidentList.map((incident) => (
+                  <li key={incident.id} className="seoul-incident-item">
+                    <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
+                    <span className="seoul-incident-title">{exIncidentSummary(incident)}</span>
                   </li>
                 ))}
               </ul>
