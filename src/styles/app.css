@@ -4020,25 +4020,27 @@ html[data-theme='dark'] .parse-changes {
   margin-top: 8px;
 }
 
-/* 정류장 차선별 글자색 — 중앙차선 정류장: 파랑 / 일반(가변차선·미표시): 다크 모드 흰색·라이트 기본 진한 글자 */
+/* 정류장 차선별 글자색 — (중앙차선)만 파랑, 나머지(가변차선·미표시·인천 포함)는 기본 글자색
+ * 라이트: 중앙차선 #1d4ed8 / 일반 진한 기본 글자색 var(--text)(#111214) — 흰 배경에 흰 글씨 금지
+ * 다크:   중앙차선 #60a5fa / 일반 흰색 #f8fafc
+ * 목록(.stop-name) · 다음 정류장 카드(.nav-next-name) · 현재 줄(.nav-current-line) 공통 */
+.stop-name.stop-lane-normal,
+.nav-next-name.stop-lane-normal,
+.nav-current-line .stop-lane-normal {
+  color: var(--text);
+}
 .stop-name.stop-lane-center,
 .nav-next-name.stop-lane-center,
 .nav-current-line .stop-lane-center {
   color: #1d4ed8;
-}
-html[data-theme='dark'] .stop-name.stop-lane-center,
-html[data-theme='dark'] .nav-next-name.stop-lane-center,
-html[data-theme='dark'] .nav-current-line .stop-lane-center {
-  color: #60a5fa;
 }
 html[data-theme='dark'] .stop-name.stop-lane-normal,
 html[data-theme='dark'] .nav-next-name.stop-lane-normal,
 html[data-theme='dark'] .nav-current-line .stop-lane-normal {
   color: #f8fafc;
 }
-.nav-current-line .stop-lane-normal {
-  color: var(--text);
-}
-html[data-theme='dark'] .nav-current-line .stop-lane-normal {
-  color: #f8fafc;
+html[data-theme='dark'] .stop-name.stop-lane-center,
+html[data-theme='dark'] .nav-next-name.stop-lane-center,
+html[data-theme='dark'] .nav-current-line .stop-lane-center {
+  color: #60a5fa;
 }

@@ -73,6 +73,15 @@ export function getStopLane(route: string, stopId: string): StopLane | null {
   return STOP_LANES[route]?.[stopId] ?? null;
 }
 
+/**
+ * 정류장 이름 글자색 클래스 — `(중앙차선)`(center)만 파랑, 나머지(가변차선·미표시·인천 구간)는
+ * 기본 글자색(stop-lane-normal: 다크 모드 흰색 / 라이트 모드 진한 기본 글자).
+ * 목록·다음 정류장 카드·현재 줄 모두 이 함수로 클래스를 붙여 규칙을 한곳에서 관리한다.
+ */
+export function stopLaneClass(lane: StopLane | null | undefined): 'stop-lane-center' | 'stop-lane-normal' {
+  return lane === 'center' ? 'stop-lane-center' : 'stop-lane-normal';
+}
+
 export const STOP_LANE_LABEL: Record<StopLane, string> = {
   center: '중앙차선',
   curb: '가변차선',

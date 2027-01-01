@@ -72,7 +72,7 @@ import {
   type OncomingBus,
   type OncomingRouteGroup,
 } from '../../lib/oncoming';
-import { formatStopWithLane, getStopLane } from '../../data/stopLanes';
+import { formatStopWithLane, getStopLane, stopLaneClass } from '../../data/stopLanes';
 import { ROUTES } from '../../data/routes';
 import {
   activeTurnaroundTrip,
@@ -1067,11 +1067,9 @@ export function RoutePage() {
                       {progress.isAtLastStop ? '종점 도착' : '다음 정류장'}
                     </div>
                     <div
-                      className={`nav-next-name ${
-                        (progress.isAtLastStop ? currentStop : nextStop)?.lane === 'center'
-                          ? 'stop-lane-center'
-                          : 'stop-lane-normal'
-                      }`}
+                      className={`nav-next-name ${stopLaneClass(
+                        (progress.isAtLastStop ? currentStop : nextStop)?.lane,
+                      )}`}
                     >
                       {progress.isAtLastStop
                         ? stopLabel(currentStop) || '종점'
@@ -1086,7 +1084,7 @@ export function RoutePage() {
                 </div>
                 <div className="nav-current-line">
                   현재{' '}
-                  <span className={currentStop?.lane === 'center' ? 'stop-lane-center' : 'stop-lane-normal'}>
+                  <span className={stopLaneClass(currentStop?.lane)}>
                     {stopLabel(currentStop) || '-'}
                   </span>
                 </div>
@@ -1490,11 +1488,7 @@ export function RoutePage() {
                   <div className="stop-num">{stopNo}</div>
                 </div>
                 <div className="stop-main">
-                  <div
-                    className={`stop-name ${
-                      getStopLane(route, node.id) === 'center' ? 'stop-lane-center' : 'stop-lane-normal'
-                    }`}
-                  >
+                  <div className={`stop-name ${stopLaneClass(getStopLane(route, node.id))}`}>
                     {formatStopWithLane(node.name, getStopLane(route, node.id))}
                     {isNext && <span className="tag tag-neutral">다음</span>}
                     {busList.map((bus) => {

@@ -621,7 +621,7 @@ try {
     !/<span className="tag tag-red">현재<\/span>/.test(page) &&
       !/stop-link\$\{isCurrent \? ' current' : ''\}/.test(page) &&
       /nav-current-line">[\s\S]{0,220}stopLabel\(currentStop\)/.test(page) &&
-      /nav-current-line">[\s\S]{0,120}stop-lane-(?:center|normal)/.test(page),
+      /nav-current-line">[\s\S]{0,120}stopLaneClass\(currentStop\?\.lane\)/.test(page),
   );
   check(
     '5-2 웹앱 정류장 차량 배지: 로그인 기사 본인 차량(isOwnBus)에만 mine 클래스',

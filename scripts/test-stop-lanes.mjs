@@ -35,6 +35,7 @@ const mod = await import(pathToFileURL(outFile).href);
 const {
   STOP_LANES,
   getStopLane,
+  stopLaneClass,
   formatStopWithLane,
   stageAnnouncement,
   nextStopAnnouncement,
@@ -257,22 +258,43 @@ try {
     hookSrc.includes('decideCurrentStopIndex({') && hookSrc.includes('stopRouteDistances') && hookSrc.includes('passedLast') && hookSrc.includes('computeStopRouteDistances(stops, routePolyline ?? null)') && hookSrc.includes('lastStopIndexRef'));
 }
 
-// ── 7. 정류장 차선별 글자색 (중앙차선 파랑 / 일반 다크 흰색·라이트 기본) ──
+// ── 7. 정류장 차선별 글자색 (중앙차선만 파랑 / 나머지 인천·가변·미표시는 기본 글자색 · 주간·야간 공통) ──
 {
   const pageSrc = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
   const cssSrc = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
-  check('7-1 정류장 목록: 중앙차선=stop-lane-center · 그 외=stop-lane-normal 클래스',
-    /stop-name \$\{[\s\S]{0,120}getStopLane\(route, node\.id\) === 'center' \? 'stop-lane-center' : 'stop-lane-normal'/.test(pageSrc));
-  check('7-2 상단 내비 다음 정류장 카드: 다음 정류장 차선에 따라 stop-lane-center/normal',
-    /nav-next-name \$\{\s*\(progress\.isAtLastStop \? currentStop : nextStop\)\?\.lane === 'center'\s*\? 'stop-lane-center'\s*: 'stop-lane-normal'/.test(pageSrc));
-  check('7-3 상단 내비 현재 정류장 줄: 현재 정류장 이름을 span 으로 감싸 차선 클래스 적용',
-    /nav-current-line[\s\S]{0,120}currentStop\?\.lane === 'center' \? 'stop-lane-center' : 'stop-lane-normal'[\s\S]{0,80}stopLabel\(currentStop\)/.test(pageSrc));
-  check('7-4 CSS: 라이트 중앙차선 #1d4ed8 · 다크 중앙차선 #60a5fa (목록·다음 카드·현재 줄 공통)',
+  const lanesSrc = readFileSync(path.join(root, 'src/data/stopLanes.ts'), 'utf8');
+  check('7-1 정류장 목록: stopLaneClass(getStopLane(route, node.id)) 로 중앙차선=center · 그 외=normal 클래스',
+    /className=\{`stop-name \$\{stopLaneClass\(getStopLane\(route, node\.id\)\)\}`\}/.test(pageSrc));
+  check('7-2 상단 내비 다음 정류장 카드: stopLaneClass((progress.isAtLastStop ? currentStop : nextStop)?.lane)',
+    /nav-next-name \$\{stopLaneClass\(\s*\(progress\.isAtLastStop \? currentStop : nextStop\)\?\.lane,?\s*\)\}/.test(pageSrc));
+  check('7-3 상단 내비 현재 정류장 줄: stopLaneClass(currentStop?.lane) 로 감싼 span',
+    /<span className=\{stopLaneClass\(currentStop\?\.lane\)\}>\s*\{stopLabel\(currentStop\) \|\| '-\'\}\s*<\/span>/.test(pageSrc));
+  check('7-4 stopLaneClass: center 만 stop-lane-center, null(인천 포함)·curb·undefined 는 stop-lane-normal',
+    /function stopLaneClass\(lane: StopLane \| null \| undefined\)[^{]*\{\s*return lane === 'center' \? 'stop-lane-center' : 'stop-lane-normal';\s*\}/.test(lanesSrc) &&
+      stopLaneClass('center') === 'stop-lane-center' && stopLaneClass('curb') === 'stop-lane-normal' &&
+      stopLaneClass(null) === 'stop-lane-normal' && stopLaneClass(undefined) === 'stop-lane-normal');
+  check('7-5 CSS 라이트 중앙차선 #1d4ed8 · 다크 중앙차선 #60a5fa (목록·다음 카드·현재 줄 공통)',
     /\.stop-name\.stop-lane-center,\s*\.nav-next-name\.stop-lane-center,\s*\.nav-current-line \.stop-lane-center \{\s*color: #1d4ed8;/.test(cssSrc) &&
       /html\[data-theme='dark'\] \.stop-name\.stop-lane-center,\s*html\[data-theme='dark'\] \.nav-next-name\.stop-lane-center,\s*html\[data-theme='dark'\] \.nav-current-line \.stop-lane-center \{\s*color: #60a5fa;/.test(cssSrc));
-  check('7-5 CSS: 다크 일반 정류장 #f8fafc (가변차선·미표시 포함) · 라이트 일반은 기존 글자색 유지(흰색 강제 없음)',
-    /html\[data-theme='dark'\] \.stop-name\.stop-lane-normal,\s*html\[data-theme='dark'\] \.nav-next-name\.stop-lane-normal,\s*html\[data-theme='dark'\] \.nav-current-line \.stop-lane-normal \{\s*color: #f8fafc;/.test(cssSrc) &&
-      !/^\.stop-name\.stop-lane-normal \{/m.test(cssSrc) && /\.nav-current-line \.stop-lane-normal \{\s*color: var\(--text\);/.test(cssSrc));
+  check('7-6 CSS 라이트 일반(인천·가변차선·미표시)은 진한 기본 글자색 var(--text) — 목록·다음 카드·현재 줄 공통 (빨강·흰색 강제 없음)',
+    /\.stop-name\.stop-lane-normal,\s*\.nav-next-name\.stop-lane-normal,\s*\.nav-current-line \.stop-lane-normal \{\s*color: var\(--text\);/.test(cssSrc) &&
+      !/html\[data-theme=(?:'dark'|"dark")\] \.stop-name\.stop-lane-normal,\s*html\[data-theme=(?:'dark'|"dark")\] \.nav-next-name\.stop-lane-normal,\s*html\[data-theme=(?:'dark'|"dark")\] \.nav-current-line \.stop-lane-normal \{\s*color: var\(--text\)/.test(cssSrc));
+  check('7-7 CSS 다크 일반 정류장 #f8fafc (가변차선·미표시·인천 포함) — 목록·다음 카드·현재 줄 공통',
+    /html\[data-theme='dark'\] \.stop-name\.stop-lane-normal,\s*html\[data-theme='dark'\] \.nav-next-name\.stop-lane-normal,\s*html\[data-theme='dark'\] \.nav-current-line \.stop-lane-normal \{\s*color: #f8fafc;/.test(cssSrc));
+  check('7-8 라이트(비다크) 규칙에는 흰색(#f8fafc/#fff/#ffffff) stop-lane-normal 강제 없음 — 흰 배경에 흰 글씨 금지',
+    !/(?<!html\[data-theme='dark'\] )\.(?:stop-name|nav-next-name|nav-current-line[^,{]*) \.?stop-lane-(?:normal|center)[^{]*\{\s*color: (?:#f8fafc|#fff(?:fff)?);/.test(cssSrc.replace(/\n\s*/g, ' ')) ||
+      (cssSrc.match(/(?:^|\n)(?![^\n]*data-theme='dark')[^\n]*stop-lane-normal[^\n]*\{[^}]*color:\s*(?:#f8fafc|#fff(?:fff)?)/g) || []).length === 0);
+  const centerIds = realStops9500.filter((s) => stopLaneClass(getStopLane('9500번', s.id)) === 'stop-lane-center').map((s) => s.id).sort();
+  const normalIds = realStops9500.filter((s) => stopLaneClass(getStopLane('9500번', s.id)) === 'stop-lane-normal').map((s) => s.id);
+  check('7-9 파랑(중앙차선) 클래스는 서울 중앙차로 12곳뿐 — 인천 22곳(미표시)은 모두 흰색/기본 글자색(normal)',
+    centerIds.length === 12 && expectedIncheon.every((id) => stopLaneClass(getStopLane('9500번', id)) === 'stop-lane-normal') &&
+      expectedUnshownEast.every((id) => stopLaneClass(getStopLane('9500번', id)) === 'stop-lane-normal') &&
+      normalIds.length === 32,
+    `center=${centerIds.length} normal=${normalIds.length}`);
+  // 라이트/다크 실제 계산값: --text 는 라이트 #111214(진한 글자)·다크 #f4f5f7 이고 다크 일반은 #f8fafc 로 덮는다
+  check('7-10 테마 변수: 라이트 --text #111214 (흰색 아님) · 다크 --text #f4f5f7, 다크 일반 규칙 #f8fafc 가 뒤에서 덮음',
+    /:root \{[\s\S]*?--text: #111214;/.test(cssSrc) && /html\[data-theme='dark'\] \{[\s\S]*?--text: #f4f5f7;/.test(cssSrc) &&
+      cssSrc.indexOf('color: #f8fafc;') > cssSrc.indexOf('color: var(--text);\n}\n.stop-name.stop-lane-center'));
 }
 
 rmSync(tempDir, { recursive: true, force: true });
