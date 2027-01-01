@@ -43,6 +43,7 @@ const {
   collectRouteTrips,
   collectActiveBuses,
   stageForDistance,
+  stageForTurnDistance,
   stageAnnouncement,
   cleanVoiceName,
   SEED_DISPATCH,
@@ -219,7 +220,7 @@ check(
   `${onNonStop.length}대 ` + onNonStop.map((b) => `${b.car}:${b.direction}:node${b.nodeIndex}:${(b.direction === 'up' ? up9500 : down9500)[b.nodeIndex].name}`).join(' | '),
 );
 check(
-  '5-5 음성 2단계 거리 구간: 300m(180~380m) → 잠시 후(≤120m), 500m 없음, 밖은 null',
+  '5-5 음성 2단계 거리 구간: 단속카메라 300m(180~380m) → 잠시 후(≤120m) / 회전·갈림길 500m(300m 초과~650m) → 잠시 후(≤300m)',
   stageForDistance(380) === '300' &&
     stageForDistance(300) === '300' &&
     stageForDistance(180) === '300' &&
@@ -229,10 +230,15 @@ check(
     stageForDistance(121) === null &&
     stageForDistance(500) === null &&
     stageForDistance(550) === null &&
-    stageForDistance(1100, true) === '1km' &&
-    stageForDistance(550, true) === '1km' &&
-    stageForDistance(180, true) === 'soon',
-  [380, 300, 180, 179, 120, 121, 500, 550].map((d) => `${d}:${stageForDistance(d)}`).join(' '),
+    stageForTurnDistance(650) === '500' &&
+    stageForTurnDistance(500) === '500' &&
+    stageForTurnDistance(301) === '500' &&
+    stageForTurnDistance(300) === 'soon' &&
+    stageForTurnDistance(120) === 'soon' &&
+    stageForTurnDistance(0) === 'soon' &&
+    stageForTurnDistance(651) === null &&
+    stageForTurnDistance(1100) === null,
+  `cam ${[380, 300, 180, 179, 120, 121, 500].map((d) => `${d}:${stageForDistance(d)}`).join(' ')} | turn ${[650, 500, 301, 300, 120, 0, 651, 1100].map((d) => `${d}:${stageForTurnDistance(d)}`).join(' ')}`,
 );
 const allLines = [
   stageAnnouncement('계산역', 'stop', '300'),

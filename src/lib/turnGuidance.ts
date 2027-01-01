@@ -1,7 +1,8 @@
 import {
-  FORK_ANNOUNCE_MAX_M,
+  TURN_500_MAX_M,
   STAGE_300_MAX_M,
   stageForDistance,
+  stageForTurnDistance,
   stagePrefix,
   type VoiceStage,
 } from './voice';
@@ -9,7 +10,8 @@ import {
 /**
  * 사전 생성 턴바이턴(Valhalla·OSM) · 고정식 단속카메라(경찰청 표준데이터) 음성 안내 계산.
  * - 정적 JSON(public/routes-nav, public/cameras)을 읽어 2단계 문구를 만든다:
- *   갈림길·IC·분기점·진출입 램프 1km → 잠시 후 / 일반 회전·단속카메라 300m → 잠시 후.
+ *   회전·갈림길·IC·분기점·진출입 램프 500m → 잠시 후(300m 이내) — 정류장과 같은 2단계 /
+ *   단속카메라 300m 전 → 잠시 후.
  * - 화면/알림 없이 음성 문구와 다음 안내 카드용 데이터만 계산한다(순수 함수).
  */
 
@@ -155,7 +157,7 @@ const FORK_MANEUVER_TYPES = new Set([18, 19, 20, 21, 23, 24]);
 const FORK_INSTRUCTION_RE = /방면|출구|분기점|진출|JC|IC(?!\s*(?:사거리|교차로))|램프/;
 
 /**
- * 갈림길(fork/ramp) 판별 — 갈림길·IC·분기점·진출입 램프는 1km(550~1,100m) → 잠시 후(≤180m) 2단계로 안내한다.
+ * 갈림길(fork/ramp) 판별 — 갈림길·IC·분기점·진출입 램프는 일반 회전과 같이 500m(≤650m) → 잠시 후(≤300m) 2단계로 안내한다.
  * - type 18·19·20·21(램프·진출), 23·24(계속·분기)
  * - 또는 instruction 에 방면·출구·분기점·진출·JC·IC·램프 포함
  */
@@ -236,7 +238,7 @@ const FORK_VERB_RE = /출구|진출|진입|계속|따라\s*진행|분기점|램�
 /**
  * 갈림길 안내문을 짧은 명사구로 다듬는다.
  * - 예) "올림픽대로/김포공항 방면 88 출구로 진출" →
- *   1km: "올림픽대로 김포공항 방면 88 출구" · 잠시 후: "올림픽대로 88 출구"
+ *   500m: "올림픽대로 김포공항 방면 88 출구" · 잠시 후: "올림픽대로 88 출구"
  */
 function forkShortPhrase(m: NavManeuver, soon: boolean): string {
   const ins = normalizeInstruction(m);
@@ -286,14 +288,14 @@ function forkShortPhrase(m: NavManeuver, soon: boolean): string {
 
 /**
  * 갈림길·IC·분기점·진출입 램프 2단계 멘트.
- * "1킬로미터 후, 서울 김포공항 방면 왼쪽 도로입니다." / "잠시 후, 김포 방면 오른쪽 출구입니다."
+ * "500미터 후, 서울 김포공항 방면 왼쪽 도로입니다." / "잠시 후, 서울 김포공항 방면 왼쪽 도로입니다."
  */
 export function forkVoiceText(m: NavManeuver, stage: VoiceStage): string {
   const soon = stage === 'soon';
   return `${stagePrefix(stage)}, ${forkShortPhrase(m, soon)}입니다.`;
 }
 
-/** 일반 회전 2단계 멘트: "300미터 후, 강남대로 우회전입니다." / "잠시 후, 우회전입니다." */
+/** 일반 회전 2단계 멘트: "500미터 후, 강남대로 우회전입니다." / "잠시 후, 강남대로 우회전입니다." */
 export function maneuverVoiceText(m: NavManeuver, stage: VoiceStage): string {
   if (isForkManeuver(m)) return forkVoiceText(m, stage);
   const base = maneuverBase(m);
@@ -430,9 +432,9 @@ export function collectGuidanceTriggers(params: {
       if (!isVoiceManeuver(m)) return;
       const fork = isForkManeuver(m);
       const delta = m.distanceM - progressM;
-      // 갈림길·IC·분기점·진출입 램프는 1km 전(최대 1,100m)부터, 일반 회전은 300m 전(최대 380m)부터
-      if (delta < -25 || delta > (fork ? FORK_ANNOUNCE_MAX_M : STAGE_300_MAX_M)) return;
-      const stage = stageForDistance(Math.max(0, delta), fork);
+      // 회전·갈림길·진출입 램프 모두 500m 전(최대 650m)부터: 500미터 후 → 잠시 후(300m 이내)
+      if (delta < -25 || delta > TURN_500_MAX_M) return;
+      const stage = stageForTurnDistance(Math.max(0, delta));
       if (!stage) return;
       const key = `turn:${index}:${m.distanceM}:${stage}`;
       if (announced.has(key)) return;

@@ -927,7 +927,7 @@ export function RoutePage() {
   useEffect(() => () => cancelSpeech(), []);
 
   // ===== 실시간 내비 음성 안내 (2단계 거리 · 6초 쿨다운) =====
-  // - 갈림길 1km → 잠시 후 / 일반 회전·정류장·단속카메라 300m → 잠시 후, 각 단계당 1회.
+  // - 회전·갈림길·정류장 500m → 잠시 후(300m 이내) / 단속카메라 300m 전 → 잠시 후, 각 단계당 1회.
   // - 미정차·경유 구간은 안내하지 않는다 (planStopVoice 가 실정차 정류장만 계산).
   // - 직전 발화 후 6초 동안은 같은 우선순위 이하 안내를 건너뛰고(지연하지 않음),
   //   카메라·갈림길 '잠시 후' 같은 안전 직결 고우선순위만 통과한다.
@@ -963,7 +963,7 @@ export function RoutePage() {
       return;
     }
 
-    // 2) 2단계 거리 안내 — 실정차 정류장만 (300m → 잠시 후).
+    // 2) 2단계 거리 안내 — 실정차 정류장만 (500m → 잠시 후).
     //    미정차·경유 구간(isPassThrough)은 planStopVoice 가 걸러 어떤 음성도 내지 않는다.
     const stopPlan = planStopVoice(voiceStops, { position, anchorActual }, log);
 

@@ -3,9 +3,9 @@
  * - 팝업·토스트·브라우저 Notification·진동·도착 배너는 쓰지 않고 음성만 재생한다.
  * - window.speechSynthesis 를 지원하지 않는 환경에서는 오류 없이 조용히 건너뛴다.
  * - 거리 안내는 2단계만 쓴다:
- *   · 갈림길·IC·분기점·진출입 램프: 1km(550~1,100m) → 잠시 후(≤180m)
- *   · 일반 회전·단속카메라: 300m(180~380m) → 잠시 후(≤120m)
+ *   · 회전·갈림길·IC·분기점·진출입 램프: 500m(≤650m) → 잠시 후(≤300m) — 정류장과 같은 2단계
  *   · 정류장(실정차만): 500m(≤650m) → 잠시 후(300m 이내) + 다음 실정차 정류장 안내
+ *   · 단속카메라: 300m 전(180~380m) → 잠시 후(≤120m)
  * - 직전 발화 후 6초(MIN_VOICE_GAP_MS) 동안은 같은 우선순위 이하 안내를 건너뛰고(지연하지 않음),
  *   카메라·갈림길 '잠시 후' 같은 안전 직결 고우선순위 안내만 통과시킨다.
  */
@@ -17,19 +17,18 @@ const VOICE_STORAGE_KEY = 'manibus.navVoice';
 
 export type VoiceStage = '1km' | '500' | '300' | 'soon';
 
-/** 갈림길·IC·분기점·진출입 램프 1km 전 안내 구간 (m) */
-export const FORK_ANNOUNCE_MIN_M = 550;
-export const FORK_ANNOUNCE_MAX_M = 1100;
-/** 갈림길 '잠시 후' 안내 상한 거리 (m) */
-export const FORK_SOON_MAX_M = 180;
+/** 회전·갈림길 500m 전 안내 상한 거리 (m) — 정류장과 같은 '500' 단계 */
+export const TURN_500_MAX_M = 650;
+/** 회전·갈림길 '잠시 후' 안내 상한 거리 (m) — 300m 이내("300미터" 없이 '잠시 후') */
+export const TURN_SOON_MAX_M = 300;
 /** 정류장 500m 전 안내 시작 거리 (m) — 이 거리 이하이면 '500' 단계 */
 export const STOP_500_MAX_M = 650;
 /** 정류장 '잠시 후' 안내 거리 (m) — 300m 이내 */
 export const STOP_SOON_MAX_M = 300;
-/** 일반 회전·단속카메라 300m 전 안내 구간 (m) */
+/** 단속카메라 300m 전 안내 구간 (m) */
 export const STAGE_300_MIN_M = 180;
 export const STAGE_300_MAX_M = 380;
-/** 일반 회전·정류장·단속카메라 '잠시 후' 안내 상한 거리 (m) */
+/** 단속카메라 '잠시 후' 안내 상한 거리 (m) */
 export const SOON_MAX_M = 120;
 
 /** 직전 발화 후 최소 음성 간격 (ms) */
@@ -52,20 +51,28 @@ export function stopLaneWord(lane: StopLane | null | undefined): string | null {
 }
 
 /**
- * 거리 구간 (m) — 일반 회전·단속카메라(및 fork=false 기본) 2단계.
- * - fork=true(갈림길·IC·분기점·진출입 램프): 550m <= d <= 1,100m → '1km', d <= 180m → 'soon'
- * - 일반 회전·단속카메라: 180m <= d <= 380m → '300', d <= 120m → 'soon'
- * 그 밖의 거리(1km 전 이전, 1km와 300m 사이, 300m와 잠시 후 사이)는 null.
+ * 단속카메라 거리 구간 (m) — 2단계.
+ * - d <= 120m → 'soon' ("잠시 후")
+ * - 180m <= d <= 380m → '300' ("300미터 전")
+ * 그 밖의 거리는 null. (회전·갈림길은 stageForTurnDistance 를 쓴다.)
  */
-export function stageForDistance(distanceM: number, fork = false): VoiceStage | null {
+export function stageForDistance(distanceM: number): VoiceStage | null {
   if (!Number.isFinite(distanceM) || distanceM < 0) return null;
-  if (fork) {
-    if (distanceM <= FORK_SOON_MAX_M) return 'soon';
-    if (distanceM >= FORK_ANNOUNCE_MIN_M && distanceM <= FORK_ANNOUNCE_MAX_M) return '1km';
-    return null;
-  }
   if (distanceM <= SOON_MAX_M) return 'soon';
   if (distanceM >= STAGE_300_MIN_M && distanceM <= STAGE_300_MAX_M) return '300';
+  return null;
+}
+
+/**
+ * 회전·갈림길 거리 구간 (m) — 정류장과 같은 2단계.
+ * - d <= 300m → 'soon' ("잠시 후" — "300미터"라고 말하지 않는다)
+ * - 300m < d <= 650m → '500' ("500미터 후")
+ * 그 밖은 null.
+ */
+export function stageForTurnDistance(distanceM: number): VoiceStage | null {
+  if (!Number.isFinite(distanceM) || distanceM < 0) return null;
+  if (distanceM <= TURN_SOON_MAX_M) return 'soon';
+  if (distanceM <= TURN_500_MAX_M) return '500';
   return null;
 }
 
@@ -73,7 +80,7 @@ export function stageForDistance(distanceM: number, fork = false): VoiceStage | 
  * 정류장 전용 거리 구간 (m).
  * - d <= 300m → 'soon' ("잠시 후")
  * - 300m < d <= 650m → '500' ("500미터 후")
- * - 그 밖은 null. (회전·갈림길·단속카메라는 기존 stageForDistance 를 그대로 쓴다.)
+ * - 그 밖은 null. (단속카메라는 stageForDistance, 회전·갈림길은 stageForTurnDistance 를 쓴다.)
  */
 export function stageForStopDistance(distanceM: number): VoiceStage | null {
   if (!Number.isFinite(distanceM) || distanceM < 0) return null;
@@ -83,7 +90,7 @@ export function stageForStopDistance(distanceM: number): VoiceStage | null {
 }
 
 /**
- * 거리 단계별 앞말 — "1킬로미터 후" / "500미터 후" / "300미터 후" / "잠시 후".
+ * 거리 단계별 앞말 — "500미터 후" / "300미터 후" / "잠시 후" (과거 '1km' 문구 호환 유지).
  * - "N미터 후"는 거리 먼저 → 목적지 뒤 + 존댓말: "500미터 후, 계산역입니다."
  * - "N미터 전"은 목적지 먼저 → 거리 뒤 + 존댓말: "계산역, 300미터 전입니다."
  */
@@ -96,8 +103,8 @@ export function stagePrefix(stage: VoiceStage): string {
 
 /**
  * 2단계 안내 멘트.
- * - 실정차 정류장: "300미터 후, 논현역 중앙차선입니다." / "잠시 후, 논현역 중앙차선입니다."
- *   차로가 확인되지 않은 정류장은 "300미터 후, 계산역입니다." / "잠시 후, 계산역입니다."
+ * - 실정차 정류장: "500미터 후, 논현역 중앙차선입니다." / "잠시 후, 논현역 중앙차선입니다."
+ *   차로가 확인되지 않은 정류장은 "500미터 후, 계산역입니다." / "잠시 후, 계산역입니다."
  * - "N미터 후"는 거리 먼저 → 목적지 뒤, "N미터 전"은 목적지 먼저 → 거리 뒤로 어순을 맞추고
  *   모든 안내 끝에 자연스러운 존댓말(~입니다. / ~하세요.)을 붙인다.
  * - 미정차·경유 지점용 waypoint 문구는 과거 문자열 호환용으로만 남겨 둔다.
@@ -280,7 +287,7 @@ export function voicePriority(kind: VoiceKind, stage?: VoiceStage | null): numbe
   if (kind === 'fork' && stage === 'soon') return VOICE_PRIORITY_SAFETY;
   if (kind === 'arrival') return VOICE_PRIORITY_SAFETY;
   if (kind === 'stop' || kind === 'oncoming') return VOICE_PRIORITY_NORMAL;
-  // 일반 회전(300m·잠시 후), 갈림길 1km
+  // 일반 회전·갈림길 500m(와 회전 잠시 후)
   return VOICE_PRIORITY_HIGH;
 }
 
