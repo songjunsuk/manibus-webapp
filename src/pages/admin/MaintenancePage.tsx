@@ -35,8 +35,13 @@ function formatDirectDate(key: string): string {
 
 export function MaintenancePage() {
   const { snapshot } = useApp();
+  // 관리자 정비 탭에는 진행 중인 건만 보여 준다. '완료' 행은 기사 화면 알림·이력에서 계속 쓰므로 DB에는 그대로 둔다.
+  const activeMaintenance = useMemo(
+    () => (snapshot?.maintenance ?? []).filter((m) => m.status !== '완료'),
+    [snapshot?.maintenance],
+  );
   // 정비 요청 목록이 끝없이 쌓이지 않게 앞 5건 + 더보기/접기
-  const maintShow = useShowMore(snapshot?.maintenance.length ?? 0);
+  const maintShow = useShowMore(activeMaintenance.length);
 
   if (!snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
@@ -46,12 +51,12 @@ export function MaintenancePage() {
     <>
       <DirectSwapCard />
 
-      {snapshot.maintenance.length === 0 ? (
+      {activeMaintenance.length === 0 ? (
         <section className="card">
-          <p className="empty-msg">접수된 정비 요청이 없어요.</p>
+          <p className="empty-msg">진행 중인 정비 요청이 없어요.</p>
         </section>
       ) : (
-        snapshot.maintenance.slice(0, maintShow.shown).map((item) => <MaintAdminCard key={item.id} item={item} />)
+        activeMaintenance.slice(0, maintShow.shown).map((item) => <MaintAdminCard key={item.id} item={item} />)
       )}
       <ShowMoreButton
         open={maintShow.open}
