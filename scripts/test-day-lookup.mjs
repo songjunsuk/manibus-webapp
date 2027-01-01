@@ -117,12 +117,26 @@ const dateOnly = searchDispatchHistory(SEED_DISPATCH, '송준석', { dateKey: '2
 check('2-15 날짜 선택 + 검색어 → 그 날짜에서만', dateOnly.length > 0 && dateOnly.every((row) => row.dateKey === '2027-01-01' && row.driver === '송준석'), `hits=${dateOnly.length}`);
 check('2-16 검색어 없으면 빈 결과', searchDispatchHistory(SEED_DISPATCH, '').length === 0);
 
+// 기간(시작일~종료일) 안에서만 찾기 — 검색어가 있어도·없어도 기간 밖은 제외
+const rangeSong = searchDispatchHistory(SEED_DISPATCH, '송준석', { dateFrom: '2027-01-01', dateTo: '2027-01-02' });
+check('2-17 기간 검색: 송준석 · 1/1~1/2 → 그 기간 안의 송준석만', rangeSong.length >= 2 && rangeSong.every((row) => row.driver === '송준석' && row.dateKey >= '2027-01-01' && row.dateKey <= '2027-01-02'), `hits=${rangeSong.length} ${[...new Set(rangeSong.map((r) => r.dateKey))].join(',')}`);
+const rangeDec = searchDispatchHistory(SEED_DISPATCH, '송준석', { dateFrom: '2026-12-29', dateTo: '2026-12-31' });
+check('2-18 기간 검색: 12/29~12/31 → 1월 이력 제외', rangeDec.length > 0 && rangeDec.every((row) => row.dateKey >= '2026-12-29' && row.dateKey <= '2026-12-31') && !rangeDec.some((row) => row.dateKey.startsWith('2027-')), `hits=${rangeDec.length}`);
+const rangeAll = searchDispatchHistory(SEED_DISPATCH, '', { dateFrom: '2027-01-01', dateTo: '2027-01-01' });
+check('2-19 검색어 없이 기간만 → 그 기간 전체 기록', rangeAll.length > 0 && rangeAll.every((row) => row.dateKey === '2027-01-01') && rangeAll.some((row) => row.shift === '휴무'), `hits=${rangeAll.length}`);
+check('2-20 범위 밖이면 0건 · 기간 없이 빈 검색어는 기존대로 0건', searchDispatchHistory(SEED_DISPATCH, '송준석', { dateFrom: '2026-12-01', dateTo: '2026-12-20' }).length === 0 && searchDispatchHistory(SEED_DISPATCH, '', {}).length === 0);
+const noDateRow = songHits.find((row) => row.dateKey === '2027-01-01');
+check('2-21 날짜 머리글용 showDate:false → 날짜 라벨 생략', noDateRow && !formatHistoryRow(noDateRow, { showDate: false }).includes('1/1(금)') && formatHistoryRow(noDateRow, { showDate: false }).startsWith('9500번'), formatHistoryRow(noDateRow, { showDate: false }));
+
 // ── 3. 화면 정리 정적 확인 (날짜 쌓임 제거 · 심플 UI) ───────
 const adminPage = readFileSync(path.join(root, 'src/pages/admin/DispatchAdminPage.tsx'), 'utf8');
 check('3-1 관리자: 날짜 칩 dates.map 제거', !/\{dates\.map\(/.test(adminPage));
-check('3-2 관리자: 날짜 선택 date 칸 1개 (4칸 칩 제거 · 기본 당일)', adminPage.includes('type="date"') && !adminPage.includes('dayChips') && !adminPage.includes('어제') && !adminPage.includes('모레') && adminPage.includes('todayKey()'));
+check('3-2 관리자: 날짜 영역은 시작일·종료일 두 칸 (4칸 칩 제거 · 기본 둘 다 오늘)', (adminPage.match(/type="date"/g) ?? []).length >= 2 && adminPage.includes('aria-label="시작일"') && adminPage.includes('aria-label="종료일"') && !adminPage.includes('dayChips') && !adminPage.includes('어제') && !adminPage.includes('모레') && adminPage.includes('todayKey()') && adminPage.includes('date-range-sep'));
 check('3-3 관리자: 빈 날짜 안내 "해당 날짜 배차표가 없어요."', adminPage.includes('해당 날짜 배차표가 없어요.'));
-check('3-4 관리자: 검색어 입력 시 전체 날짜 이력 목록 (토글 제거)', !adminPage.includes('전체 날짜에서 검색') && adminPage.includes('<DispatchHistoryList') && adminPage.includes('searchAllActive'));
+check('3-4 관리자: 검색은 선택 기간 안에서만 (전체 날짜 검색 제거) · 기간 여러 날은 날짜별 목록', !adminPage.includes('전체 날짜에서 검색') && !adminPage.includes('searchAllActive') && !adminPage.includes('dateTouched') && adminPage.includes('searchDispatchHistory(snapshot.dispatch, trimmedQuery, {') && adminPage.includes('dateFrom: rangeFrom') && adminPage.includes('dateTo: rangeTo') && adminPage.includes('<DispatchHistoryList rows={rows} showDate={false} />') && adminPage.includes('groupHistoryByDate'));
+check('3-4b 관리자: 하루(시작일=종료일)는 노선별 오전|오후 1장 DispatchBoard, 여러 날은 날짜별 목록', adminPage.includes('const isSingleDay = rangeFrom === rangeTo;') && /isSingleDay \? \([\s\S]{0,400}<DispatchBoard/.test(adminPage) && /<div className="history-range">[\s\S]{0,400}history-date-head/.test(adminPage));
+const boardCss = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
+check('3-4c 노선별 오전|오후 나란히 1장 + 좁은 화면 가로 스크롤(overflow-x:auto·min-width)', /\.rb-shifts \{[\s\S]{0,300}grid-template-columns: repeat\(2, minmax\(\d+px, 1fr\)\)[\s\S]{0,200}overflow-x: auto/.test(boardCss) && /\.rb-shifts \{[\s\S]{0,300}minmax\(300px/.test(boardCss));
 check('3-5 관리자: 목록 더보기/접기 (공지·개인공지·수정배차표)', adminPage.includes('useShowMore') && readFileSync(path.join(root, 'src/components/PersonalNoticeAdminCard.tsx'), 'utf8').includes('ShowMoreButton'));
 
 const driverPage = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');

@@ -312,6 +312,55 @@ export const NAVER_MAP_MOBILE_SEARCH_BASE = 'https://m.map.naver.com/search';
 /** 모바일 버스 노선 페이지에서 지도를 펼쳐 전체 노선을 한 화면에 보여주는 해시 */
 export const NAVER_MAP_MOBILE_ROUTE_MAP_HASH = '#mapExtend';
 
+/* ─────────────────────────────────────────────────────────────
+ * 안드로이드 네이버지도 앱 직행 (intent:// · scheme=nmap)
+ * - 2026-12-24 빌드 m.map.naver.com 모바일웹 번들에서 확인한 네이버 공식 앱 열기 형식:
+ *   `intent://bus?appname=…&bus_id={busID}#Intent;scheme=nmap;action=android.intent.action.VIEW;`
+ *   `category=android.intent.category.BROWSABLE;package=com.nhn.android.nmap;end`
+ *   (ncloud URL Scheme 문서: nmap://actionPath?parameter=value&appname=…, 모바일 웹은 intent:// 사용,
+ *    앱 미설치 시 자동 스토어 이동)
+ * - 버스 노선 액션은 `bus_id` 만 사용하며, 지도 펼침(mapExtend 등) 파라미터는 번들·공식 문서에 없다.
+ *   그래서 앱 직행은 노선 화면까지만 보장한다.
+ * - `S.browser_fallback_url` 에 모바일 웹 주소(m.map.naver.com/bus/lane?busID=…)를 넣어
+ *   앱이 없는 기기에서는 자동으로 모바일 웹이 열리게 한다.
+ ───────────────────────────────────────────────────────────── */
+
+export const NAVER_MAP_APP_ANDROID_PACKAGE = 'com.nhn.android.nmap';
+/** URL Scheme 을 쓰는 주체 식별값 — 공식 문서상 모바일 웹은 웹 페이지 URL */
+export const NAVER_MAP_APP_NAME = 'https://songjunsuk.github.io/manibus-webapp/';
+
+/** 안드로이드 기기인가(UA 기준 · ua 를 넘기면 그 문자열만으로 판별) */
+export function isAndroidMapUserAgent(ua?: string | null): boolean {
+  const value = String(ua ?? (typeof navigator !== 'undefined' ? navigator.userAgent : ''));
+  return /Android/i.test(value);
+}
+
+/** 안드로이드 `intent://actionPath?…` URL 을 만든다(앱 없으면 fallbackUrl 로 자동 이동) */
+export function buildNaverAndroidAppIntent(
+  actionPath: string,
+  params: Record<string, string>,
+  fallbackUrl: string,
+): string {
+  const query = Object.entries(params)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
+    .join('&');
+  return (
+    `intent://${actionPath}${query ? `?${query}` : ''}#Intent;scheme=nmap;` +
+    'action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;' +
+    `package=${NAVER_MAP_APP_ANDROID_PACKAGE};` +
+    `S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};end`
+  );
+}
+
+/** 네이버지도 앱 버스 노선 액션(intent://bus?…&bus_id=…) — 앱 없으면 fallbackUrl */
+export function buildNaverBusAppIntent(busId: string, fallbackUrl: string): string {
+  return buildNaverAndroidAppIntent(
+    'bus',
+    { appname: NAVER_MAP_APP_NAME, bus_id: busId },
+    fallbackUrl,
+  );
+}
+
 export function normalizeRouteLabel(route: RouteName | string): string {
   return route.endsWith('번') ? route : `${route}번`;
 }
@@ -379,13 +428,20 @@ export function isMobileMapUserAgent(ua?: string | null): boolean {
  * - PC 에서는 `map.naver.com/p/bus/bus-route/-/bus-route/…`
  * - `opts.mobile` 로 기기 판별을 덮어쓸 수 있다(테스트용).
  */
-export function buildNaverRouteUrl(route: RouteName | string, opts: { mobile?: boolean } = {}): string {
+export function buildNaverRouteUrl(
+  route: RouteName | string,
+  opts: { mobile?: boolean; android?: boolean } = {},
+): string {
   const label = normalizeRouteLabel(route);
   const data = (ROUTES as Record<string, RouteData | undefined>)[label];
   const mobile = opts.mobile ?? isMobileMapUserAgent();
   if (data?.naverBusId) {
     const id = encodeURIComponent(data.naverBusId);
-    return mobile ? `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${id}` : `${NAVER_MAP_PC_ROUTE_BASE}/${id}`;
+    if (!mobile) return `${NAVER_MAP_PC_ROUTE_BASE}/${id}`;
+    const webUrl = `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${id}`;
+    const android = opts.android ?? isAndroidMapUserAgent();
+    // 안드로이드는 네이버지도 앱 노선 화면으로 바로 연다(앱 없으면 모바일 웹 폴백)
+    return android ? buildNaverBusAppIntent(data.naverBusId, webUrl) : webUrl;
   }
   const query = encodeURIComponent(`${label}버스`);
   return mobile ? `${NAVER_MAP_MOBILE_SEARCH_BASE}?query=${query}` : `https://map.naver.com/p/search/${query}`;
@@ -504,7 +560,7 @@ export function naverRouteMapZoom(
  */
 export function buildNaverRouteCctvUrl(
   route: RouteName | string,
-  opts: { mobile?: boolean; viewportWidth?: number; viewportHeight?: number } = {},
+  opts: { mobile?: boolean; android?: boolean; viewportWidth?: number; viewportHeight?: number } = {},
 ): string | null {
   const label = normalizeRouteLabel(route);
   const data = (ROUTES as Record<string, RouteData | undefined>)[label];
@@ -512,7 +568,11 @@ export function buildNaverRouteCctvUrl(
   const mobile = opts.mobile ?? isMobileMapUserAgent();
   if (mobile) {
     if (!data.naverBusId) return null;
-    return `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${encodeURIComponent(data.naverBusId)}${NAVER_MAP_MOBILE_ROUTE_MAP_HASH}`;
+    const id = encodeURIComponent(data.naverBusId);
+    const webUrl = `${NAVER_MAP_MOBILE_ROUTE_BASE}?busID=${id}${NAVER_MAP_MOBILE_ROUTE_MAP_HASH}`;
+    const android = opts.android ?? isAndroidMapUserAgent();
+    // 안드로이드도 노선표 버튼과 똑같이 네이버지도 앱으로 바로 연다(앱 없으면 지도 펼침 모바일 웹 폴백)
+    return android ? buildNaverBusAppIntent(data.naverBusId, webUrl) : webUrl;
   }
   const bounds = getNaverRouteBounds(label);
   if (!bounds) return null;

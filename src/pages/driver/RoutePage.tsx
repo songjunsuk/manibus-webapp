@@ -33,6 +33,15 @@ import {
   type SignalPosition,
   type SignalSnapshot,
 } from '../../lib/signalClient';
+import {
+  SEOUL_INCIDENTS_POLL_INTERVAL_MS,
+  fetchSeoulIncidents,
+  filterIncidentsNearRoute,
+  formatIncidentEnd,
+  incidentChipSeverity,
+  incidentChipText,
+  type SeoulIncidentsSnapshot,
+} from '../../lib/seoulIncidentsClient';
 import { formatClockMinutes, toDateKey } from '../../lib/date';
 import { estimateMinutes, formatDistance } from '../../lib/geo';
 import {
@@ -196,6 +205,9 @@ export function RoutePage() {
   // 실시간 BIS(GPS) 중계 서버 — 주소가 설정된 경우에만 20초 주기로 폴링한다(미설정·오류 시 시간표 추정 폴백)
   const [bisRelayUrl, setBisRelayUrl] = useState<string>(() => getBisRelayUrl());
   const [liveSnapshot, setLiveSnapshot] = useState<LiveBusSnapshot | null>(null);
+  // 서울시 실시간 돌발정보(TOPIS) — 노선 경로 600m 이내만 걸러 배지로 표시
+  const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
+  const [seoulIncidentsOpen, setSeoulIncidentsOpen] = useState(false);
   // 실시간 교통안전 신호등 잔여시간 배지 (중계 서버 /api/signals · 내비 실행 중에만)
   const [signalSnapshot, setSignalSnapshot] = useState<SignalSnapshot | null>(null);
   const speechSupported = isSpeechSupported();
@@ -280,6 +292,30 @@ export function RoutePage() {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [route, bisRelayUrl]);
+
+  // 서울 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배지를 숨긴다.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const snap = await fetchSeoulIncidents();
+      if (cancelled) return;
+      if (snap) setSeoulIncidents(snap);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, SEOUL_INCIDENTS_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   const data = ROUTES[route];
   const orderedNodes: RouteStop[] = direction === 'up' ? data.upStops : data.downStops;
@@ -523,12 +559,27 @@ export function RoutePage() {
   // 클릭 시점에 다시 계산한 주소가 href 와 다르면 그 주소로 새 탭을 연다.
   const openNaverLink = (e: ReactMouseEvent<HTMLAnchorElement>, freshUrl: string | null) => {
     if (!freshUrl) return;
+    // 안드로이드 네이버지도 앱 직행(intent://) — 새 탭 대신 현재 창에서 실행해 앱으로 넘긴다.
+    if (freshUrl.startsWith('intent://')) {
+      e.preventDefault();
+      window.location.href = freshUrl;
+      return;
+    }
     if (e.currentTarget.href !== freshUrl) {
       e.preventDefault();
       window.open(freshUrl, '_blank', 'noopener,noreferrer');
     }
   };
   const naverRouteUrl = buildNaverRouteUrl(route);
+  // 현재 노선·방향 경로 폴리라인 600m 이내 서울 돌발만 (0건이면 배지 숨김)
+  const seoulIncidentHits = useMemo(
+    () =>
+      filterIncidentsNearRoute(
+        seoulIncidents?.incidents ?? [],
+        (navRoute?.polyline ?? []) as Array<[number, number]>,
+      ),
+    [seoulIncidents, navRoute],
+  );
 
   const isNavigating = progress.mode !== 'idle' && progress.position !== null;
   const currentStop =
@@ -1136,6 +1187,37 @@ export function RoutePage() {
             {virtualCount > 0 ? ` · 가상 ${virtualCount}` : ''})
           </span>
         </div>
+
+        {seoulIncidentHits.length > 0 && (
+          <div className="seoul-incidents">
+            <button
+              type="button"
+              className={`seoul-incident-chip is-${incidentChipSeverity(seoulIncidentHits)}${seoulIncidentsOpen ? ' open' : ''}`}
+              aria-expanded={seoulIncidentsOpen}
+              onClick={() => setSeoulIncidentsOpen((open) => !open)}
+            >
+              <span>{incidentChipText(seoulIncidentHits.length)}</span>
+              <span className="seoul-incident-caret" aria-hidden="true">
+                {seoulIncidentsOpen ? '▲' : '▼'}
+              </span>
+            </button>
+            {seoulIncidentsOpen && (
+              <ul className="seoul-incident-list">
+                {seoulIncidentHits.map(({ incident }) => (
+                  <li key={incident.id} className="seoul-incident-item">
+                    <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
+                    <span className="seoul-incident-title">{incident.title}</span>
+                    {incident.expectedEndAt && (
+                      <span className="seoul-incident-end">
+                        {formatIncidentEnd(incident.expectedEndAt, now)}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {cctvUrl && (
           <div className="cctv-row">

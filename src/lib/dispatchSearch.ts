@@ -215,23 +215,35 @@ export function collectHistoryRows(dispatch: DispatchData | null | undefined): D
 export interface DispatchSearchOptions {
   /** 이 날짜에만 한정 (날짜 칩/달력으로 고른 날 + 검색어 조합) */
   dateKey?: string;
+  /** 시작일(YYYY-MM-DD, 포함) — 검색어가 없으면 이 범위의 전체 배차 기록 */
+  dateFrom?: string;
+  /** 종료일(YYYY-MM-DD, 포함) */
+  dateTo?: string;
   /** 이 노선에만 한정 (노선 칩 + 검색어 조합 · 'SP' 같은 값 제외) */
   route?: string;
 }
 
-/** 검색어(이름·차량·순번·날짜)에 맞는 배차 이력을 최신순으로 */
+/**
+ * 검색어(이름·차량·순번·날짜)에 맞는 배차 이력을 최신순으로.
+ * - `dateFrom`/`dateTo` 를 주면 그 기간 안의 기록만 돌려준다.
+ * - 검색어가 비어 있어도 기간(dateFrom/dateTo)이 있으면 그 기간의 전체 기록을 돌려준다.
+ * - 검색어도 기간도 없으면 빈 결과.
+ */
 export function searchDispatchHistory(
   dispatch: DispatchData | null | undefined,
   query: string,
   options?: DispatchSearchOptions,
 ): DispatchHistoryRow[] {
   const parsed = parseDispatchQuery(query);
-  if (parsed.isEmpty) return [];
+  const hasRange = Boolean(options?.dateFrom || options?.dateTo);
+  if (parsed.isEmpty && !hasRange) return [];
   const rows = collectHistoryRows(dispatch);
   return rows
     .filter((row) => (options?.dateKey ? row.dateKey === options.dateKey : true))
+    .filter((row) => (options?.dateFrom ? row.dateKey >= options.dateFrom : true))
+    .filter((row) => (options?.dateTo ? row.dateKey <= options.dateTo : true))
     .filter((row) => (options?.route ? row.route === options.route : true))
-    .filter((row) => rowMatchesParsed(row, parsed))
+    .filter((row) => (parsed.isEmpty ? true : rowMatchesParsed(row, parsed)))
     .sort((a, b) => {
       const byDate = b.dateKey.localeCompare(a.dateKey);
       if (byDate !== 0) return byDate;
@@ -244,15 +256,16 @@ export function searchDispatchHistory(
 }
 
 /** 이력 한 줄 표시: '1/4(월) · 9500번 · 오후 순번 09 · 4559호 · 송준석' (휴무면 '1/2(토) · 9500번 · 휴무 · 송준석') */
-export function formatHistoryRow(row: DispatchHistoryRow): string {
+export function formatHistoryRow(row: DispatchHistoryRow, opts: { showDate?: boolean } = {}): string {
   const dateLabel = `${shortLabel(row.dateKey)}(${dateKeyToDow(row.dateKey)})`;
+  const showDate = opts.showDate !== false;
   if (row.shift === '휴무' || row.shift === '대기') {
-    return `${dateLabel} · ${row.route} · ${row.shift} · ${row.driver}`;
+    return `${showDate ? `${dateLabel} · ` : ''}${row.route} · ${row.shift} · ${row.driver}`;
   }
   const orderPart = row.order && row.order !== '-' ? ` 순번 ${row.order}` : '';
   const carPart = row.car && row.car !== '-' ? row.car : '';
   return [
-    dateLabel,
+    ...(showDate ? [dateLabel] : []),
     row.route,
     `${row.shift}${orderPart}`.trim(),
     carPart,

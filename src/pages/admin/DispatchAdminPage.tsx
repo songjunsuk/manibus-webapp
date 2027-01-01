@@ -16,6 +16,23 @@ import {
   type RemovedRowItem,
 } from '../../lib/dispatchDay';
 import { ROUTE_NAMES, type AmendedDispatch, type DayRowInput } from '../../types';
+import type { DispatchHistoryRow } from '../../lib/dispatchSearch';
+
+/** 기간 검색 결과를 날짜별로 묶는다 (최신 날짜 먼저 — searchDispatchHistory 정렬 순서 유지) */
+function groupHistoryByDate(rows: DispatchHistoryRow[]): Array<[string, DispatchHistoryRow[]]> {
+  const groups: Array<[string, DispatchHistoryRow[]]> = [];
+  const index = new Map<string, number>();
+  rows.forEach((row) => {
+    const at = index.get(row.dateKey);
+    if (at === undefined) {
+      index.set(row.dateKey, groups.length);
+      groups.push([row.dateKey, [row]]);
+    } else {
+      groups[at][1].push(row);
+    }
+  });
+  return groups;
+}
 
 interface ParsePreview {
   date: string;
@@ -28,14 +45,16 @@ interface ParsePreview {
 
 /**
  * 관리자 · 배차 탭
- * - 전 노선 배차 현황(날짜 선택 1개 + 통합 검색)
+ * - 전 노선 배차 현황(시작일~종료일 기간 + 통합 검색)
+ *   · 하루만 선택(시작일 = 종료일): 노선별 1장 카드 안에 오전 | 오후를 나란히
+ *   · 여러 날 기간(시작일 < 종료일): 기간 안의 기록을 날짜별 목록으로
  * - 수정 배차표 이미지 업로드·목록
  */
 export function DispatchAdminPage() {
   const { profile, snapshot, store, refresh, notify } = useApp();
-  // 배차 현황 날짜: 날짜 선택 칸 1개 (기본 = 당일)
-  const [selectedDate, setSelectedDate] = useState<string>(() => todayKey());
-  const [dateTouched, setDateTouched] = useState(false);
+  // 배차 현황 기간: 시작일 · 종료일 두 칸 (기본 = 둘 다 오늘 → 하루만 보기)
+  const [startDate, setStartDate] = useState<string>(() => todayKey());
+  const [endDate, setEndDate] = useState<string>(() => todayKey());
   const [query, setQuery] = useState('');
 
   // 수정 배차표 이미지 업로드
@@ -59,12 +78,11 @@ export function DispatchAdminPage() {
   // 목록이 끝없이 쌓이지 않게 앞 5건만 보여 주고 '더보기/접기'
   const amendedShow = useShowMore(snapshot?.amendedDispatches.length ?? 0);
 
-  const pickDate = (key: string) => {
-    if (!key) return;
-    setDateTouched(true);
-    setSelectedDate(key);
-  };
-
+  // 시작일 > 종료일이 되면 자동으로 자리를 바꾸고, 종료일을 지우면 시작일 하루만 본다.
+  const rawFrom = startDate || todayKey();
+  const rawTo = endDate || rawFrom;
+  const rangeFrom = rawFrom <= rawTo ? rawFrom : rawTo;
+  const rangeTo = rawFrom <= rawTo ? rawTo : rawFrom;
   if (!snapshot) {
     return <p className="empty-msg">불러오는 중…</p>;
   }
@@ -256,15 +274,19 @@ export function DispatchAdminPage() {
     snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
       ? snapshot.dispatch.routeOrder
       : [...ROUTE_NAMES];
-  const dayBoard = selectedDate
-    ? snapshot.dispatch.dates?.find((d) => d.key === selectedDate)
-    : undefined;
+  const isSingleDay = rangeFrom === rangeTo;
+  const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === rangeFrom);
   const matchedRows = countMatchedRows(dayBoard, routeOrder, '전체', query);
   const previewGroups = preview && preview.date === sheetDate ? groupPreviewItems(preview.items) : [];
-  // 검색어를 입력하면 즉시 필터링 — 날짜를 직접 고르기 전에는 전체 날짜 이력에서 찾는다.
   const trimmedQuery = query.trim();
-  const searchAllActive = trimmedQuery !== '' && !dateTouched;
-  const historyHits = searchAllActive ? searchDispatchHistory(snapshot.dispatch, trimmedQuery) : [];
+  // 검색어는 언제나 선택한 기간(시작일~종료일) 안에서만 찾는다. 기간이 여러 날이면 날짜별 목록으로.
+  const rangeHits = isSingleDay
+    ? []
+    : searchDispatchHistory(snapshot.dispatch, trimmedQuery, {
+        dateFrom: rangeFrom,
+        dateTo: rangeTo,
+      });
+  const rangeGroups = groupHistoryByDate(rangeHits);
 
   return (
     <>
@@ -273,14 +295,28 @@ export function DispatchAdminPage() {
           <h2>전 노선 배차 현황</h2>
         </div>
 
-        <div className="form-row">
+        <div className="form-row date-range-row">
           <input
-            id="admin-dispatch-date"
+            id="admin-dispatch-date-from"
             className="field date-pick-input"
             type="date"
-            aria-label="배차 날짜 선택"
-            value={selectedDate}
-            onChange={(event) => pickDate(event.target.value)}
+            aria-label="시작일"
+            value={startDate}
+            max={endDate || undefined}
+            onChange={(event) => {
+              const value = event.target.value;
+              if (value) setStartDate(value);
+            }}
+          />
+          <span className="date-range-sep" aria-hidden="true">~</span>
+          <input
+            id="admin-dispatch-date-to"
+            className="field date-pick-input"
+            type="date"
+            aria-label="종료일"
+            value={endDate}
+            min={startDate || undefined}
+            onChange={(event) => setEndDate(event.target.value)}
           />
         </div>
 
@@ -296,20 +332,38 @@ export function DispatchAdminPage() {
           />
         </div>
 
-        {searchAllActive ? (
-          <DispatchHistoryList rows={historyHits} />
-        ) : !dayBoard ? (
-          <p className="empty-msg">해당 날짜 배차표가 없어요.</p>
-        ) : matchedRows === 0 && trimmedQuery !== '' ? (
-          <p className="empty-msg">검색 결과가 없어요.</p>
+        {isSingleDay ? (
+          !dayBoard ? (
+            <p className="empty-msg">해당 날짜 배차표가 없어요.</p>
+          ) : matchedRows === 0 && trimmedQuery !== '' ? (
+            <p className="empty-msg">검색 결과가 없어요.</p>
+          ) : (
+            <DispatchBoard
+              day={dayBoard}
+              routeOrder={routeOrder}
+              routeFilter="전체"
+              query={query}
+              highlightName={profile?.name}
+            />
+          )
+        ) : rangeHits.length === 0 ? (
+          <p className="empty-msg">
+            {trimmedQuery !== '' ? '검색 결과가 없어요.' : '해당 기간 배차 기록이 없어요.'}
+          </p>
         ) : (
-          <DispatchBoard
-            day={dayBoard}
-            routeOrder={routeOrder}
-            routeFilter="전체"
-            query={query}
-            highlightName={profile?.name}
-          />
+          <div className="history-range">
+            {rangeGroups.map(([dateKey, rows]) => (
+              <div className="history-date-group" key={dateKey}>
+                <div className="history-date-head">
+                  <span>
+                    {shortLabel(dateKey)}({dateKeyToDow(dateKey)})
+                  </span>
+                  <span className="history-date-count">{rows.length}건</span>
+                </div>
+                <DispatchHistoryList rows={rows} showDate={false} />
+              </div>
+            ))}
+          </div>
         )}
       </section>
 
