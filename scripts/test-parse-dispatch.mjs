@@ -252,7 +252,7 @@ check('9-7 Edge Function: JSON 스키마·빈 결과 가드', fnSrc.includes('re
 check('9-8 supabaseStore: invoke·replaceDispatchDay 구현', storeSrc.includes("invoke('parse-dispatch-image'") && storeSrc.includes('replaceDispatchDay') && storeSrc.includes("from('dispatches').delete().eq('service_date'"));
 const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 check('9-9 기사 홈 다가오는 마감 일정 칸 삭제', !dispatchPageSrc.includes('다가오는 마감 일정'));
-check('9-10 서비스워커 캐시 v29', swSrc.includes("manibus-shell-v29"));
+check('9-10 서비스워커 캐시 v30', swSrc.includes("manibus-shell-v30"));
 
 const maintSrc = readFileSync(path.join(root, 'src/pages/admin/MaintenancePage.tsx'), 'utf8');
 check('9-17 관리자 정비 탭: 상단 소개 카드 제거·직접 대차 등록 유지', !maintSrc.includes('차량 정비 · 대차 관리') && maintSrc.includes('<DirectSwapCard />'));

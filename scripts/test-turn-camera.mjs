@@ -524,6 +524,33 @@ try {
     isuVoice[0] === '1킬로미터 후, 현충원 방면 직진입니다.' && isuVoice[1] === '잠시 후, 현충원 방면 직진입니다.', isuVoice.join(' / '));
   const mStraightSign = { lat: 0, lon: 0, distanceM: 5000, type: 20, instruction: '현충원 방면 직진', streetName: '88 / 올림픽대로', exitNumber: null, exitName: null };
   check('9-3 이정표식 "OO 방면 직진" 문구 지원 — 기본 문구·음성 모두', maneuverBase(mStraightSign) === '현충원 방면 직진' && maneuverVoiceText(mStraightSign, 'soon') === '잠시 후, 현충원 방면 직진입니다.', maneuverBase(mStraightSign));
+  // 63빌딩 아래 램프 → 올림픽대로 합류: 램프 곡선 좌표가 폴리라인에 반영됐는지
+  const downPoly = downJson.polyline;
+  const distM = (a, b) => { const R = 6371000; const t = Math.PI / 180; const h = Math.sin(((b[0] - a[0]) * t) / 2) ** 2 + Math.cos(a[0] * t) * Math.cos(b[0] * t) * Math.sin(((b[1] - a[1]) * t) / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); };
+  const cum = [0]; for (let i = 0; i < downPoly.length - 1; i++) cum.push(cum[i] + distM(downPoly[i], downPoly[i + 1]));
+  const rampPt = [37.517103, 126.941083]; // 63빌딩 아래 램프(여의상류IC) 정점
+  let bi = 0; let bd = Infinity; downPoly.forEach((p, i) => { const d = distM(p, rampPt); if (d < bd) { bd = d; bi = i; } });
+  check('9-4 [실경로] 9500-down 폴리라인: 이수(현충원 직진) 뒤 63빌딩 아래 램프(37.5171,126.9411)를 따라 올림픽대로 합류',
+    bd <= 3 && cum[bi] > 12000 && cum[bi] < 13500, `nearest=${bd.toFixed(1)}m @ ${Math.round(cum[bi])}m`);
+  // 램프 구간(12~14km)에 직선 끊김(>200m) 없음
+  let maxGap = 0; for (let i = 0; i < downPoly.length - 1; i++) { if (cum[i] >= 11800 && cum[i] < 13280) maxGap = Math.max(maxGap, distM(downPoly[i], downPoly[i + 1])); }
+  check('9-5 9500-down 램프 구간 폴리라인 촘촘함(합류 전까지 최대 점 간격 ≤130m) · 전체 길이 = distanceM', maxGap <= 130 && Math.abs(cum[cum.length - 1] - downJson.distanceM) <= 1, `maxGap=${maxGap.toFixed(0)}m len=${Math.round(cum[cum.length - 1])} json=${downJson.distanceM}`);
+  const mergeM = downJson.maneuvers.find((m) => m.instruction === '올림픽대로 합류');
+  check('9-6 올림픽대로 합류 매뉴버: 램프 끝(≈13.28km) · 음성 "300미터 후, 올림픽대로 합류입니다."',
+    Boolean(mergeM) && mergeM.type === 25 && mergeM.distanceM > cum[bi] && mergeM.distanceM - cum[bi] < 600 && mergeM.distanceM < 14000 && maneuverVoiceText(mergeM, '300') === '300미터 후, 올림픽대로 합류입니다.', mergeM ? `${mergeM.distanceM}m ${maneuverVoiceText(mergeM, '300')}` : 'missing');
+  // 단속카메라: 바뀐 폴리라인 기준 거리 재계산 일치 · 기존 가양대교 구간단속 보존
+  const downCams = JSON.parse(readFileSync(path.join(root, 'public/cameras/9500-down.json'), 'utf8')).cameras;
+  const snapDist = (lat, lon) => { let best = Infinity; let bc = 0; for (let i = 0; i < downPoly.length - 1; i++) { const a = downPoly[i]; const b = downPoly[i + 1]; const ml = ((a[0] + b[0]) / 2) * Math.PI / 180; const vx = (lo0, la0, lo1, la1) => [(lo1 - lo0) * 111320 * Math.cos(ml), (la1 - la0) * 110574]; const [abx, aby] = vx(a[1], a[0], b[1], b[0]); const [acx, acy] = vx(a[1], a[0], lon, lat); const l2 = abx * abx + aby * aby; const t = l2 === 0 ? 0 : Math.max(0, Math.min(1, (abx * acx + aby * acy) / l2)); const d = Math.hypot(acx - abx * t, acy - aby * t); if (d < best) { best = d; bc = cum[i] + Math.hypot(abx, aby) * t; } } return { dist: bc, offset: best }; };
+  const camMismatch = downCams.filter((c) => Math.abs(snapDist(c.lat, c.lon).dist - c.distanceM) > 2 || snapDist(c.lat, c.lon).offset > 60);
+  const sortedCams = [...downCams].every((c, i) => i === 0 || c.distanceM > downCams[i - 1].distanceM);
+  const secs = downCams.filter((c) => c.type === 'section');
+  check('9-7 단속카메라 6개 모두 새 폴리라인 기준 거리 일치(±2m) · 순서 오름차순 · 속도카메라(한강철교 전 11.93km) 유지',
+    downCams.length === 6 && camMismatch.length === 0 && sortedCams && downCams.some((c) => c.type === 'speed' && c.speedLimit === 80 && Math.abs(c.distanceM - 11934) <= 20 && /한강철교/.test(c.location)),
+    camMismatch.map((c) => `${c.location}:${c.distanceM}→${Math.round(snapDist(c.lat, c.lon).dist)}`).join(' | ') || downCams.map((c) => `${c.type}:${c.distanceM}`).join(' '));
+  check('9-8 가양대교 구간단속 보존: 한강공원양화지구 → 궁산근린공원 (5.094km·80) · 거리 재계산(≈18.97km → ≈24.07km)',
+    secs.length === 2 && secs.every((c) => c.sectionLengthM === 5.094 && c.speedLimit === 80) &&
+      secs.some((c) => c.sectionPos === 'start' && Math.abs(c.distanceM - 18966) <= 10) && secs.some((c) => c.sectionPos === 'end' && Math.abs(c.distanceM - 24072) <= 10),
+    secs.map((c) => `${c.sectionPos}:${c.distanceM}`).join(' '));
 } catch (e) {
   check('9-0 9500-down.json 검사', false, String(e));
 }
