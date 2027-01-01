@@ -188,6 +188,35 @@ check('4-3 헤더: 노선·이름 두 줄(brand-sub-two) 분리', appShell.inclu
 const loginPage = readFileSync(path.join(root, 'src/pages/LoginPage.tsx'), 'utf8');
 check('4-4 로그인 화면: 비밀번호 변경 안내 문구 제거', !loginPage.includes('비밀번호를 변경하세요') && !loginPage.includes('내 정보에서'));
 
+// ── 5. '날짜로 내 배차 조회' 칸 또렷하게 — 주간·야간 진한 글자·테두리·달력 아이콘 ─────
+const lookupLabelCss = boardCss.match(/\.day-lookup-label \{[\s\S]*?\}/)?.[0] ?? '';
+const lookupInputCss = boardCss.match(/(?:^|\n)\.day-lookup-input \{[\s\S]*?\}/)?.[0] ?? '';
+const lookupDarkCss = boardCss.match(/html\[data-theme='dark'\] \.day-lookup-input \{[\s\S]*?\}/)?.[0] ?? '';
+check(
+  '5-1 라벨: 진한 글자(var(--text) · 14px · 800) — 연한 --quiet 제거',
+  lookupLabelCss.includes('color: var(--text)') && lookupLabelCss.includes('font-size: 14px') && lookupLabelCss.includes('font-weight: 800') && !lookupLabelCss.includes('--quiet'),
+  lookupLabelCss.replace(/\s+/g, ' ').trim(),
+);
+check(
+  '5-2 날짜 입력칸(주간): 진한 글자·굵기 800 + 뚜렷한 1.5px 테두리 + 흰 배경 + color-scheme: light',
+  lookupInputCss.includes('color: var(--text)') && lookupInputCss.includes('font-weight: 800') && /border: 1\.5px solid #/.test(lookupInputCss) && lookupInputCss.includes('background: #ffffff') && lookupInputCss.includes('color-scheme: light') && !lookupInputCss.includes('--quiet'),
+  lookupInputCss.replace(/\s+/g, ' ').trim(),
+);
+check(
+  '5-3 날짜 입력칸(야간): 밝은 글자 · 밝은 테두리 · 다크 배경 · color-scheme: dark(달력 아이콘도 밝게)',
+  lookupDarkCss.includes('color: var(--text)') && /border-color: #[c-f]/i.test(lookupDarkCss) && /background: #[12]/.test(lookupDarkCss) && lookupDarkCss.includes('color-scheme: dark'),
+  lookupDarkCss.replace(/\s+/g, ' ').trim(),
+);
+check(
+  '5-4 달력 아이콘·날짜 글자 선명(opacity: 1 · datetime-edit 글자색 var(--text))',
+  /\.day-lookup-input::-webkit-calendar-picker-indicator \{[^}]*opacity: 1/.test(boardCss) &&
+    /\.day-lookup-input::-webkit-datetime-edit,\s*\n\s*\.day-lookup-input::-webkit-datetime-edit-fields-wrapper[\s\S]{0,400}color: var\(--text\)[\s\S]{0,80}opacity: 1/.test(boardCss),
+);
+check(
+  '5-5 지우기 버튼: 진한 글자 + 1.5px 테두리',
+  /\.day-lookup-row \.btn-sm \{[\s\S]*?border: 1\.5px solid var\(--quiet\)[\s\S]*?color: var\(--text\)/.test(boardCss),
+);
+
 rmSync(tempDir, { recursive: true, force: true });
 
 results.forEach((line) => console.log(line));
