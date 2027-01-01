@@ -1,13 +1,18 @@
 // ============================================================
-// 마니버스 배차 · 출발 10분 전 Web Push 발송 (Supabase Edge Function)
+// 마니버스 배차 · 출발 전 Web Push 발송 (Supabase Edge Function)
+//
+// - push_subscriptions.lead_minutes_list (예: {10,5}) 우선, 없으면 lead_minutes 사용
+// - dispatches.trips 의 모든 회차 문자열(예: "1회차 07:05~09:20")에서 HH:MM 출발 시각을 모두 뽑고
+//   (없으면 first_start), 각 출발 시각 × 각 lead 분 전이 [now, now+70초) 창에 들어오면 발송
+// - 태그: dispatch-alarm-{dispatchId}-{startTime}-{lead} → 10분 전·5분 전 알림이 서로 덮어쓰지 않음
 //
 // 배포:
 //   supabase functions deploy dispatch-alarm --no-verify-jwt
 //   supabase secrets set VAPID_PUBLIC_KEY=... VAPID_PRIVATE_KEY=... VAPID_SUBJECT=mailto:dispatch@manibus.example
 // 스케줄:
-//   `supabase/cron.sql` 의 pg_cron + pg_net 으로 매분 호출
+//   pg_cron + pg_net 으로 매분 호출 (`manibus-dispatch-alarm`)
 //
-// 이 파일은 Deno(Supabase Edge Runtime)에서 실행되는 참고 구현이며,
+// 이 파일은 Deno(Supabase Edge Runtime)에서 실행되는 구현이며,
 // 로컬 Vite 앱 빌드(tsc)에는 포함되지 않습니다.
 // ============================================================
 
@@ -59,6 +64,7 @@ interface DispatchRow {
   driver_name: string;
   car: string | null;
   first_start: string | null;
+  trips: unknown;
 }
 
 interface SubRow {
@@ -68,6 +74,88 @@ interface SubRow {
   p256dh: string;
   auth: string;
   lead_minutes: number;
+  lead_minutes_list: number[] | null;
+}
+
+const MIN_LEAD = 1;
+const MAX_LEAD = 120;
+
+/** 유효한 알람 시점(양의 정수, 1~120분) 배열인지 */
+function validLeadList(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<number>();
+  for (const value of raw) {
+    const n = typeof value === 'number' ? value : Number(value);
+    if (!Number.isInteger(n) || n < MIN_LEAD || n > MAX_LEAD) continue;
+    seen.add(n);
+  }
+  return Array.from(seen).sort((a, b) => b - a);
+}
+
+/**
+ * 이 구독에 울릴 알람 시점(분 전) 목록.
+ * - lead_minutes_list 가 유효한 양의 정수 배열이면 그것을 우선 사용한다.
+ * - 없으면 기존 lead_minutes 하나를 사용한다 ([lead_minutes]).
+ * - v39 프론트엔드 호환: 칩을 바꾸면 대표값 lead_minutes(10 또는 5)만 갱신하고
+ *   lead_minutes_list 는 아직 쓰지 않는다. 그래서 목록이 단일 값 [10] 인데
+ *   lead_minutes 가 5 로 바뀌어 있으면(5분만 선택) 낡은 목록이므로 lead_minutes 를 따른다.
+ */
+function resolveLeads(sub: SubRow): number[] {
+  const list = validLeadList(sub.lead_minutes_list);
+  const legacy =
+    typeof sub.lead_minutes === 'number' &&
+    Number.isInteger(sub.lead_minutes) &&
+    sub.lead_minutes >= MIN_LEAD &&
+    sub.lead_minutes <= MAX_LEAD
+      ? sub.lead_minutes
+      : 10;
+  if (list.length > 0) {
+    if (list.length === 1 && !list.includes(legacy)) return [legacy];
+    return list;
+  }
+  return [legacy];
+}
+
+/** 'HH:MM' 문자열 하나를 { h, m } 로 (유효하지 않으면 null) */
+function parseHm(text: string): { h: number; m: number } | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  if (h > 30 || m > 59) return null;
+  return { h, m };
+}
+
+/**
+ * 배차 행의 출발 시각들 ('HH:MM').
+ * trips 의 각 회차 문자열에서 나오는 HH:MM 을 모두 모으고(예: "1회차 07:05~09:20" → 07:05, 09:20),
+ * 하나도 없으면 first_start 를 쓴다.
+ */
+function extractStartTimes(d: DispatchRow): string[] {
+  const found = new Set<string>();
+  const trips = Array.isArray(d.trips) ? d.trips : [];
+  for (const value of trips) {
+    const text = String(value ?? '');
+    const regex = /(\d{1,2}):(\d{2})/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      const hm = parseHm(`${match[1]}:${match[2]}`);
+      if (!hm) continue;
+      found.add(`${String(hm.h).padStart(2, '0')}:${String(hm.m).padStart(2, '0')}`);
+    }
+  }
+  if (found.size === 0 && d.first_start) {
+    const hm = parseHm(String(d.first_start).slice(0, 5));
+    if (hm) found.add(`${String(hm.h).padStart(2, '0')}:${String(hm.m).padStart(2, '0')}`);
+  }
+  return Array.from(found);
+}
+
+/** 서울 날짜(YYYY-MM-DD) + 'HH:MM'(24시 이상 허용) → epoch ms */
+function seoulStartMs(dateKey: string, hm: { h: number; m: number }): number {
+  const dayStart = Date.parse(`${dateKey}T00:00:00+09:00`);
+  return dayStart + (hm.h * 60 + hm.m) * 60 * 1000;
 }
 
 Deno.serve(async () => {
@@ -78,9 +166,8 @@ Deno.serve(async () => {
 
     const { data: dispatchData, error: dispatchError } = await supabase
       .from('dispatches')
-      .select('id, service_date, route, order_no, driver_id, driver_name, car, first_start')
+      .select('id, service_date, route, order_no, driver_id, driver_name, car, first_start, trips')
       .in('service_date', [todayKey, tomorrowKey])
-      .not('first_start', 'is', null)
       .not('driver_id', 'is', null);
     if (dispatchError) throw dispatchError;
 
@@ -93,7 +180,7 @@ Deno.serve(async () => {
 
     const { data: subData, error: subError } = await supabase
       .from('push_subscriptions')
-      .select('id, user_id, endpoint, p256dh, auth, lead_minutes')
+      .select('id, user_id, endpoint, p256dh, auth, lead_minutes, lead_minutes_list')
       .eq('alarm_enabled', true);
     if (subError) throw subError;
 
@@ -106,42 +193,52 @@ Deno.serve(async () => {
     }
 
     let sent = 0;
+    let due = 0;
     const staleIds: string[] = [];
     const nowMs = now.getTime();
     // Cron 이 매분 실행되므로 "지금부터 70초 안"에 울려야 하는 알람만 발송합니다.
     const WINDOW_MS = 70 * 1000;
 
     for (const d of dispatches) {
-      if (!d.driver_id || !d.first_start) continue;
+      if (!d.driver_id) continue;
       const userSubs = subsByUser.get(d.driver_id) ?? [];
       if (userSubs.length === 0) continue;
 
-      const startTime = String(d.first_start).slice(0, 5); // 'HH:MM'
-      const startMs = Date.parse(`${d.service_date}T${startTime}:00+09:00`);
+      const startTimes = extractStartTimes(d);
+      if (startTimes.length === 0) continue;
 
-      for (const sub of userSubs) {
-        const triggerMs = startMs - sub.lead_minutes * 60 * 1000;
-        if (triggerMs < nowMs || triggerMs >= nowMs + WINDOW_MS) continue;
+      for (const startTime of startTimes) {
+        const hm = parseHm(startTime);
+        if (!hm) continue;
+        const startMs = seoulStartMs(String(d.service_date).slice(0, 10), hm);
 
-        const payload = JSON.stringify({
-          title: `${d.route} ${startTime} 출발 ${sub.lead_minutes}분 전`,
-          body: `순번 ${d.order_no ?? '-'} · ${d.car ?? '차량 미정'} · 출발 준비해 주세요.`,
-          tag: `dispatch-alarm-${d.id}`,
-          url: '/',
-        });
+        for (const sub of userSubs) {
+          for (const lead of resolveLeads(sub)) {
+            const triggerMs = startMs - lead * 60 * 1000;
+            if (triggerMs < nowMs || triggerMs >= nowMs + WINDOW_MS) continue;
+            due += 1;
 
-        try {
-          await webpush.sendNotification(
-            { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-            payload,
-          );
-          sent += 1;
-        } catch (err) {
-          const statusCode = (err as { statusCode?: number }).statusCode;
-          if (statusCode === 404 || statusCode === 410) {
-            staleIds.push(sub.id);
-          } else {
-            console.error('[dispatch-alarm] push 실패:', statusCode, err);
+            const payload = JSON.stringify({
+              title: `[마니버스] ${d.route} 출발 ${lead}분 전`,
+              body: `${startTime} · ${d.car ?? '차량 미정'} · 출발 준비해 주세요.`,
+              tag: `dispatch-alarm-${d.id}-${startTime}-${lead}`,
+              url: '/',
+            });
+
+            try {
+              await webpush.sendNotification(
+                { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+                payload,
+              );
+              sent += 1;
+            } catch (err) {
+              const statusCode = (err as { statusCode?: number }).statusCode;
+              if (statusCode === 404 || statusCode === 410) {
+                staleIds.push(sub.id);
+              } else {
+                console.error('[dispatch-alarm] push 실패:', statusCode, err);
+              }
+            }
           }
         }
       }
@@ -151,9 +248,16 @@ Deno.serve(async () => {
       await supabase.from('push_subscriptions').delete().in('id', staleIds);
     }
 
-    return new Response(JSON.stringify({ sent, staleRemoved: staleIds.length }), {
-      headers: { 'Content-Type': 'application/json' },
-    });
+    return new Response(
+      JSON.stringify({
+        sent,
+        due,
+        staleRemoved: staleIds.length,
+        dispatches: dispatches.length,
+        subscriptions: subs.length,
+      }),
+      { headers: { 'Content-Type': 'application/json' } },
+    );
   } catch (error) {
     console.error('[dispatch-alarm] 오류:', error);
     return new Response(JSON.stringify({ error: String(error) }), {

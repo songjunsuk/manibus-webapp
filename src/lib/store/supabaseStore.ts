@@ -297,8 +297,10 @@ function buildDispatchData(
   });
 
   const merged = applyDayRowOverrides(seed, overrides, driverName);
+  // DB dispatches 행으로 덮어쓴 평일 9500번에도 공식 평일 시간표(양재 도착·부평 도착) 보강을 유지한다.
+  const synced = applyOfficial9500ToDispatch(merged, driverName);
   return {
-    ...merged,
+    ...synced,
     updatedAt: latestUpdate ? formatShortDateTime(latestUpdate) : seed.updatedAt,
     source: 'Supabase dispatches',
     reserves,
@@ -872,6 +874,7 @@ export function createSupabaseStore(): ManibusStore {
           auth: sub.auth,
           alarm_enabled: sub.alarm_enabled,
           lead_minutes: sub.lead_minutes,
+          lead_minutes_list: sub.lead_minutes_list ?? [sub.lead_minutes],
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'endpoint' },

@@ -8,6 +8,7 @@ import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } fr
 import { searchDispatchHistory } from '../../lib/dispatchSearch';
 import { compressImageFile, compressImageForParse } from '../../lib/image';
 import {
+  buildDispatchDay,
   carWithUnit,
   diffDispatcherDay,
   sanitizeDayRows,
@@ -15,6 +16,11 @@ import {
   type DiffItem,
   type RemovedRowItem,
 } from '../../lib/dispatchDay';
+import {
+  autoCompleteToast,
+  buildAutoCompleteAdminNote,
+  findAutoCompleteCandidates,
+} from '../../lib/autoCompleteMaintenance';
 import { ROUTE_NAMES, type AmendedDispatch, type DayRowInput } from '../../types';
 import type { DispatchHistoryRow } from '../../lib/dispatchSearch';
 
@@ -240,7 +246,42 @@ export function DispatchAdminPage() {
     try {
       await store.replaceDispatchDay(preview.date, clean);
       await refresh();
-      notify(`${shortLabel(preview.date)} 배차표를 전 기사님 화면에 반영했어요.`);
+      // 익일 정상 배차 확인 → 정비 자동 완료.
+      // 오발송 방지: 오직 지금 저장한 배차표(targetDate = preview.date)를 기준으로만 검사한다.
+      let autoDone = 0;
+      let autoError = '';
+      try {
+        const baseDay = snapshot?.dispatch.dates?.find((day) => day.key === preview.date);
+        const savedDay = buildDispatchDay(preview.date, clean, baseDay);
+        const candidates = findAutoCompleteCandidates(
+          snapshot?.maintenance ?? [],
+          savedDay,
+          preview.date,
+          { rows: clean },
+        );
+        for (const item of candidates) {
+          // 기존 '정비 완료 알림 보내기' 버튼과 같은 경로(완료 + 미확인 알림)로 저장
+          await store.updateMaintenance(item.id, {
+            status: '완료',
+            replace_car: '',
+            admin_note: buildAutoCompleteAdminNote(item.admin_note, preview.date),
+            unread_for_driver: true,
+          });
+          autoDone += 1;
+        }
+        if (autoDone > 0) await refresh();
+      } catch (error) {
+        autoError = error instanceof Error ? error.message : '자동 완료 처리에 실패했어요.';
+      }
+      if (autoDone > 0 && autoError) {
+        notify(`${autoCompleteToast(preview.date, autoDone)} 일부는 처리하지 못했어요: ${autoError}`);
+      } else if (autoDone > 0) {
+        notify(autoCompleteToast(preview.date, autoDone));
+      } else if (autoError) {
+        notify(`${shortLabel(preview.date)} 배차표는 반영됐지만 정비 자동 완료 처리에 실패했어요: ${autoError}`);
+      } else {
+        notify(`${shortLabel(preview.date)} 배차표를 전 기사님 화면에 반영했어요.`);
+      }
       setPreview(null);
       setParseConfirm(false);
       setSheetFiles([]);

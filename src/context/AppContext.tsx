@@ -282,6 +282,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
               ...payload,
               alarm_enabled: true,
               lead_minutes: on.leadMinutes,
+              lead_minutes_list: on.leadMinutesList,
             });
             setPush({ supported: true, permission: 'granted', subscribed: true });
             notify(
@@ -319,6 +320,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           ...payload,
           alarm_enabled: true,
           lead_minutes: prefs.leadMinutes,
+          lead_minutes_list: prefs.leadMinutesList,
         });
       } catch (error) {
         console.warn('[manibus] 알람 시점 갱신 저장 실패:', error);
@@ -416,6 +418,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         ...payload,
         alarm_enabled: true,
         lead_minutes: alarm.leadMinutes,
+        lead_minutes_list: alarm.leadMinutesList,
       });
       setPush({ supported: true, permission: 'granted', subscribed: true });
       notify('휴대폰 알림이 켜졌어요. 앱을 닫아도 개별 공지·출발 알림이 와요.');
@@ -424,7 +427,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setPushBusy(false);
     }
-  }, [alarm.leadMinutes, notify, profile, refreshPushState, store]);
+  }, [alarm.leadMinutes, alarm.leadMinutesList, notify, profile, refreshPushState, store]);
 
   // 앱이 열려 있는 동안 회차별 출발 전 로컬 알림 예약 (7일 이내 배차)
   // 선택한 모든 시점(10분 전·5분 전)의 기점(부평) 출발 + 회차지(양재) 출발 알람을 예약하고,

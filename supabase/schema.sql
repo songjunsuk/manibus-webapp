@@ -184,6 +184,11 @@ create table if not exists public.push_subscriptions (
 
 create index if not exists push_user_idx on public.push_subscriptions (user_id);
 
+-- 이미 만든 DB용: 알람 시점 다중 선택(10분 전·5분 전) 컬럼 추가 (여러 번 실행해도 안전)
+-- 예: {10}, {5}, {10,5}. null 이면 dispatch-alarm 이 기존 lead_minutes 하나를 사용합니다.
+alter table public.push_subscriptions
+  add column if not exists lead_minutes_list integer[] default array[10]::integer[];
+
 -- updated_at 트리거 ------------------------------------------
 drop trigger if exists trg_dispatches_updated on public.dispatches;
 create trigger trg_dispatches_updated

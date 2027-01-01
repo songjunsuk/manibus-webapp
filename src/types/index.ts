@@ -259,6 +259,8 @@ export interface PushSubscriptionPayload {
   auth: string;
   alarm_enabled: boolean;
   lead_minutes: number;
+  /** 알람 시점 다중 선택(예: [10, 5]) — 백그라운드 푸시(dispatch-alarm)가 이 목록으로 발송한다 */
+  lead_minutes_list?: number[];
 }
 
 export interface GeoPoint {
