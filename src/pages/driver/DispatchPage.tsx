@@ -39,6 +39,12 @@ import {
   pickHydrogenStationForTarget,
   type HydrogenSnapshot,
 } from '../../lib/hydrogenClient';
+import {
+  WEATHER_REFRESH_INTERVAL_MS,
+  formatWeatherBadge,
+  loadWeather,
+  type WeatherSnapshot,
+} from '../../lib/weather';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 import { OrderSwapSheet } from '../../components/OrderSwapSheet';
 import {
@@ -94,6 +100,8 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const [hydrogenSnaps, setHydrogenSnaps] = useState<Record<string, HydrogenSnapshot | null>>({});
   // 열린 충전소 key (한 번에 하나만 펼침)
   const [hydrogenOpenKey, setHydrogenOpenKey] = useState<string | null>(null);
+  // 실시간 날씨 배지 — 내 위치 우선(없으면 인천 서구). 실패하면 조용히 숨긴다.
+  const [weather, setWeather] = useState<WeatherSnapshot | null>(null);
   // 서울 돌발(TOPIS) · 고속도로 사고·공사 배너는 '노선·내비' 탭(RoutePage) 내비 위로 옮겼다.
 
   // 수소충전소 현황 폴링 — 60초 주기, 탭이 보일 때만. 실패하면 조용히 비워 칩을 숨긴다.
@@ -130,6 +138,29 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [hydrogenTargets]);
+
+  // 실시간 날씨 — 마운트 시 1회 + 10분 주기 + 화면 복귀 시. 10분 캐시라 재호출은 최소화.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (document.hidden) return;
+      const snap = await loadWeather();
+      if (!cancelled) setWeather(snap);
+    };
+    void load();
+    const timer = window.setInterval(() => {
+      void load();
+    }, WEATHER_REFRESH_INTERVAL_MS);
+    const onVisibility = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 양재 출발 + 2시간(자정 상한) 후 다음 날로 자동 전환
   useEffect(() => {
@@ -371,6 +402,11 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       </div>
 
       <div className="day-lookup-row">
+        {weather && (
+          <span className="weather-chip" aria-label={`현재 날씨 ${formatWeatherBadge(weather)}`}>
+            {formatWeatherBadge(weather)}
+          </span>
+        )}
         {hydrogenStations.map(({ target, station }) => (
           <button
             key={target.key}

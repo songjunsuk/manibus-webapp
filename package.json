@@ -34,7 +34,8 @@
     "test:auto-complete-maintenance": "node scripts/test-auto-complete-maintenance.mjs",
     "test:personal-order-swap": "node scripts/test-personal-order-swap.mjs",
     "test:forecast": "node scripts/test-dispatch-forecast.mjs",
-    "test:roster": "node scripts/test-roster-management.mjs"
+    "test:roster": "node scripts/test-roster-management.mjs",
+    "test:weather": "node scripts/test-weather.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",
