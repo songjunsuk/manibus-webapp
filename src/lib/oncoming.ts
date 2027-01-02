@@ -6,15 +6,19 @@ import { snapToPolyline } from './turnGuidance';
 /**
  * 반대편 교행 차량 안내 (우리 회사 4개 노선 9500·1000·1400·1500 전체).
  *
- * [sw v56] 빨간 노선 경로선 겹침 구간 기준으로 정교화:
- * - 4개 노선 × 상·하행 8개 경로 폴리라인(public/routes-nav/*.json)에서 '마주 오는 방향'끼리
- *   실제 같은 도로 복도(반대 차로 포함, <= 45m)로 겹치는 구간을 미리 계산해 둔
+ * [sw v57] 빨간 노선 경로선 겹침 구간 기준으로 정교화:
+ * - 4개 노선 × 상·하행 8개 경로 폴리라인(public/routes-nav/*.json)에서 실제 같은 도로 복도
+ *   (반대 차로 포함, <= 45m) 위에서 진행 방향이 마주 보는(dot < 0.2) 구간을 미리 계산해 둔
  *   public/routes-nav/oncoming-overlaps.json 을 `overlaps` 로 넘기면,
  *   · 상대 차량의 legFrac(정류장 누적 직선거리 비율)을 상대 경로선상 거리 dB 로 바꾸고(anchors)
  *     (기존 정류장 직선 보간은 고속도로 장구간에서 경로선과 수백 m 어긋났다)
  *   · pairs[내노선-내방향][상대노선-상대방향] 의 [b0,b1] 겹침 구간 안에 있고
  *   · 그 구간이 내 경로선상에서 내 앞쪽(maxMeters 이내)에 있으면 교행으로 판정한다.
  *   → 평행한 옆길·고가 건너편·교차로 스침은 겹침 구간이 아니므로 제외된다.
+ * - [sw v57] 같은 노선은 반대 방향(up ↔ down)만 겹침 쌍을 만들지만, 다른 노선은 up/down 라벨로 거르지
+ *   않는다(노선마다 상·하행 이름 정의가 달라 9500-down ↔ 1500-down, 9500-up ↔ 1500-up 처럼 같은
+ *   라벨끼리도 계산동 구간에서 정면 교행이다). 그래서 다른 노선은 overlaps[myKey][otherKey] 를
+ *   방향 라벨 조건 없이 있는 그대로 조회한다 — 쌍이 표에 있으면 같은 라벨이어도 겹침으로 본다.
  * - `overlaps` 가 아직 로드되지 않았으면(폴백) 기존 방식 그대로:
  *   상대 위치를 내 경로선에 투영해 앞쪽 1km 이내 + (다른 노선은) 진행 방향 벡터
  *   dot(myHeading, otherHeading) < ONCOMING_CROSS_MAX_DOT 인 차량을 찾는다.
@@ -349,7 +353,9 @@ export interface OncomingQuery {
  * - 본인 이름·차량 제외
  * - 직선거리 minMeters < d <= maxMeters, 내 경로 진행 거리 기준 ahead > 0
  * - 같은 노선: 반대 방향(dir !== direction)
- * - 다른 노선: 진행 방향 벡터 dot(myHeading, otherHeading) < 0.2 (마주 오는 차량만, 나란히 가는 차량 제외)
+ * - 다른 노선: 겹침 데이터가 있으면 pairs[내 노선-방향][상대 노선-방향] 표에 있는 쌍이면 방향 라벨과 무관하게 교행
+ *   (표 자체가 실제 거리 <= 45m · 진행 방향 dot < 0.2 로 계산된 쌍만 담는다). 폴백에서는 진행 방향 벡터
+ *   dot(myHeading, otherHeading) < 0.2 (마주 오는 차량만, 나란히 가는 차량 제외)
  */
 export function findOncomingBus(query: OncomingQuery): OncomingBus | null {
   const { direction, position } = query;
@@ -402,7 +408,9 @@ export function findOncomingBus(query: OncomingQuery): OncomingBus | null {
       let aheadM = 0;
 
       if (useCorridor && myOverlapPairs) {
-        // [sw v56] 빨간 경로선이 실제로 마주 오는 방향으로 겹치는 구간 위에 있어야 교행으로 본다.
+        // [sw v57] 빨간 경로선이 실제로 마주 보는 방향(dot < 0.2)으로 겹치는 구간 위에 있어야 교행으로 본다.
+        // 다른 노선은 up/down 라벨로 거르지 않고 pairs[내키][상대키]를 있는 그대로 조회한다
+        // (9500-down ↔ 1500-down, 9500-up ↔ 1500-up 같은 라벨끼리도 계산동 구간에서 정면 교행).
         const otherKey = `${routeNumberDigits(group.route)}-${bus.direction}`;
         const intervals = myOverlapPairs[otherKey];
         if (!intervals || intervals.length === 0) return; // 두 노선이 같은 도로로 겹치지 않음(옆길·교차로 스침)

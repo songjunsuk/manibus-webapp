@@ -269,17 +269,17 @@ check(
 );
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
 check(
-  '7-11 sw.js 캐시 manibus-shell-v56 · ICON_VER ?v=56',
-  swSrc.includes("const CACHE_NAME = 'manibus-shell-v56'") && swSrc.includes("const ICON_VER = '?v=56'"),
+  '7-11 sw.js 캐시 manibus-shell-v57 · ICON_VER ?v=57',
+  swSrc.includes("const CACHE_NAME = 'manibus-shell-v57'") && swSrc.includes("const ICON_VER = '?v=57'"),
 );
 const indexSrc = readFileSync(path.join(root, 'index.html'), 'utf8');
 const manifestSrc = readFileSync(path.join(root, 'public/manifest.webmanifest'), 'utf8');
 const notifSrc = readFileSync(path.join(root, 'src/lib/notifications.ts'), 'utf8');
 check(
-  '7-12 v56 캐시 무효화: index.html · manifest 3종 · notifications.ts',
-  indexSrc.includes('manifest.webmanifest?v=56') &&
-    (manifestSrc.match(/\?v=56/g) ?? []).length === 3 &&
-    notifSrc.includes('icons/icon-192.png?v=56'),
+  '7-12 v57 캐시 무효화: index.html · manifest 3종 · notifications.ts',
+  indexSrc.includes('manifest.webmanifest?v=57') &&
+    (manifestSrc.match(/\?v=57/g) ?? []).length === 3 &&
+    notifSrc.includes('icons/icon-192.png?v=57'),
 );
 
 rmSync(tempDir, { recursive: true, force: true });

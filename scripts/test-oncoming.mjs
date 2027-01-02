@@ -656,7 +656,7 @@ try {
   check('5-0 UI 검사', false, String(e));
 }
 
-// ── 6. 빨간 경로선 겹침 구간 기준 교행 판정 (sw v56) ────────────────
+// ── 6. 빨간 경로선 겹침 구간 기준 교행 판정 (sw v56 → v57 다른 노선 라벨 무관) ────────────────
 // 합성 직선 노선(약 1,112m)의 노드별 경로선상 거리 앵커 — 두 노선 모두 같은 좌표계
 const synthCum = [
   0,
@@ -711,10 +711,30 @@ const synthGroups = (otherBuses) => [
       rCross.car === '4560호' && oncomingVoiceText(rCross) === '전방 1킬로, 1500번 4560호 홍길동 기사님이십니다.',
     rCross ? `${rCross.route} ${rCross.car} d=${Math.round(rCross.distanceM)}m` : 'null',
   );
-  // 6-3 같은 방향 나란히 가는 다른 노선 차량 → 겹침 조합(같은 방향) 자체가 없어 제외
+  // 6-3 [sw v57] 라벨로 거르는 것이 아니라 겹침표(pairs)에 있는 쌍을 그대로 조회한다:
+  //      · 표에 '1500-up' 쌍이 없으면(합성 표) 같은 라벨 차량은 제외
+  //      · 표에 '1500-up' 쌍이 있으면(9500↔1500 계산동 정면 교행처럼) 같은 라벨이어도 감지
   const sameDir = makeBus({ car: '4602호', driver: '같은방향', direction: 'up', legFrac: 0.7 });
   const rSame = findOncomingBus({ ...qCrossCorridor, routes: synthGroups([sameDir]) });
-  check('6-3 같은 방향 나란히 가는 타 노선 차량 → 제외 (겹침 구간은 반대 방향 조합만)', rSame === null, rSame ? `${rSame.route} ${rSame.car}` : 'null');
+  check(
+    '6-3 다른 노선 같은 라벨(1500-up) 쌍이 겹침표에 없으면 제외',
+    rSame === null,
+    rSame ? `${rSame.route} ${rSame.car}` : 'null',
+  );
+  const sameLabelOverlaps = {
+    ...synthOverlaps,
+    anchors: { ...synthOverlaps.anchors, '1500-up': synthCum },
+    pairs: { '9500-up': { '1500-up': [[0, 100, synthTotal - 100, synthTotal]] } },
+  };
+  const sameLabelBus = makeBus({ car: '4603호', driver: '같은라벨교행', direction: 'up', legFrac: 0.05 });
+  const rSameLabel = findOncomingBus({ ...qCrossCorridor, routes: synthGroups([sameLabelBus]), overlaps: sameLabelOverlaps });
+  check(
+    '6-3b [sw v57] 겹침표에 9500-up→1500-up 쌍이 있으면 up/down 라벨이 같아도 그대로 조회해 감지 (sameRoute=false · 노선번호 멘트)',
+    rSameLabel !== null && rSameLabel.route === '1500번' && rSameLabel.sameRoute === false && rSameLabel.direction === 'up' &&
+      rSameLabel.car === '4603호' && rSameLabel.distanceM > 1000 && rSameLabel.distanceM <= 1100 && rSameLabel.aheadM > 0 &&
+      oncomingVoiceText(rSameLabel) === '전방 1킬로, 1500번 4603호 같은라벨교행 기사님이십니다.',
+    rSameLabel ? `${rSameLabel.route} ${rSameLabel.car} d=${Math.round(rSameLabel.distanceM)}m ahead=${Math.round(rSameLabel.aheadM)}m` : 'null',
+  );
   // 6-4 겹침 구간 밖(같은 노선이라도 겹침표에 없는 구간) → 제외 · 겹침 구간 안이면 감지
   const narrowOverlaps = {
     ...synthOverlaps,
@@ -883,16 +903,31 @@ const anchorOfStop = (key, namePart) => {
       pairLenA('1400-down', '9500-up') >= 2000 && pairLenA('9500-down', '1400-up') >= 2000,
     `1000↔1400·1500 ${Math.round(pairLenA('1000-up', '1400-down') / 1000)}/${Math.round(pairLenA('1000-up', '1500-down') / 1000)}km · 1400↔9500 ${Math.round(pairLenA('1400-up', '9500-down') / 1000)}km/${Math.round(pairLenA('9500-up', '1400-down') / 1000)}km`,
   );
-  const noSameDirPairs = Object.keys(overlapJson.pairs).every((myKey) => {
-    const myDir = myKey.split('-')[1];
-    return Object.keys(overlapJson.pairs[myKey]).every((otherKey) => otherKey.split('-')[1] !== myDir);
-  });
+  const sameRoutePairs = Object.keys(overlapJson.pairs).flatMap((myKey) =>
+    Object.keys(overlapJson.pairs[myKey])
+      .filter((otherKey) => otherKey.split('-')[0] === myKey.split('-')[0])
+      .map((otherKey) => [myKey, otherKey]),
+  );
+  const sameRouteOppositeOnly =
+    sameRoutePairs.length === 8 && sameRoutePairs.every(([a, b]) => a.split('-')[1] !== b.split('-')[1]);
+  const crossSameLabel = Object.keys(overlapJson.pairs)
+    .flatMap((myKey) =>
+      Object.keys(overlapJson.pairs[myKey])
+        .filter((otherKey) => otherKey.split('-')[0] !== myKey.split('-')[0] && otherKey.split('-')[1] === myKey.split('-')[1])
+        .map((otherKey) => `${myKey}>${otherKey}`),
+    )
+    .sort();
+  const expectedSameLabel = ['1500-down>9500-down', '1500-up>9500-up', '9500-down>1500-down', '9500-up>1500-up'];
   check(
-    '7-4 교차로 스침·같은 방향은 겹침 구간에서 제외: 9500↔1000·1500 반대 방향 공용 구간 없음 · 모든 쌍이 반대 방향만',
-    noSameDirPairs && pairIntervals('9500-up', '1000-down').length === 0 && pairIntervals('9500-up', '1500-down').length === 0 &&
+    '7-4 [sw v57] 같은 노선은 반대 방향 쌍만 · 다른 노선은 라벨 무관: 동일 라벨 9500↔1500 4쌍만 존재(9500↔1000·1400 동일 라벨 없음) · 9500↔1500 반대 라벨·1000/1400 타 노선 교차 스침 없음',
+    sameRouteOppositeOnly && JSON.stringify(crossSameLabel) === JSON.stringify(expectedSameLabel) &&
+      pairIntervals('9500-up', '1000-down').length === 0 && pairIntervals('9500-up', '1500-down').length === 0 &&
       pairIntervals('9500-down', '1000-up').length === 0 && pairIntervals('9500-down', '1500-up').length === 0 &&
-      pairIntervals('1000-up', '9500-down').length === 0 && pairIntervals('1500-up', '9500-down').length === 0,
-    `sameDirOnly=${noSameDirPairs}`,
+      pairIntervals('1000-up', '9500-down').length === 0 && pairIntervals('1500-up', '9500-down').length === 0 &&
+      pairIntervals('1500-up', '9500-down').length === 0 && pairIntervals('1500-down', '9500-up').length === 0 &&
+      pairIntervals('9500-up', '1000-up').length === 0 && pairIntervals('9500-up', '1400-up').length === 0 &&
+      pairIntervals('9500-down', '1000-down').length === 0 && pairIntervals('9500-down', '1400-down').length === 0,
+    `sameRouteOppositeOnly=${sameRouteOppositeOnly} crossSameLabel=${crossSameLabel.join(',')}`,
   );
   check(
     '7-5 대표 겹침 지점(실제 정류장 앵커가 겹침 구간 안): 1000 신월IC·영등포·합정 / 1400·9500 부평대로(부평시장·삭은다리·갈산역) / 9500 계산역·고속터미널·양재역',
@@ -975,13 +1010,18 @@ function findCorridorScenario(onlyKey) {
   const keys8 = ['1000', '1400', '1500', '9500'].flatMap((n) => [`${n}번-up`, `${n}번-down`]);
   const okKeys = Object.keys(foundAll);
   check(
-    '7-6 실제 배차표 2026-12-31: 4개 노선 × 상·하행 8개 모두 겹침 모드 교행 감지(실제 구간 위 반대 방향)',
+    '7-6 실제 배차표 2026-12-31: 4개 노선 × 상·하행 8개 모두 겹침 모드 교행 감지 (같은 노선은 반대 방향 · 다른 노선은 겹침표 쌍 그대로 — 9500↔1500 같은 라벨 포함)',
     okKeys.length === 8 && keys8.every((k) => foundAll[k]) &&
       okKeys.every((k) => {
         const r = foundAll[k].res;
-        return r.distanceM > 50 && r.distanceM <= 1100 && r.aheadM > 0 && r.direction !== k.split('-')[1];
+        const otherKey = `${routeNumberDigits(r.route)}-${r.direction}`;
+        const pairExists = pairIntervals(k.replace('번', ''), otherKey).length > 0;
+        const oppositeDir = r.direction !== k.split('-')[1];
+        // 같은 노선은 반대 방향만, 다른 노선은 v57 겹침표에 쌍이 있으면 방향 라벨이 같아도 정상
+        const dirOk = r.sameRoute ? oppositeDir : pairExists;
+        return r.distanceM > 50 && r.distanceM <= 1100 && r.aheadM > 0 && dirOk;
       }),
-    keys8.map((k) => (foundAll[k] ? `${k}:${Math.round(foundAll[k].res.distanceM)}m/${foundAll[k].res.car}` : `${k}:none`)).join(' '),
+    keys8.map((k) => (foundAll[k] ? `${k}:${Math.round(foundAll[k].res.distanceM)}m/${foundAll[k].res.car}(${foundAll[k].res.route}-${foundAll[k].res.direction})` : `${k}:none`)).join(' '),
   );
   // 1400번 상행 05:40 — 경인고속도로 공용 구간에서 1000번 하행 차량 교행 감지 (다른 노선)
   const day = SEED_DISPATCH.dates.find((d) => d.key === dayKey);
@@ -1013,6 +1053,114 @@ function findCorridorScenario(onlyKey) {
   );
 }
 
+// ── 7b. [sw v57] 9500 ↔ 1500 계산동 같은 라벨 겹침 구간 (v56 에서 누락됐던 정면 교행 구간) ──
+{
+  const stops9500Up = ['작전동삼성홈플러스', '작전역1번출구', '경인교대역입구', '계산삼거리(신도브래뉴)', '계산역', '계산주공아파트'];
+  const stops1500Up = ['안산초등학교', '계산역', '계산삼거리(신도브래뉴)', '경인교대역입구', '작전역8번출구', '작전동삼성홈플러스'];
+  const stops9500Down = ['안산초등학교', '계산역', '계산삼거리(신도브래뉴)', '경인교대역입구', '작전역8번출구', '작전동삼성홈플러스'];
+  const stops1500Down = ['작전동삼성홈플러스', '작전역1번출구', '경인교대역입구', '계산삼거리(신도브래뉴)', '계산역', '계산주공아파트'];
+  check(
+    '7-8 [sw v57] 9500-down ↔ 1500-down 계산동 겹침 구간 존재: 약 3.2km(>=3,000m) · 1구간 · 계산역·계산삼거리·경인교대역입구·작전역·작전동삼성홈플러스·안산초교 포함',
+    pairIntervals('9500-down', '1500-down').length === 1 && pairIntervals('1500-down', '9500-down').length === 1 &&
+      pairLenA('9500-down', '1500-down') >= 3000 && pairLenA('1500-down', '9500-down') >= 3000 &&
+      stops9500Down.every((n) => containsA('9500-down', '1500-down', anchorOfStop('9500-down', n))) &&
+      stops1500Down.every((n) => containsA('1500-down', '9500-down', anchorOfStop('1500-down', n))),
+    `9500-down→1500-down ${pairLenA('9500-down', '1500-down')}m ${JSON.stringify(pairIntervals('9500-down', '1500-down'))} · 1500-down→9500-down ${pairLenA('1500-down', '9500-down')}m`,
+  );
+  check(
+    '7-8b [sw v57] 9500-up ↔ 1500-up 계산동 겹침 구간 존재: 약 3.2~3.4km(>=3,000m) · 1구간 · 계산역·계산삼거리·경인교대역입구·작전역·작전동삼성홈플러스·계산주공아파트 포함',
+    pairIntervals('9500-up', '1500-up').length === 1 && pairIntervals('1500-up', '9500-up').length === 1 &&
+      pairLenA('9500-up', '1500-up') >= 3000 && pairLenA('1500-up', '9500-up') >= 3000 &&
+      stops9500Up.every((n) => containsA('9500-up', '1500-up', anchorOfStop('9500-up', n))) &&
+      stops1500Up.every((n) => containsA('1500-up', '9500-up', anchorOfStop('1500-up', n))),
+    `9500-up→1500-up ${pairLenA('9500-up', '1500-up')}m ${JSON.stringify(pairIntervals('9500-up', '1500-up'))} · 1500-up→9500-up ${pairLenA('1500-up', '9500-up')}m`,
+  );
+}
+{
+  // 실제 배차표에서 같은 라벨 교행(9500-up↔1500-up, 9500-down↔1500-down)이 겹침 모드로 감지되는지
+  // + 그 쌍을 뺀 v56 표에서는 잡히지 않음을 함께 확인(버그 재현 → 수정 확인)
+  const day = SEED_DISPATCH.dates.find((d) => d.key === dayKey);
+  const routeList = ['1000번', '1400번', '1500번', '9500번'];
+  const polyMap = {};
+  routeList.forEach((rn) => {
+    ['up', 'down'].forEach((dir) => {
+      polyMap[`${rn.replace('번', '')}-${dir}`] = JSON.parse(
+        readFileSync(path.join(root, 'public', 'routes-nav', `${rn.replace('번', '')}-${dir}.json`), 'utf8'),
+      ).polyline;
+    });
+  });
+  const targets = [
+    { my: '9500-up', other: '1500-up' },
+    { my: '1500-up', other: '9500-up' },
+    { my: '9500-down', other: '1500-down' },
+    { my: '1500-down', other: '9500-down' },
+  ];
+  const found = {};
+  for (let mm = 0; mm < 1440 && Object.keys(found).length < targets.length; mm += 5) {
+    const groups = routeList.map((rn) => ({
+      route: rn,
+      upStops: ROUTES[rn].upStops,
+      downStops: ROUTES[rn].downStops,
+      buses: collectActiveBuses(collectRouteTrips(day, rn), mm, ROUTES[rn].upStops, ROUTES[rn].downStops, []),
+    }));
+    for (const tg of targets) {
+      if (found[tg.my]) continue;
+      const [myNum, myDir] = tg.my.split('-');
+      const [oNum, oDir] = tg.other.split('-');
+      const og = groups.find((g) => g.route === `${oNum}번`);
+      const myLine = polyMap[tg.my];
+      for (const cand of og.buses) {
+        if (cand.direction !== oDir) continue;
+        const stopsC = oDir === 'up' ? og.upStops : og.downStops;
+        const cp = pointAlongStops(stopsC, cand.legFrac);
+        if (!cp) continue;
+        const sn = snapToPolyline(myLine, cp);
+        if (!sn || sn.offsetM > 250 || sn.distanceM < 600) continue;
+        const pos = polyPointAt(myLine, sn.distanceM - 600);
+        const query = {
+          route: `${myNum}번`,
+          direction: myDir,
+          position: pos,
+          routes: groups,
+          myPolyline: myLine,
+          overlaps: overlapJson,
+          myName: '테스트기사',
+          myCar: '',
+        };
+        const res = findOncomingBus(query);
+        if (
+          !res || res.route !== `${oNum}번` || res.direction !== oDir || res.sameRoute !== false ||
+          res.tripKey !== oncomingTripKey(cand) || !(res.distanceM > 50 && res.distanceM <= 1100) || !(res.aheadM > 0)
+        ) continue;
+        const v56Pairs = { ...overlapJson.pairs, [tg.my]: Object.fromEntries(Object.entries(overlapJson.pairs[tg.my]).filter(([k]) => k !== tg.other)) };
+        const withoutPair = { ...overlapJson, pairs: v56Pairs };
+        const before = findOncomingBus({ ...query, overlaps: withoutPair });
+        const beforeMisses = !before || !(before.route === `${oNum}번` && before.direction === oDir);
+        found[tg.my] = { mm, res, cand, beforeMisses };
+        break;
+      }
+    }
+  }
+  const fmt = (k) => {
+    const f = found[k];
+    if (!f) return `${k}:none`;
+    const t = `${String(Math.floor(f.mm / 60)).padStart(2, '0')}:${String(f.mm % 60).padStart(2, '0')}`;
+    return `${k}>${f.res.route}-${f.res.direction} ${f.cand.car} ${t} d=${Math.round(f.res.distanceM)}m v56=${f.beforeMisses ? 'miss' : 'hit'}`;
+  };
+  check(
+    '7-9 [sw v57] 실제 배차표 2026-12-31: 9500↔1500 같은 라벨 정면 교행 4방향 모두 findOncomingBus 감지 (노선번호 멘트 · 쌍 빼면 놓침)',
+    targets.every((tg) => {
+      const f = found[tg.my];
+      if (!f) return false;
+      const [oNum] = tg.other.split('-');
+      return f.res.sameRoute === false && f.res.route === `${oNum}번` && f.beforeMisses &&
+        f.res.distanceM > 50 && f.res.distanceM <= 1100 && f.res.aheadM > 0 &&
+        oncomingVoiceText(f.res) === `전방 1킬로, ${oNum}번 ${f.res.car} ${f.res.driver} 기사님이십니다.`;
+    }),
+    targets.map((tg) => fmt(tg.my)).join(' · '),
+  );
+}
+
 // ── 8. 웹앱 배선: RoutePage 가 겹침 JSON 을 불러 findOncomingBus 에 전달 ──
 try {
   const page = readFileSync(path.join(root, 'src', 'pages', 'driver', 'RoutePage.tsx'), 'utf8');
@@ -1028,6 +1176,16 @@ try {
   check(
     '8-2 sw.js: routes-nav 정적 JSON(겹침 데이터 포함) 캐시 대상 유지',
     /url\.pathname\.startsWith\(asset\('routes-nav\/'\)\)/.test(sw),
+  );
+  const oncomingSrc = readFileSync(path.join(root, 'src', 'lib', 'oncoming.ts'), 'utf8');
+  const buildSrc = readFileSync(path.join(root, 'scripts', 'build-oncoming-overlaps.mjs'), 'utf8');
+  check(
+    '8-3 [sw v57] 다른 노선 겹침 조회에 up/down 라벨 필터 없음: oncoming.ts 는 pairs[내키][상대키] 를 그대로 조회(방향 제외는 sameRoute 에만) · 빌드 스크립트는 같은 노선 동방향만 건너뜀',
+    /const otherKey = `\$\{routeNumberDigits\(group\.route\)\}-\$\{bus\.direction\}`;\s*\n\s*const intervals = myOverlapPairs\[otherKey\];/.test(oncomingSrc) &&
+      /if \(sameRoute && bus\.direction === direction\) return;/.test(oncomingSrc) &&
+      !/if \(bus\.direction === direction\) return;/.test(oncomingSrc) &&
+      /if \(numA === numB && dirB === dirA\) continue;/.test(buildSrc) &&
+      !/if \(dirB === dirA\) continue;/.test(buildSrc),
   );
 } catch (e) {
   check('8-0 겹침 배선 검사', false, String(e));

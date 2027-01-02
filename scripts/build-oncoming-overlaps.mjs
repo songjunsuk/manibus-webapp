@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 교행(반대편 차량) 안내용 '빨간 노선 경로선 겹침 구간' 사전 계산 스크립트 (sw v56)
+ * 교행(반대편 차량) 안내용 '빨간 노선 경로선 겹침 구간' 사전 계산 스크립트 (sw v57)
  *
  * 마니버스 4개 노선(1000·1400·1500·9500) × 상·하행 8개 경로 폴리라인
  * (public/routes-nav/{노선번호}-{up|down}.json)에서 서로 '마주 오는 방향'끼리
@@ -9,6 +9,11 @@
  * - 기준: 상대 경로선 표본(10m 간격)을 내 경로선에 투영한 거리 <= 45m
  *         + 두 경로선의 진행 방향 벡터 dot < 0.2 (마주 오는 방향)
  *         ※ 8개 경로 상·하행 같은 도로의 반대 차로 경로선 간격 실측 20~45m (중앙값 ~36m)
+ * - 같은 노선: 반대 방향(up ↔ down) 조합만 비교한다(같은 방향 차량은 교행 대상이 아니다).
+ * - 다른 노선: [sw v57] up/down 라벨 조건을 걸지 않는다. 노선마다 상·하행 이름 정의가 달라
+ *   (9500-down ↔ 1500-down, 9500-up ↔ 1500-up 처럼 같은 라벨이 실제로는 정면 교행인 계산동 구간)
+ *   라벨로 거르면 통째로 누락된다. 다른 노선 조합은 라벨과 무관하게 전부(8×6=48개 방향쌍)
+ *   실제 거리 <= 45m + 실제 진행 방향 dot < 0.2 조건만으로 판정한다.
  * - 짧은 틈(<= 150m)은 이어 붙이고(gapMerge), 300m 미만 조각(교차로·IC 진출입 스침)은 버린다.
  * - 출력: public/routes-nav/oncoming-overlaps.json
  *   {
@@ -221,13 +226,15 @@ for (const num of ROUTES_NUM) {
 const pairs = {};
 const summary = [];
 for (const aKey of Object.keys(poly)) {
-  const dirA = aKey.split('-')[1];
+  const [numA, dirA] = aKey.split('-');
   const byOther = {};
   for (const bKey of Object.keys(poly)) {
     if (bKey === aKey) continue;
-    const dirB = bKey.split('-')[1];
-    // 마주 오는 방향(상대가 반대 방향) 조합만 — 같은 방향 나란히 가는 차량은 교행 대상이 아니다
-    if (dirB === dirA) continue;
+    const [numB, dirB] = bKey.split('-');
+    // 같은 노선: 반대 방향(up ↔ down) 조합만 — 같은 방향 차량은 교행 대상이 아니다.
+    // 다른 노선: [sw v57] up/down 라벨 조건 제거 — 노선마다 라벨 정의가 달라 같은 라벨(up↔up, down↔down)도
+    //   실제로는 정면 교행일 수 있다. 라벨로 거르지 않고 실제 거리(<=45m)·실제 진행 방향(dot < 0.2)만 본다.
+    if (numA === numB && dirB === dirA) continue;
     const intervals = computePairOverlaps(poly[aKey], cum[aKey], poly[bKey]);
     if (intervals.length === 0) continue;
     byOther[bKey] = intervals;
@@ -252,6 +259,16 @@ const out = {
 fs.writeFileSync(OUT_PATH, JSON.stringify(out));
 
 console.log('\n== pair overlap summary (m, 기준: 내 경로선 a 구간 / 상대 경로선 b 구간) ==');
+const sameLabelPairs = summary.filter((s) => {
+  const [, dirA] = s.from.split('-');
+  const [numA] = s.from.split('-');
+  const [numB, dirB] = s.other.split('-');
+  return numA !== numB && dirA === dirB;
+});
+console.log(`\n== 다른 노선 동일 라벨(up↔up / down↔down)로 잡힌 쌍: ${sameLabelPairs.length}개 ==`);
+for (const r of sameLabelPairs) {
+  console.log(`  ${r.from} ↔ ${r.other}: ${r.lenA}m / ${r.segments}seg ${JSON.stringify(pairs[r.from][r.other])}`);
+}
 for (const aKey of Object.keys(poly)) {
   const rows = summary.filter((s) => s.from === aKey);
   const total = rows.reduce((s, r) => s + r.lenA, 0);
