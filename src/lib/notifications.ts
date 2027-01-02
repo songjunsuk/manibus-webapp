@@ -6,7 +6,7 @@ export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'un
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const assetUrl = (path: string) => `${BASE_URL}${path.replace(/^\//, '')}`;
 /** 아이콘 캐시 무효화용 버전 쿼리 (sw.js CACHE_NAME v51과 동일) */
-const ICON_URL = assetUrl('icons/icon-192.png?v=51');
+const ICON_URL = assetUrl('icons/icon-192.png?v=52');
 
 /** 출발 시각 - leadMinutes 를 실제 Date 로 계산 (자정 넘김 포함) */
 export function computeAlarmTime(

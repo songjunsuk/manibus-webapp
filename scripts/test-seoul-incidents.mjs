@@ -665,7 +665,7 @@ const sampleJson = {
       /\.seoul-incident-list/.test(css) && /\.seoul-incident-title/.test(css) && /\.seoul-incident-end/.test(css),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("8-3 sw.js 캐시 manibus-shell-v51", sw.includes("const CACHE_NAME = 'manibus-shell-v51'"));
+  check("8-3 sw.js 캐시 manibus-shell-v52", sw.includes("const CACHE_NAME = 'manibus-shell-v52'"));
   const fnSrc = readFileSync(path.join(root, 'supabase/functions/seoul-incidents/index.ts'), 'utf8');
   check(
     '8-4 Edge Function: 키는 Deno env(SEOUL_OPEN_API_KEY)로만 읽고 하드코딩 없음 · --no-verify-jwt 공개 배포 주석',

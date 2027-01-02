@@ -557,13 +557,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             </div>
           )}
 
-          {heroNote && (
-            <div className="hero-note">
-              <Icon name="info" size={15} />
-              <span>{heroNote}</span>
-            </div>
-          )}
-
           <div className="hero-alarm-row">
             <div className="hero-alarm-info">
               <Icon name="bell" size={18} />
