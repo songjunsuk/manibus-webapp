@@ -515,6 +515,7 @@ const dispatchDaySrc = readFileSync(path.join(root, 'src/lib/dispatchDay.ts'), '
 const seedStoreSrc = readFileSync(path.join(root, 'src/data/seedStore.ts'), 'utf8');
 const allDispatchSrc = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
 check('8-44 공용 노선 순서 전면 통일 = 1000 → 1400 → 1500 → 9500 (ROUTE_NAMES · ROUTE_DISPLAY_ORDER · DAY_ROUTES · FORECAST_ROUTES · 시드 routeOrder · seedStore fallback · 전체 배차 칩)', JSON.stringify(ROUTE_NAMES) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && JSON.stringify(ROUTE_DISPLAY_ORDER) === JSON.stringify(ROUTE_NAMES) && dispatchDaySrc.includes("export const DAY_ROUTES = ['1000번', '1400번', '1500번', '9500번'] as const;") && forecastSrc.includes("export const FORECAST_ROUTES: readonly ForecastRoute[] = ['1000번', '1400번', '1500번', '9500번'];") && JSON.stringify(SEED_DISPATCH.routeOrder) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && seedStoreSrc.includes("['1000번', '1400번', '1500번', '9500번']") && !allDispatchSrc.includes('driverRouteOrder') && allDispatchSrc.includes('{routeOrder.map((name) => (') && allDispatchSrc.includes('routeOrder={routeOrder}'));
+check('8-45 전체 노선 배차표 제목 뒤 괄호 날짜 문구 제거 (기사 전체 배차 · 관리자 전 노선 배차 현황)', allDispatchSrc.includes('<h2>전체 노선 배차표</h2>') && !allDispatchSrc.includes('전체 노선 배차표{') && adminSrc.includes('<h2>전 노선 배차 현황</h2>'));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
 

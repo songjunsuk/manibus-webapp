@@ -50,7 +50,6 @@ export function AllDispatchPage() {
     return { key, label: shortLabel(key), dow: dateKeyToDow(key), rel, type: day?.type ?? '' };
   });
   const curKey = dayChips.some((c) => c.key === manualDate) ? manualDate : today;
-  const cur = myDates.find((d) => d.key === curKey);
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
   // 노선 순서는 공용 순서 그대로: 1000 → 1400 → 1500 → 9500 (2027-01-02 sw v47)
   const routeOrder =
@@ -132,7 +131,7 @@ export function AllDispatchPage() {
 
     <section className="card card-dispatch">
       <div className="section-head">
-        <h2>전체 노선 배차표{cur ? ` (${cur.label})` : ''}</h2>
+        <h2>전체 노선 배차표</h2>
         <span className="count">{snapshot.dispatch.updatedAt} 기준</span>
       </div>
 
