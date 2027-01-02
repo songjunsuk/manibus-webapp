@@ -43,6 +43,12 @@ import type {
   ManibusStore,
 } from './types';
 import { normalizePersonalCategory, visiblePersonalNotices } from '../personalNotice';
+import {
+  buildPersonalOrderSwapRow,
+  personalOrderSwapFromRow,
+  type PersonalOrderSwap,
+  type PersonalOrderSwapDbRow,
+} from '../personalOrderSwap';
 
 interface ProfileRecord {
   id: string;
@@ -394,17 +400,27 @@ export function createSupabaseStore(): ManibusStore {
 
     async fetchSnapshot(profile: Profile): Promise<AppSnapshot> {
       const sb = getSupabase();
-      const [dispatchRes, reserveRes, closedRes, leaveRes, maintRes, noticeRes, personalRes, deadlineRes] =
-        await Promise.all([
-          sb.from('dispatches').select('*').order('service_date', { ascending: true }),
-          sb.from('route_reserves').select('route, car'),
-          sb.from('closed_dates').select('date, closed, max_leave'),
-          sb.from('leave_requests').select('*').order('created_at', { ascending: false }),
-          sb.from('maintenance_requests').select('*').order('created_at', { ascending: false }),
-          sb.from('notices').select('*').order('created_at', { ascending: false }),
-          sb.from('personal_notices').select('*').order('created_at', { ascending: false }),
-          sb.from('deadlines').select('*').eq('active', true).order('due_date', { ascending: true }),
-        ]);
+      const [
+        dispatchRes,
+        reserveRes,
+        closedRes,
+        leaveRes,
+        maintRes,
+        noticeRes,
+        personalRes,
+        deadlineRes,
+        swapRes,
+      ] = await Promise.all([
+        sb.from('dispatches').select('*').order('service_date', { ascending: true }),
+        sb.from('route_reserves').select('route, car'),
+        sb.from('closed_dates').select('date, closed, max_leave'),
+        sb.from('leave_requests').select('*').order('created_at', { ascending: false }),
+        sb.from('maintenance_requests').select('*').order('created_at', { ascending: false }),
+        sb.from('notices').select('*').order('created_at', { ascending: false }),
+        sb.from('personal_notices').select('*').order('created_at', { ascending: false }),
+        sb.from('deadlines').select('*').eq('active', true).order('due_date', { ascending: true }),
+        sb.from('personal_order_swaps').select('*').eq('user_id', profile.id),
+      ]);
 
       // personal_notices 는 이번에 추가된 테이블 — 스키마 적용 전에만 빈 목록으로 대체한다.
       let personalRows: PersonalNoticeRecord[] = [];
@@ -414,6 +430,18 @@ export function createSupabaseStore(): ManibusStore {
         throw new Error(`데이터를 불러오지 못했어요: ${personalRes.error.message}`);
       } else {
         personalRows = (personalRes.data ?? []) as PersonalNoticeRecord[];
+      }
+
+      // personal_order_swaps 도 이번에 추가된 테이블 — 스키마 적용 전에만 빈 목록으로 대체한다.
+      let personalOrderSwaps: PersonalOrderSwap[] = [];
+      if (swapRes.error && isMissingTableError(swapRes.error)) {
+        console.warn('[manibus] personal_order_swaps 테이블이 아직 없습니다 (schema.sql 실행 필요):', swapRes.error.message);
+      } else if (swapRes.error) {
+        console.warn('[manibus] personal_order_swaps 를 불러오지 못했습니다:', swapRes.error.message);
+      } else {
+        personalOrderSwaps = ((swapRes.data ?? []) as PersonalOrderSwapDbRow[])
+          .map((row) => personalOrderSwapFromRow(row, profile.name))
+          .filter((swap): swap is PersonalOrderSwap => Boolean(swap));
       }
 
       const firstError = [
@@ -467,6 +495,7 @@ export function createSupabaseStore(): ManibusStore {
         personalNotices,
         deadlines,
         amendedDispatches: readAmended(),
+        personalOrderSwaps,
       };
     },
 
@@ -880,6 +909,34 @@ export function createSupabaseStore(): ManibusStore {
         { onConflict: 'endpoint' },
       );
       assertOk(error, '알람 구독 저장');
+    },
+
+    /**
+     * 본인 전용 순번 임시 변경을 public.personal_order_swaps 에 upsert.
+     * 원본 public.dispatches 는 건드리지 않는다 (dispatch-alarm 이 앱 꺼졌을 때도 이 행을 읽음).
+     */
+    async savePersonalOrderSwap(
+      userId: string,
+      swap: PersonalOrderSwap,
+      ownCar: string,
+    ): Promise<void> {
+      const sb = getSupabase();
+      const row = buildPersonalOrderSwapRow(swap, ownCar, userId);
+      const { error } = await sb
+        .from('personal_order_swaps')
+        .upsert({ ...row, updated_at: new Date().toISOString() }, { onConflict: 'user_id,service_date' });
+      assertOk(error, '순번 변경 저장');
+    },
+
+    /** 되돌리기 — 본인 행을 public.personal_order_swaps 에서 삭제 */
+    async deletePersonalOrderSwap(userId: string, date: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb
+        .from('personal_order_swaps')
+        .delete()
+        .eq('user_id', userId)
+        .eq('service_date', date);
+      assertOk(error, '순번 변경 되돌리기');
     },
 
     subscribe(profile: Profile, onChange: () => void): () => void {

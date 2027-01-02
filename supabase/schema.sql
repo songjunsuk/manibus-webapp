@@ -189,6 +189,28 @@ create index if not exists push_user_idx on public.push_subscriptions (user_id);
 alter table public.push_subscriptions
   add column if not exists lead_minutes_list integer[] default array[10]::integer[];
 
+-- 9) 기사 본인 전용 순번 임시 변경 (2027-01-02 · sw v41) --------------
+-- 기사끼리 합의로 그날 순번을 바꿨을 때 "내 화면·내 알람(앱 꺼졌을 때 푸시 포함)"만
+-- 바뀐 순번 기준으로 보여 주기 위한 본인 전용 행. 원본 public.dispatches 는 절대 건드리지 않는다.
+-- car 는 "그날 내가 실제로 타는 차"(순번·시간만 = 본인 원래 차 / 차량까지 같이 = 상대 차).
+create table if not exists public.personal_order_swaps (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  service_date text not null,
+  route text not null,
+  order_no integer not null,
+  shift text not null,
+  car text not null,
+  time_range text not null,
+  first_start text not null,
+  trips text[] not null default '{}',
+  partner_name text not null default '',
+  mode text not null default 'time_only',
+  updated_at timestamptz not null default now(),
+  primary key (user_id, service_date)
+);
+
+create index if not exists personal_order_swaps_date_idx on public.personal_order_swaps (service_date);
+
 -- updated_at 트리거 ------------------------------------------
 drop trigger if exists trg_dispatches_updated on public.dispatches;
 create trigger trg_dispatches_updated
@@ -213,6 +235,11 @@ create trigger trg_push_updated
 drop trigger if exists trg_reserves_updated on public.route_reserves;
 create trigger trg_reserves_updated
   before update on public.route_reserves
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_order_swap_updated on public.personal_order_swaps;
+create trigger trg_order_swap_updated
+  before update on public.personal_order_swaps
   for each row execute function public.set_updated_at();
 
 -- ============================================================
@@ -348,6 +375,7 @@ alter table public.notices enable row level security;
 alter table public.personal_notices enable row level security;
 alter table public.deadlines enable row level security;
 alter table public.push_subscriptions enable row level security;
+alter table public.personal_order_swaps enable row level security;
 
 -- profiles: 본인 또는 관리자만 조회, 수정은 관리자만 (권한 승격 방지)
 drop policy if exists "profiles_select_own_or_admin" on public.profiles;
@@ -505,6 +533,28 @@ create policy "push_update_own" on public.push_subscriptions
 
 drop policy if exists "push_delete_own" on public.push_subscriptions;
 create policy "push_delete_own" on public.push_subscriptions
+  for delete to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+
+-- personal_order_swaps: push_subscriptions 와 같은 패턴 — 본인 행만 조회·쓰기(관리자는 조회·삭제 가능)
+drop policy if exists "order_swap_select_own" on public.personal_order_swaps;
+create policy "order_swap_select_own" on public.personal_order_swaps
+  for select to authenticated
+  using (user_id = auth.uid() or public.is_admin());
+
+drop policy if exists "order_swap_insert_own" on public.personal_order_swaps;
+create policy "order_swap_insert_own" on public.personal_order_swaps
+  for insert to authenticated
+  with check (user_id = auth.uid());
+
+drop policy if exists "order_swap_update_own" on public.personal_order_swaps;
+create policy "order_swap_update_own" on public.personal_order_swaps
+  for update to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
+drop policy if exists "order_swap_delete_own" on public.personal_order_swaps;
+create policy "order_swap_delete_own" on public.personal_order_swaps
   for delete to authenticated
   using (user_id = auth.uid() or public.is_admin());
 

@@ -15,6 +15,7 @@ import type {
   Profile,
   PushSubscriptionPayload,
 } from '../../types';
+import type { PersonalOrderSwap } from '../personalOrderSwap';
 
 export type StoreMode = 'local' | 'supabase';
 
@@ -32,6 +33,11 @@ export interface AppSnapshot {
   deadlines: Deadline[];
   /** 관리자가 올린 수정 배차표 이미지 (localStorage 보관) */
   amendedDispatches: AmendedDispatch[];
+  /**
+   * 본인 전용 순번 임시 변경 (public.personal_order_swaps · 로그인/새로고침 시 병합).
+   * Supabase 모드에서만 채워진다. 없으면(로컬 데모) 병합하지 않는다.
+   */
+  personalOrderSwaps?: PersonalOrderSwap[];
 }
 
 export interface CreateLeaveInput {
@@ -142,6 +148,12 @@ export interface ManibusStore {
 
   // 웹 푸시 구독
   savePushSubscription(userId: string, sub: PushSubscriptionPayload): Promise<void>;
+
+  // 기사 본인 전용 순번 임시 변경 (public.personal_order_swaps — 원본 dispatches 는 건드리지 않음)
+  /** localStorage 저장에 더해 본인 행을 DB에 upsert (백그라운드 푸시도 바뀐 순번 기준으로) */
+  savePersonalOrderSwap(userId: string, swap: PersonalOrderSwap, ownCar: string): Promise<void>;
+  /** 되돌리기 — 본인 행을 DB에서 삭제 */
+  deletePersonalOrderSwap(userId: string, date: string): Promise<void>;
 
   // 실시간 변경 알림(다른 탭/세션 변경 시 콜백)
   subscribe(profile: Profile, onChange: () => void): () => void;

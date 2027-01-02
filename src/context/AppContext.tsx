@@ -26,6 +26,16 @@ import {
   subscribeWebPush,
   type NotificationPermissionState,
 } from '../lib/notifications';
+import {
+  applyPersonalSwapsToAlarmInputs,
+  loadPersonalSwaps,
+  mergePersonalSwaps,
+  removePersonalSwap,
+  savePersonalSwap,
+  savePersonalSwaps,
+  type PersonalOrderSwap,
+  type PersonalSwapMap,
+} from '../lib/personalOrderSwap';
 import { getStore, storeMode } from '../lib/store';
 import type { AppSnapshot, ManibusStore, StoreMode } from '../lib/store/types';
 import type { Profile } from '../types';
@@ -73,6 +83,10 @@ interface AppContextValue {
   refreshPushState: () => Promise<void>;
   enablePush: () => Promise<void>;
   notify: (message: string) => void;
+  /** 기사모드 '내 화면·내 알람만 임시 순번 변경' (localStorage 전용 · DB 쓰기 없음) */
+  personalSwaps: PersonalSwapMap;
+  applyOrderSwap: (swap: PersonalOrderSwap) => void;
+  clearOrderSwap: (date: string) => void;
 }
 
 const DEFAULT_ALARM: AlarmPrefs = { enabled: false, leadMinutes: 10, leadMinutesList: [10] };
@@ -112,6 +126,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [pushBusy, setPushBusy] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const toastTimerRef = useRef<number | null>(null);
+  // 내 화면·내 알람만 바꾸는 임시 순번 변경 (기기 localStorage 전용, DB 쓰기 없음)
+  const [personalSwaps, setPersonalSwaps] = useState<PersonalSwapMap>(() => loadPersonalSwaps());
 
   const notify = useCallback((message: string) => {
     setToastMessage(message);
@@ -127,6 +143,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
   );
 
   // 세션 복원 (로컬: localStorage / Supabase: auth 세션)
+  // 로그인·스냅샷 새로고침 시 서버(personal_order_swaps)의 내 행을 localStorage 와 병합한다.
+  const mergeSnapshotSwaps = useCallback((snap: AppSnapshot | null, driverName: string) => {
+    const dbSwaps = snap?.personalOrderSwaps;
+    if (!dbSwaps || !driverName) return;
+    const current = loadPersonalSwaps();
+    const next = mergePersonalSwaps(current, driverName, dbSwaps);
+    if (JSON.stringify(next) === JSON.stringify(current)) return;
+    savePersonalSwaps(next);
+    setPersonalSwaps(next);
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -137,6 +164,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (!cancelled) {
             setProfile(restored);
             setSnapshot(snap);
+            mergeSnapshotSwaps(snap, restored.name);
           }
         }
       } catch (error) {
@@ -148,17 +176,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [store]);
+  }, [store, mergeSnapshotSwaps]);
 
   const refresh = useCallback(async () => {
     if (!profile) return;
     try {
       const snap = await store.fetchSnapshot(profile);
       setSnapshot(snap);
+      mergeSnapshotSwaps(snap, profile.name);
     } catch (error) {
       notify(error instanceof Error ? error.message : '데이터를 새로 불러오지 못했어요.');
     }
-  }, [profile, store, notify]);
+  }, [profile, store, notify, mergeSnapshotSwaps]);
 
   // 다른 탭/상대방(관리자↔기사님)의 변경을 즉시 반영
   useEffect(() => {
@@ -211,12 +240,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const snap = await store.fetchSnapshot(nextProfile);
         setProfile(nextProfile);
         setSnapshot(snap);
+        mergeSnapshotSwaps(snap, nextProfile.name);
         return null;
       } catch (error) {
         return error instanceof Error ? error.message : '로그인에 실패했어요.';
       }
     },
-    [store],
+    [store, mergeSnapshotSwaps],
   );
 
   const signOut = useCallback(async () => {
@@ -429,6 +459,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [alarm.leadMinutes, alarm.leadMinutesList, notify, profile, refreshPushState, store]);
 
+  const applyOrderSwap = useCallback(
+    (swap: PersonalOrderSwap) => {
+      const next = savePersonalSwap(swap);
+      setPersonalSwaps(next);
+      notify(`${swap.partnerName}님과 순번을 바꿨어요. 내 화면과 알람에만 적용돼요.`);
+      if (!profile) return;
+      // 백그라운드 푸시(앱이 꺼졌을 때)도 바뀐 순번 기준으로 오도록 본인 전용 테이블에 저장.
+      // 오프라인·오류 시에도 로컬 화면은 그대로 유지하고 콘솔 경고만 남긴다.
+      const ownCar = snapshot?.dispatch.myDates?.find((day) => day.key === swap.date)?.car ?? '';
+      void store.savePersonalOrderSwap(profile.id, swap, ownCar).catch((error) => {
+        console.warn('[manibus] 순번 변경 서버 저장 실패(로컬 화면은 유지):', error);
+      });
+    },
+    [notify, profile, snapshot, store],
+  );
+
+  const clearOrderSwap = useCallback(
+    (date: string) => {
+      if (!profile) return;
+      const next = removePersonalSwap(profile.name, date);
+      setPersonalSwaps(next);
+      notify('원래 배차로 되돌렸어요.');
+      void store.deletePersonalOrderSwap(profile.id, date).catch((error) => {
+        console.warn('[manibus] 순번 변경 서버 삭제 실패(로컬 화면은 유지):', error);
+      });
+    },
+    [notify, profile, store],
+  );
+
+  // 내 배차 임시 순번 변경을 반영한 로컬 알람 입력 (원본 스냅샷은 그대로 둔다)
+  const alarmInputs = useMemo(() => {
+    if (!profile) return null;
+    return applyPersonalSwapsToAlarmInputs(
+      snapshot?.dispatch.myDates,
+      snapshot?.dispatch.dates,
+      profile.name,
+      personalSwaps,
+    );
+  }, [profile, snapshot, personalSwaps]);
+
   // 앱이 열려 있는 동안 회차별 출발 전 로컬 알림 예약 (7일 이내 배차)
   // 선택한 모든 시점(10분 전·5분 전)의 기점(부평) 출발 + 회차지(양재) 출발 알람을 예약하고,
   // 같은 알람(키에 시점 포함)은 한 번만 보낸다.
@@ -437,9 +507,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const timers: number[] = [];
     const now = Date.now();
     const sentKeys = loadSentAlarmKeys(profile.id, now);
+    if (!alarmInputs) return undefined;
     const alarms = buildDepartureAlarmsForLeads(
-      snapshot.dispatch.myDates,
-      snapshot.dispatch.dates,
+      alarmInputs.myDates,
+      alarmInputs.dates,
       profile.name,
       alarm.leadMinutesList,
       now,
@@ -461,7 +532,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => {
       timers.forEach((id) => window.clearTimeout(id));
     };
-  }, [profile, snapshot, alarm.enabled, alarm.leadMinutesList, notify]);
+  }, [profile, snapshot, alarmInputs, alarm.enabled, alarm.leadMinutesList, notify]);
 
   const value = useMemo<AppContextValue>(
     () => ({
@@ -485,6 +556,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshPushState,
       enablePush,
       notify,
+      personalSwaps,
+      applyOrderSwap,
+      clearOrderSwap,
     }),
     [
       store,
@@ -506,6 +580,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshPushState,
       enablePush,
       notify,
+      personalSwaps,
+      applyOrderSwap,
+      clearOrderSwap,
     ],
   );
 

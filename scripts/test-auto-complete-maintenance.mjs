@@ -293,9 +293,9 @@ const weekendData = applyOfficial9500ToDispatch(clone(SEED_DISPATCH), '송준석
 const hasReturnArrive = (key) => weekendData.dates.find((d) => d.key === key).routes['9500번'].shifts['오전'].rows.some((row) => row.trips.some((t) => t.returnArrive));
 check('12-8 1/1(공휴일)·1/3(주말) 9500번에는 공식 시간표가 덮이지 않음', !hasReturnArrive('2027-01-01') && !hasReturnArrive('2027-01-03'));
 
-// ── 13. 서비스워커 캐시 v40 ──────────────────────────────────
+// ── 13. 서비스워커 캐시 v41 ──────────────────────────────────
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('13-1 sw.js 캐시 manibus-shell-v40', swSrc.includes("const CACHE_NAME = 'manibus-shell-v40'"));
+check('13-1 sw.js 캐시 manibus-shell-v41', swSrc.includes("const CACHE_NAME = 'manibus-shell-v41'"));
 
 rmSync(tempDir, { recursive: true, force: true });
 

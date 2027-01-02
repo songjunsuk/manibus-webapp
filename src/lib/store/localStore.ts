@@ -27,6 +27,7 @@ import type {
   PushSubscriptionPayload,
 } from '../../types';
 import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, CreatePersonalNoticeInput, MaintenancePatch, ManibusStore } from './types';
+import type { PersonalOrderSwap } from '../personalOrderSwap';
 import { normalizePersonalCategory, visiblePersonalNotices } from '../personalNotice';
 import { applyDayRowOverrides, sanitizeDayRows } from '../dispatchDay';
 
@@ -557,6 +558,18 @@ export function createLocalStore(): ManibusStore {
         list.push({ ...sub, id: newId('ps'), user_id: userId, created_at: new Date().toISOString() });
       }
       writeJSON(K.push, list);
+    },
+
+    // 로컬(데모) 모드: 순번 임시 변경은 localStorage(manibus.personalOrderSwap.v1)에만 저장된다.
+    async savePersonalOrderSwap(userId: string, swap: PersonalOrderSwap, ownCar: string): Promise<void> {
+      void userId;
+      void swap;
+      void ownCar;
+    },
+
+    async deletePersonalOrderSwap(userId: string, date: string): Promise<void> {
+      void userId;
+      void date;
     },
 
     subscribe(profile: Profile, onChange: () => void): () => void {

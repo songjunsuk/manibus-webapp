@@ -57,11 +57,35 @@ import {
 } from '../../lib/exIncidents';
 import { ROUTES } from '../../data/routes';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
+import { OrderSwapSheet } from '../../components/OrderSwapSheet';
+import {
+  applyPersonalSwapToDispatchDay,
+  applyPersonalSwapsToMyDates,
+  createPersonalOrderSwap,
+  getPersonalSwap,
+  getSwapCandidates,
+  type OrderSwapMode,
+  type SwapCandidate,
+} from '../../lib/personalOrderSwap';
 
 const DATE_KEY = 'manibus.driver.date';
 
 export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
-  const { profile, snapshot, store, refresh, alarm, setAlarmEnabled, toggleAlarmLeadMinute, notify } = useApp();
+  const {
+    profile,
+    snapshot,
+    store,
+    refresh,
+    alarm,
+    setAlarmEnabled,
+    toggleAlarmLeadMinute,
+    notify,
+    personalSwaps,
+    applyOrderSwap,
+    clearOrderSwap,
+  } = useApp();
+  // '순번 변경' 시트 열림 상태 (내 화면·내 알람만 임시 변경)
+  const [swapOpen, setSwapOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
   // 사용자가 날짜 칩으로 직접 고른 날짜(세션 동안 유지). 없으면 자동 표시 날짜를 따른다.
   const [manualDate, setManualDate] = useState<string>(() => {
@@ -212,7 +236,10 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     () => filterExIncidentsForRoute(exIncidents?.items ?? [], myRoute, seoulRouteLines),
     [exIncidents, myRoute, seoulRouteLines],
   );
-  const myDates = useMemo(() => snapshot?.dispatch.myDates ?? [], [snapshot]);
+  const myDates = useMemo(
+    () => applyPersonalSwapsToMyDates(snapshot?.dispatch.myDates ?? [], profile?.name ?? '', personalSwaps),
+    [snapshot, profile?.name, personalSwaps],
+  );
   const autoDisplay = useMemo(() => resolveAutoDisplayDate(myDates, now), [myDates, now]);
 
   if (!profile || !snapshot) {
@@ -220,6 +247,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   }
 
   const selectDate = (key: string) => {
+    setSwapOpen(false);
     setManualDate(key);
     try {
       sessionStorage.setItem(DATE_KEY, key);
@@ -282,7 +310,24 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           : cur.type
       : '';
 
-  const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
+  const rawDayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
+  // 이 날짜에 내 화면용 임시 순번 변경이 있으면, 내 알람·회차 표시 계산에도 상대 순번을 적용한다.
+  // (원본 배차표·다른 기사 화면·관리자 화면은 그대로)
+  const curSwap = getPersonalSwap(personalSwaps, profile.name, curKey);
+  const dayBoard =
+    curSwap && rawDayBoard ? applyPersonalSwapToDispatchDay(rawDayBoard, profile.name, curSwap) : rawDayBoard;
+  const canSwap = Boolean(
+    cur && rawDayBoard && (cur.type === '오전' || cur.type === '오후') && cur.order !== '-' && cur.car !== '-',
+  );
+  const swapCandidates = canSwap && rawDayBoard && cur ? getSwapCandidates(rawDayBoard, cur.route, profile.name) : [];
+  const handleApplySwap = (partner: SwapCandidate, mode: OrderSwapMode) => {
+    applyOrderSwap(createPersonalOrderSwap(curKey, profile.name, partner, mode));
+    setSwapOpen(false);
+  };
+  const handleClearSwap = () => {
+    clearOrderSwap(curKey);
+    setSwapOpen(false);
+  };
   const heroNote = visibleNoteText(cur?.note);
   // 홈 알람 카드: 그 날짜 회차들의 선택한 시점(10분·5분 전) 부평 출발 · 양재 출발 시각
   const dayAlarms = buildDayAlarmsForLeads(cur, dayBoard, profile.name, alarm.leadMinutesList);
@@ -556,6 +601,32 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
               : heroNote || cur.type}
           </div>
 
+          {canSwap && (
+            <div className="hero-swap-row">
+              {curSwap ? (
+                <>
+                  <span className="hero-swap-badge">순번 변경됨 · {curSwap.partnerName}님과</span>
+                  <span className="hero-swap-actions">
+                    <button
+                      type="button"
+                      className="hero-swap-btn"
+                      onClick={() => setSwapOpen(true)}
+                    >
+                      다시 변경
+                    </button>
+                    <button type="button" className="hero-swap-btn" onClick={handleClearSwap}>
+                      되돌리기
+                    </button>
+                  </span>
+                </>
+              ) : (
+                <button type="button" className="hero-swap-btn" onClick={() => setSwapOpen(true)}>
+                  순번 변경
+                </button>
+              )}
+            </div>
+          )}
+
           {isReplacement && activeReplacement && replaceInfo && (
             <div className="hero-replace-box">
               <strong>
@@ -682,6 +753,19 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       </section>
 
         </>
+      )}
+
+      {swapOpen && cur && (
+        <OrderSwapSheet
+          key={`${curKey}-${curSwap?.partnerName ?? ''}-${curSwap?.mode ?? ''}`}
+          dateLabel={cur.label}
+          candidates={swapCandidates}
+          currentPartnerName={curSwap?.partnerName}
+          currentMode={curSwap?.mode}
+          onApply={handleApplySwap}
+          onClear={handleClearSwap}
+          onClose={() => setSwapOpen(false)}
+        />
       )}
     </>
   );

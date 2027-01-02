@@ -1,6 +1,12 @@
 // ============================================================
 // 마니버스 배차 · 출발 전 Web Push 발송 (Supabase Edge Function)
 //
+// v7 (2027-01-02): 기사 본인 전용 순번 임시 변경(public.personal_order_swaps) 반영
+// - 오늘·내일 분량의 personal_order_swaps 를 함께 읽어, (driver_id, service_date) 에
+//   매칭되는 행이 있으면 그 행의 route · car · trips · first_start 로 덮어서 알람 창 검사·발송
+//   (앱이 꺼져 있을 때 오는 푸시도 바뀐 순번의 출발 시각 기준으로 온다)
+// - 원본 public.dispatches 는 읽기만 하며 절대 수정하지 않는다.
+//
 // - push_subscriptions.lead_minutes_list (예: {10,5}) 우선, 없으면 lead_minutes 사용
 // - dispatches.trips 의 모든 회차 문자열(예: "1회차 07:05~09:20")에서 HH:MM 출발 시각을 모두 뽑고
 //   (없으면 first_start), 각 출발 시각 × 각 lead 분 전이 [now, now+70초) 창에 들어오면 발송
@@ -77,6 +83,26 @@ interface SubRow {
   lead_minutes_list: number[] | null;
 }
 
+interface OrderSwapRow {
+  user_id: string;
+  service_date: string;
+  route: string;
+  car: string | null;
+  first_start: string | null;
+  trips: string[] | null;
+}
+
+/** personal_order_swaps 테이블이 아직 없을 때(스키마 적용 전)만 빈 목록으로 대체하기 위한 판별 */
+function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  const message = error.message ?? '';
+  return (
+    error.code === 'PGRST205' ||
+    error.code === '42P01' ||
+    /Could not find the table|does not exist/i.test(message)
+  );
+}
+
 const MIN_LEAD = 1;
 const MAX_LEAD = 120;
 
@@ -116,42 +142,6 @@ function resolveLeads(sub: SubRow): number[] {
   return [legacy];
 }
 
-/** 'HH:MM' 문자열 하나를 { h, m } 로 (유효하지 않으면 null) */
-function parseHm(text: string): { h: number; m: number } | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
-  if (!match) return null;
-  const h = Number(match[1]);
-  const m = Number(match[2]);
-  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
-  if (h > 30 || m > 59) return null;
-  return { h, m };
-}
-
-/**
- * 배차 행의 출발 시각들 ('HH:MM').
- * trips 의 각 회차 문자열에서 나오는 HH:MM 을 모두 모으고(예: "1회차 07:05~09:20" → 07:05, 09:20),
- * 하나도 없으면 first_start 를 쓴다.
- */
-function extractStartTimes(d: DispatchRow): string[] {
-  const found = new Set<string>();
-  const trips = Array.isArray(d.trips) ? d.trips : [];
-  for (const value of trips) {
-    const text = String(value ?? '');
-    const regex = /(\d{1,2}):(\d{2})/g;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(text)) !== null) {
-      const hm = parseHm(`${match[1]}:${match[2]}`);
-      if (!hm) continue;
-      found.add(`${String(hm.h).padStart(2, '0')}:${String(hm.m).padStart(2, '0')}`);
-    }
-  }
-  if (found.size === 0 && d.first_start) {
-    const hm = parseHm(String(d.first_start).slice(0, 5));
-    if (hm) found.add(`${String(hm.h).padStart(2, '0')}:${String(hm.m).padStart(2, '0')}`);
-  }
-  return Array.from(found);
-}
-
 /** 서울 날짜(YYYY-MM-DD) + 'HH:MM'(24시 이상 허용) → epoch ms */
 function seoulStartMs(dateKey: string, hm: { h: number; m: number }): number {
   const dayStart = Date.parse(`${dateKey}T00:00:00+09:00`);
@@ -173,9 +163,28 @@ Deno.serve(async () => {
 
     const dispatches = (dispatchData ?? []) as DispatchRow[];
     if (dispatches.length === 0) {
-      return new Response(JSON.stringify({ sent: 0, reason: 'no dispatches' }), {
+      return new Response(JSON.stringify({ sent: 0, reason: 'no dispatches', swaps: 0 }), {
         headers: { 'Content-Type': 'application/json' },
       });
+    }
+
+    // 기사 본인 전용 순번 임시 변경 (오늘·내일) — 있으면 배차 행을 그 순번 기준으로 덮어쓴다.
+    const { data: swapData, error: swapError } = await supabase
+      .from('personal_order_swaps')
+      .select('user_id, service_date, route, car, first_start, trips')
+      .in('service_date', [todayKey, tomorrowKey]);
+    let swapRows: OrderSwapRow[] = [];
+    if (swapError && isMissingTableError(swapError)) {
+      console.warn('[dispatch-alarm] personal_order_swaps 테이블 없음(schema.sql 필요):', swapError.message);
+    } else if (swapError) {
+      throw swapError;
+    } else {
+      swapRows = (swapData ?? []) as OrderSwapRow[];
+    }
+    const swapByKey = new Map<string, OrderSwapRow>();
+    for (const swap of swapRows) {
+      if (!swap || !swap.user_id || !swap.service_date) continue;
+      swapByKey.set(`${swap.user_id}::${String(swap.service_date).slice(0, 10)}`, swap);
     }
 
     const { data: subData, error: subError } = await supabase
@@ -194,6 +203,7 @@ Deno.serve(async () => {
 
     let sent = 0;
     let due = 0;
+    let swaps = 0;
     const staleIds: string[] = [];
     const nowMs = now.getTime();
     // Cron 이 매분 실행되므로 "지금부터 70초 안"에 울려야 하는 알람만 발송합니다.
@@ -204,13 +214,18 @@ Deno.serve(async () => {
       const userSubs = subsByUser.get(d.driver_id) ?? [];
       if (userSubs.length === 0) continue;
 
-      const startTimes = extractStartTimes(d);
+      // 본인 전용 순번 임시 변경이 있으면 route · car · trips · first_start 를 그 행 기준으로 덮어쓴다.
+      const swap = swapByKey.get(`${d.driver_id}::${String(d.service_date).slice(0, 10)}`);
+      const row: DispatchRow = swap ? applyOrderSwapOverride(d, swap) : d;
+      if (swap) swaps += 1;
+
+      const startTimes = extractStartTimes(row);
       if (startTimes.length === 0) continue;
 
       for (const startTime of startTimes) {
         const hm = parseHm(startTime);
         if (!hm) continue;
-        const startMs = seoulStartMs(String(d.service_date).slice(0, 10), hm);
+        const startMs = seoulStartMs(String(row.service_date).slice(0, 10), hm);
 
         for (const sub of userSubs) {
           for (const lead of resolveLeads(sub)) {
@@ -219,9 +234,9 @@ Deno.serve(async () => {
             due += 1;
 
             const payload = JSON.stringify({
-              title: `[마니버스] ${d.route} 출발 ${lead}분 전`,
-              body: `${startTime} · ${d.car ?? '차량 미정'} · 출발 준비해 주세요.`,
-              tag: `dispatch-alarm-${d.id}-${startTime}-${lead}`,
+              title: `[마니버스] ${row.route} 출발 ${lead}분 전`,
+              body: `${startTime} · ${row.car ?? '차량 미정'} · 출발 준비해 주세요.`,
+              tag: `dispatch-alarm-${row.id}-${startTime}-${lead}`,
               url: '/',
             });
 
@@ -255,6 +270,7 @@ Deno.serve(async () => {
         staleRemoved: staleIds.length,
         dispatches: dispatches.length,
         subscriptions: subs.length,
+        swaps,
       }),
       { headers: { 'Content-Type': 'application/json' } },
     );
@@ -266,3 +282,56 @@ Deno.serve(async () => {
     });
   }
 });
+
+// ── 순수 함수 (scripts/test-personal-order-swap.mjs 에서도 그대로 추출해 검증) ──
+
+/** 'HH:MM' 문자열 하나를 { h, m } 로 (유효하지 않으면 null) */
+export function parseHm(text: string): { h: number; m: number } | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null;
+  if (h > 30 || m > 59) return null;
+  return { h, m };
+}
+
+/**
+ * 배차 행의 출발 시각들 ('HH:MM').
+ * trips 의 각 회차 문자열에서 나오는 HH:MM 을 모두 모으고(예: "1회차 07:05~09:20" → 07:05, 09:20),
+ * 하나도 없으면 first_start 를 쓴다.
+ */
+export function extractStartTimes(d: DispatchRow): string[] {
+  const found = new Set<string>();
+  const trips = Array.isArray(d.trips) ? d.trips : [];
+  for (const value of trips) {
+    const text = String(value ?? '');
+    const regex = /(\d{1,2}):(\d{2})/g;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      const hm = parseHm(`${match[1]}:${match[2]}`);
+      if (!hm) continue;
+      found.add(`${String(hm.h).padStart(2, '0')}:${String(hm.m).padStart(2, '0')}`);
+    }
+  }
+  if (found.size === 0 && d.first_start) {
+    const hm = parseHm(String(d.first_start).slice(0, 5));
+    if (hm) found.add(`${String(hm.h).padStart(2, '0')}:${String(hm.m).padStart(2, '0')}`);
+  }
+  return Array.from(found);
+}
+
+/**
+ * 기사 본인 전용 순번 임시 변경(personal_order_swaps) 행을 배차 행에 덮어쓴다.
+ * route · car · trips · first_start 를 그 행 기준으로 교체하며 원본 dispatch 행은 mutate 하지 않는다.
+ */
+export function applyOrderSwapOverride(d: DispatchRow, swap: OrderSwapRow | null | undefined): DispatchRow {
+  if (!swap) return d;
+  return {
+    ...d,
+    route: swap.route || d.route,
+    car: swap.car ?? d.car,
+    first_start: swap.first_start ?? d.first_start,
+    trips: Array.isArray(swap.trips) ? swap.trips : [],
+  };
+}
