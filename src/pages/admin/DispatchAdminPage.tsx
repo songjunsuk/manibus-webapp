@@ -5,6 +5,7 @@ import { DispatchHistoryList } from '../../components/DispatchHistoryList';
 import { RosterAdminCard } from '../../components/RosterAdminCard';
 import { RosterChangeSheet } from '../../components/RosterChangeSheet';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
+import { DirectSwapCard } from './MaintenancePage';
 import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
 import { searchDispatchHistory } from '../../lib/dispatchSearch';
@@ -58,14 +59,34 @@ interface ParsePreview {
 }
 
 /**
- * 관리자 · 배차 탭
- * - 전 노선 배차 현황(시작일~종료일 기간 + 통합 검색)
+ * 관리자 · 배차 탭 (하단 탭과 별개로 안에서 3칸 서브탭: 전 노선 배차 | 배차 수정 | 편성 관리)
+ * - 전 노선 배차: 전 노선 배차 현황(시작일~종료일 기간 + 통합 검색)
  *   · 하루만 선택(시작일 = 종료일): 노선별 1장 카드 안에 오전 | 오후를 나란히
  *   · 여러 날 기간(시작일 < 종료일): 기간 안의 기록을 날짜별 목록으로
- * - 수정 배차표 이미지 업로드·목록
+ * - 배차 수정: 수정 배차표 이미지 업로드·목록 + 직접 대차 등록(DirectSwapCard)
+ * - 편성 관리: 기사별 편성 관리(RosterAdminCard · 변동 감지 · + 기사 추가)
  */
+type AdminDispatchSub = 'dispatch' | 'edit' | 'roster';
+const ADMIN_DISPATCH_SUB_KEY = 'manibus.admin.dispatchsub';
+
 export function DispatchAdminPage() {
   const { profile, snapshot, store, refresh, notify } = useApp();
+  const [sub, setSub] = useState<AdminDispatchSub>(() => {
+    try {
+      const saved = sessionStorage.getItem(ADMIN_DISPATCH_SUB_KEY);
+      return saved === 'edit' || saved === 'roster' ? saved : 'dispatch';
+    } catch {
+      return 'dispatch';
+    }
+  });
+  const changeSub = (next: AdminDispatchSub) => {
+    setSub(next);
+    try {
+      sessionStorage.setItem(ADMIN_DISPATCH_SUB_KEY, next);
+    } catch {
+      // 무시
+    }
+  };
   // 배차 현황 기간: 시작일 · 종료일 두 칸 (기본 = 둘 다 오늘 → 하루만 보기)
   const [startDate, setStartDate] = useState<string>(() => todayKey());
   const [endDate, setEndDate] = useState<string>(() => todayKey());
@@ -380,6 +401,34 @@ export function DispatchAdminPage() {
 
   return (
     <>
+      <div className="chip-row sub-tabs" role="group" aria-label="배차 구분">
+        <button
+          type="button"
+          className={`chip${sub === 'dispatch' ? ' active' : ''}`}
+          aria-pressed={sub === 'dispatch'}
+          onClick={() => changeSub('dispatch')}
+        >
+          전 노선 배차
+        </button>
+        <button
+          type="button"
+          className={`chip${sub === 'edit' ? ' active' : ''}`}
+          aria-pressed={sub === 'edit'}
+          onClick={() => changeSub('edit')}
+        >
+          배차 수정
+        </button>
+        <button
+          type="button"
+          className={`chip${sub === 'roster' ? ' active' : ''}`}
+          aria-pressed={sub === 'roster'}
+          onClick={() => changeSub('roster')}
+        >
+          편성 관리
+        </button>
+      </div>
+
+      {sub === 'dispatch' && (
       <section className="card card-dispatch">
         <div className="section-head">
           <h2>전 노선 배차 현황</h2>
@@ -456,7 +505,10 @@ export function DispatchAdminPage() {
           </div>
         )}
       </section>
+      )}
 
+      {sub === 'edit' && (
+      <>
       <section className="card card-amended-admin">
         <div className="section-head">
           <h2>수정 배차표</h2>
@@ -761,13 +813,18 @@ export function DispatchAdminPage() {
           />
         </div>
       </section>
+      <DirectSwapCard />
+      </>
+      )}
 
       <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
 
+      {sub === 'roster' && (
       <RosterAdminCard
         date={rangeFrom}
         onChanges={(date, items) => setRosterChanges({ date, items })}
       />
+      )}
 
       {rosterChanges && (
         <RosterChangeSheet

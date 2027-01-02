@@ -19,6 +19,7 @@ import {
 import type { MaintenanceRequest } from '../../types';
 
 const DIRECT_CATEGORY = '정비 대차';
+const MAINT_SUB_KEY = 'manibus.admin.maintsub';
 
 interface DirectSwapEntry {
   key: string;
@@ -35,6 +36,21 @@ function formatDirectDate(key: string): string {
 
 export function MaintenancePage() {
   const { snapshot } = useApp();
+  const [sub, setSub] = useState<'register' | 'active'>(() => {
+    try {
+      return sessionStorage.getItem(MAINT_SUB_KEY) === 'active' ? 'active' : 'register';
+    } catch {
+      return 'register';
+    }
+  });
+  const changeSub = (next: 'register' | 'active') => {
+    setSub(next);
+    try {
+      sessionStorage.setItem(MAINT_SUB_KEY, next);
+    } catch {
+      // 무시
+    }
+  };
   // 관리자 정비 탭에는 진행 중인 건만 보여 준다. '완료' 행은 기사 화면 알림·이력에서 계속 쓰므로 DB에는 그대로 둔다.
   const activeMaintenance = useMemo(
     () => (snapshot?.maintenance ?? []).filter((m) => m.status !== '완료'),
@@ -49,21 +65,44 @@ export function MaintenancePage() {
 
   return (
     <>
-      <DirectSwapCard />
+      <div className="chip-row sub-tabs cols-2" role="group" aria-label="정비 구분">
+        <button
+          type="button"
+          className={`chip${sub === 'register' ? ' active' : ''}`}
+          aria-pressed={sub === 'register'}
+          onClick={() => changeSub('register')}
+        >
+          등록
+        </button>
+        <button
+          type="button"
+          className={`chip${sub === 'active' ? ' active' : ''}`}
+          aria-pressed={sub === 'active'}
+          onClick={() => changeSub('active')}
+        >
+          진행 중
+        </button>
+      </div>
 
-      {activeMaintenance.length === 0 ? (
-        <section className="card">
-          <p className="empty-msg">진행 중인 정비 요청이 없어요.</p>
-        </section>
+      {sub === 'register' ? (
+        <DirectSwapCard />
       ) : (
-        activeMaintenance.slice(0, maintShow.shown).map((item) => <MaintAdminCard key={item.id} item={item} />)
+        <>
+          {activeMaintenance.length === 0 ? (
+            <section className="card">
+              <p className="empty-msg">진행 중인 정비 요청이 없어요.</p>
+            </section>
+          ) : (
+            activeMaintenance.slice(0, maintShow.shown).map((item) => <MaintAdminCard key={item.id} item={item} />)
+          )}
+          <ShowMoreButton
+            open={maintShow.open}
+            hidden={maintShow.hidden}
+            hasMore={maintShow.hasMore}
+            onToggle={maintShow.toggle}
+          />
+        </>
       )}
-      <ShowMoreButton
-        open={maintShow.open}
-        hidden={maintShow.hidden}
-        hasMore={maintShow.hasMore}
-        onToggle={maintShow.toggle}
-      />
     </>
   );
 }
@@ -98,7 +137,7 @@ function DriverSelect({
  * - 방식 A: 카톡 공지 문구를 붙여넣어 여러 건을 한 번에 분석 → 확인 → 일괄 등록
  * - 방식 B: 기사·원차·대차 차량을 직접 골라 바로 등록
  */
-function DirectSwapCard() {
+export function DirectSwapCard() {
   const { snapshot, store, refresh, notify } = useApp();
   const [pasteText, setPasteText] = useState('');
   const [rows, setRows] = useState<DirectSwapRow[]>([]);

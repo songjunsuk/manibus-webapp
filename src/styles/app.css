@@ -4462,11 +4462,14 @@ html[data-theme='dark'] .nav-current-line .stop-lane-center {
   color: var(--quiet);
 }
 
-/* 신청 탭 상단 3칸 서브탭 (내 근무 | 연차 신청 | 정비 요청 · 2027-01-02 sw v44) */
+/* 서브탭 3칸 공통 (신청 · 관리자 배차) · 2칸은 .cols-2 (관리자 정비 등록 | 진행 중 · 2027-01-02 sw v45) */
 .chip-row.sub-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+.chip-row.sub-tabs.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .sub-tabs .chip {
   width: 100%;
