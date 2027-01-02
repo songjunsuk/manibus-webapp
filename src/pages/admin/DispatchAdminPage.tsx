@@ -10,6 +10,7 @@ import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
 import { searchDispatchHistory } from '../../lib/dispatchSearch';
 import { compressImageFile, compressImageForParse } from '../../lib/image';
+import { scrollAppToTop } from '../../lib/scrollTop';
 import {
   buildDispatchDay,
   carWithUnit,
@@ -81,6 +82,8 @@ export function DispatchAdminPage() {
   });
   const changeSub = (next: AdminDispatchSub) => {
     setSub(next);
+    // 서브탭을 바꾸면(같은 칸을 다시 눌러도) 화면 맨 위로
+    scrollAppToTop();
     try {
       sessionStorage.setItem(ADMIN_DISPATCH_SUB_KEY, next);
     } catch {

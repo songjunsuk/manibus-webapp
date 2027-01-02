@@ -6,6 +6,7 @@ import { StatusTag } from '../../components/StatusTag';
 import { useApp } from '../../context/AppContext';
 import { DEMO_PROFILES } from '../../data/seedStore';
 import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
+import { scrollAppToTop } from '../../lib/scrollTop';
 import {
   buildDriverDirectory,
   collectKnownCars,
@@ -45,6 +46,8 @@ export function MaintenancePage() {
   });
   const changeSub = (next: 'register' | 'active') => {
     setSub(next);
+    // 서브탭을 바꾸면(같은 칸을 다시 눌러도) 화면 맨 위로
+    scrollAppToTop();
     try {
       sessionStorage.setItem(MAINT_SUB_KEY, next);
     } catch {

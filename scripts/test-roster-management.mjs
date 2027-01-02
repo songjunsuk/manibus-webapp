@@ -1,4 +1,4 @@
-// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v45 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥)
+// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v46 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥)
 // 실행: npm run test:roster  (node scripts/test-roster-management.mjs)
 import { build, transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -21,6 +21,7 @@ writeFileSync(
     `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
     `export { applyOfficial9500ToDispatch } from '${join('src/data/official9500.ts')}';`,
     `export { createLocalStore } from '${join('src/lib/store/localStore.ts')}';`,
+    `export { scrollAppToTop } from '${join('src/lib/scrollTop.ts')}';`,
   ].join('\n'),
 );
 
@@ -80,6 +81,7 @@ const {
   SEED_DISPATCH,
   applyOfficial9500ToDispatch,
   createLocalStore,
+  scrollAppToTop,
 } = mod;
 
 const results = [];
@@ -389,7 +391,48 @@ const noticesPageSrc = readFileSync(path.join(root, 'src/pages/admin/AdminNotice
 const noticeSubOrder = [...noticesPageSrc.matchAll(/aria-pressed=\{sub === '(all|personal)'\}[\s\S]{0,80}?\n\s+(전체 공지|개별 공지)\n/g)].map((m) => `${m[1]}:${m[2]}`);
 check('8-20 관리자 공지 탭 서브탭 2칸 순서 = 전체 공지 | 개별 공지 · cols-2 · sessionStorage manibus.admin.noticesub', JSON.stringify(noticeSubOrder) === JSON.stringify(['all:전체 공지', 'personal:개별 공지']) && noticesPageSrc.includes('className="chip-row sub-tabs cols-2" role="group" aria-label="공지 구분"') && noticesPageSrc.includes("const NOTICE_SUB_KEY = 'manibus.admin.noticesub';") && noticesPageSrc.includes("sessionStorage.getItem(NOTICE_SUB_KEY) === 'personal' ? 'personal' : 'all'") && noticesPageSrc.includes('sessionStorage.setItem(NOTICE_SUB_KEY, next)'), noticeSubOrder.join(' | '));
 check('8-21 공지 서브탭별 렌더: personal=PersonalNoticeAdminCard · all=새 공지 + 최근 공지', /sub === 'personal' \? \([\s\S]{0,120}<PersonalNoticeAdminCard \/>/.test(noticesPageSrc) && /\) : \([\s\S]{0,300}<h2>새 공지<\/h2>/.test(noticesPageSrc) && /<h2>최근 공지<\/h2>/.test(noticesPageSrc));
-check('8-6 sw.js 캐시 manibus-shell-v45', swSrc.includes("const CACHE_NAME = 'manibus-shell-v45'"));
+// ── 8c. 탭·서브탭 전환 시 맨 위로 스크롤 (sw v46) ──
+const scrollTopSrc = readFileSync(path.join(root, 'src/lib/scrollTop.ts'), 'utf8');
+check('8-22 scrollAppToTop 헬퍼: window.scrollTo(0,0) 즉시 + rAF 재실행 · 내부 컨테이너(.app/.app-content/main) 초기화', scrollTopSrc.includes('export function scrollAppToTop()') && scrollTopSrc.includes("window.scrollTo({ top: 0, left: 0, behavior: 'auto' })") && scrollTopSrc.includes('window.requestAnimationFrame(toTop)') && scrollTopSrc.includes("document.querySelectorAll<HTMLElement>('.app, .app-content, main')"));
+const savedWin = globalThis.window;
+const savedDoc = globalThis.document;
+const scrollCalls = [];
+const elApp = { scrollTop: 120 };
+const elContent = { scrollTop: 40 };
+const elMain = { scrollTop: 0 };
+const docEl = { scrollTop: 300 };
+const bodyEl = { scrollTop: 0 };
+const scrollingEl = { scrollTop: 300 };
+let rafCount = 0;
+globalThis.window = { scrollTo: (...args) => scrollCalls.push(args), requestAnimationFrame: (fn) => { rafCount += 1; fn(); } };
+globalThis.document = {
+  scrollingElement: scrollingEl,
+  documentElement: docEl,
+  body: bodyEl,
+  querySelectorAll: (sel) => (sel === '.app, .app-content, main' ? [elApp, elContent, elMain] : []),
+};
+scrollAppToTop();
+check(
+  '8-23 scrollAppToTop 동작: scrollTo({top:0,left:0,behavior:auto}) · window 내부 컨테이너 scrollTop 전부 0 · rAF 1회',
+  scrollCalls.length === 2 &&
+    JSON.stringify(scrollCalls[0]) === JSON.stringify([{ top: 0, left: 0, behavior: 'auto' }]) &&
+    elApp.scrollTop === 0 && elContent.scrollTop === 0 && elMain.scrollTop === 0 &&
+    scrollingEl.scrollTop === 0 && docEl.scrollTop === 0 && rafCount === 1,
+  JSON.stringify(scrollCalls),
+);
+// scrollTo 옵션 미지원 브라우저 폴백: 인자 2개 (0, 0)
+const fallbackCalls = [];
+globalThis.window = { scrollTo: (...args) => { fallbackCalls.push(args); if (typeof args[0] === 'object') throw new Error('unsupported'); } };
+scrollAppToTop();
+check('8-24 scrollTo 옵션 미지원 폴백: window.scrollTo(0, 0) 호출', JSON.stringify(fallbackCalls[1]) === JSON.stringify([0, 0]), JSON.stringify(fallbackCalls));
+globalThis.window = savedWin;
+globalThis.document = savedDoc;
+// 하단 탭(기사 5탭·관리자 4탭) + 상단 서브탭 4곳의 전환 함수가 모두 scrollAppToTop을 호출
+const tabChangeBlocks = [driverAppSrc, adminAppSrc].map((s) => s.match(/const changeTab = \(id: string\) => \{[\s\S]{0,200}?\};/)?.[0] ?? '');
+check('8-25 기사·관리자 하단 탭 전환(같은 탭 재탭 포함) 시 scrollAppToTop 호출', tabChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.indexOf('setTab(id);') < b.indexOf('scrollAppToTop();')) && driverAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';") && adminAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';"), tabChangeBlocks.map((b) => b.length).join(','));
+const subChangeBlocks = [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].map((s) => s.match(/const changeSub = \(next: [^)]*\) => \{[\s\S]{0,260}?\};/)?.[0] ?? '');
+check('8-26 서브탭 4곳(신청 3칸·관리자 배차 3칸·정비 2칸·공지 2칸) 전환 시 scrollAppToTop 호출', subChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.includes('sessionStorage.setItem(')) && [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].every((s) => s.includes("from '../../lib/scrollTop'")), subChangeBlocks.map((b) => b.length).join(','));
+check('8-6 sw.js 캐시 manibus-shell-v46', swSrc.includes("const CACHE_NAME = 'manibus-shell-v46'"));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
 

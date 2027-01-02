@@ -3,6 +3,7 @@ import { PersonalNoticeAdminCard } from '../../components/PersonalNoticeAdminCar
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
 import { noticeContent, noticeMeta } from '../../lib/notice';
+import { scrollAppToTop } from '../../lib/scrollTop';
 import type { Notice } from '../../types';
 
 /**
@@ -23,6 +24,8 @@ export function AdminNoticesPage() {
   });
   const changeSub = (next: 'all' | 'personal') => {
     setSub(next);
+    // 서브탭을 바꾸면(같은 칸을 다시 눌러도) 화면 맨 위로
+    scrollAppToTop();
     try {
       sessionStorage.setItem(NOTICE_SUB_KEY, next);
     } catch {

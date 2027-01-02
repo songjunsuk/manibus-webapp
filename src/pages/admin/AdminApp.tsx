@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AppShell, type TabDef } from '../../components/AppShell';
 import { useApp } from '../../context/AppContext';
+import { scrollAppToTop } from '../../lib/scrollTop';
 import { AdminNoticesPage } from './AdminNoticesPage';
 import { ApprovalsPage } from './ApprovalsPage';
 import { DispatchAdminPage } from './DispatchAdminPage';
@@ -28,6 +29,8 @@ export function AdminApp() {
 
   const changeTab = (id: string) => {
     setTab(id);
+    // 다른 탭을 누르거나 이미 열린 탭을 다시 눌러도 화면 맨 위로
+    scrollAppToTop();
     try {
       sessionStorage.setItem(TAB_KEY, id);
     } catch {
