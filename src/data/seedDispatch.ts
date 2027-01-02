@@ -867,7 +867,7 @@ export const SEED_DISPATCH: DispatchData = {
      "reserve": "4588호",
      "offDuty": [
       "이창수",
-      "유영욱",
+      "유영옥",
       "김준영",
       "김덕권",
       "김기원",
@@ -1223,7 +1223,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "03",
          "car": "4515",
-         "driver": "이홍희",
+         "driver": "이흥희",
          "t1": "14:10~15:30",
          "t2": "18:10~19:30",
          "t3": "22:15~23:20",
@@ -3702,7 +3702,7 @@ export const SEED_DISPATCH: DispatchData = {
       "유선태",
       "김우섭",
       "김현태",
-      "이홍희",
+      "이흥희",
       "이영인",
       "심서준"
      ],
@@ -3917,7 +3917,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "11",
          "car": "4587",
-         "driver": "유영욱",
+         "driver": "유영옥",
          "t1": "07:55~09:25",
          "t2": "12:10~13:25",
          "t3": "",
@@ -6568,7 +6568,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "02",
          "car": "4587",
-         "driver": "유영욱",
+         "driver": "유영옥",
          "t1": "05:20~06:35",
          "t2": "09:20~10:45",
          "t3": "",
@@ -6788,7 +6788,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "13",
          "car": "4515",
-         "driver": "이홍희",
+         "driver": "이흥희",
          "t1": "08:25~09:55",
          "t2": "12:50~14:05",
          "t3": "",
@@ -9149,7 +9149,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "04",
          "car": "4515",
-         "driver": "이홍희",
+         "driver": "이흥희",
          "t1": "06:15~07:30",
          "t2": "10:20~11:40",
          "t3": "",
@@ -9189,7 +9189,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "06",
          "car": "4587",
-         "driver": "유영욱",
+         "driver": "유영옥",
          "t1": "06:55~08:15",
          "t2": "11:00~12:20",
          "t3": "",
@@ -11220,7 +11220,7 @@ export const SEED_DISPATCH: DispatchData = {
      "reserve": "4588호",
      "offDuty": [
       "이창수",
-      "유영욱",
+      "유영옥",
       "김준영",
       "김현태",
       "최요셉",
@@ -11361,7 +11361,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "07",
          "car": "4515",
-         "driver": "이홍희",
+         "driver": "이흥희",
          "t1": "07:15~08:35",
          "t2": "11:35~12:55",
          "t3": "",
@@ -13373,7 +13373,7 @@ export const SEED_DISPATCH: DispatchData = {
       "유정호",
       "김현태",
       "최요셉",
-      "이홍희",
+      "이흥희",
       "이영인"
      ],
      "notes": [],
@@ -13686,7 +13686,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "03",
          "car": "4587",
-         "driver": "유영욱",
+         "driver": "유영옥",
          "t1": "14:15~15:35",
          "t2": "18:20~19:40",
          "t3": "22:10~23:20",
@@ -16228,7 +16228,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "05",
          "car": "4515",
-         "driver": "이홍희",
+         "driver": "이흥희",
          "t1": "14:50~16:10",
          "t2": "18:50~20:10",
          "t3": "22:45~23:50",
@@ -16303,7 +16303,7 @@ export const SEED_DISPATCH: DispatchData = {
         {
          "seq": "08",
          "car": "4587",
-         "driver": "유영욱",
+         "driver": "유영옥",
          "t1": "15:50~17:10",
          "t2": "19:50~21:05",
          "t3": "",
@@ -18168,7 +18168,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "03",
-    "driver": "이홍희",
+    "driver": "이흥희",
     "car": "4515호",
     "shift": "오후",
     "time": "14:10~23:20"
@@ -19034,7 +19034,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "11",
-    "driver": "유영욱",
+    "driver": "유영옥",
     "car": "4587호",
     "shift": "오전",
     "time": "07:55~13:25"
@@ -19876,7 +19876,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "02",
-    "driver": "유영욱",
+    "driver": "유영옥",
     "car": "4587호",
     "shift": "오전",
     "time": "05:20~10:45"
@@ -19964,7 +19964,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "13",
-    "driver": "이홍희",
+    "driver": "이흥희",
     "car": "4515호",
     "shift": "오전",
     "time": "08:25~14:05"
@@ -20758,7 +20758,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "04",
-    "driver": "이홍희",
+    "driver": "이흥희",
     "car": "4515호",
     "shift": "오전",
     "time": "06:15~11:40"
@@ -20774,7 +20774,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "06",
-    "driver": "유영욱",
+    "driver": "유영옥",
     "car": "4587호",
     "shift": "오전",
     "time": "06:55~12:20"
@@ -21504,7 +21504,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "07",
-    "driver": "이홍희",
+    "driver": "이흥희",
     "car": "4515호",
     "shift": "오전",
     "time": "07:15~12:55"
@@ -22290,7 +22290,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "03",
-    "driver": "유영욱",
+    "driver": "유영옥",
     "car": "4587호",
     "shift": "오후",
     "time": "14:15~23:20"
@@ -23092,7 +23092,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "05",
-    "driver": "이홍희",
+    "driver": "이흥희",
     "car": "4515호",
     "shift": "오후",
     "time": "14:50~23:50"
@@ -23116,7 +23116,7 @@ export const SEED_DISPATCH: DispatchData = {
    {
     "route": "1000번",
     "order": "08",
-    "driver": "유영욱",
+    "driver": "유영옥",
     "car": "4587호",
     "shift": "오후",
     "time": "15:50~21:05"

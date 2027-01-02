@@ -295,7 +295,7 @@ check('12-8 1/1(공휴일)·1/3(주말) 9500번에는 공식 시간표가 덮이
 
 // ── 13. 서비스워커 캐시 v41 ──────────────────────────────────
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('13-1 sw.js 캐시 manibus-shell-v44', swSrc.includes("const CACHE_NAME = 'manibus-shell-v44'"));
+check('13-1 sw.js 캐시 manibus-shell-v45', swSrc.includes("const CACHE_NAME = 'manibus-shell-v45'"));
 
 rmSync(tempDir, { recursive: true, force: true });
 

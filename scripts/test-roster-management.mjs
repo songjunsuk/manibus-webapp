@@ -1,4 +1,4 @@
-// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v44 · driver_roster_overrides · dispatch-alarm v8)
+// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v45 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥)
 // 실행: npm run test:roster  (node scripts/test-roster-management.mjs)
 import { build, transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -129,10 +129,11 @@ check('1-6 휴무조 오버라이드(조2→조1): 송준석 1/6 정기 휴무 �
 const shiftMap = ovMap([{ driverName: '송준석', status: '고정', route: '9500번', car: '4559', groupIdx: 2, firstShift: '오후' }]);
 const flipped = getDispatchForecast('송준석', '2027-01-05', undefined, shiftMap);
 check('1-7 첫 근무 오버라이드(오전→오후): 같은 날 오전/오후가 반대로', flipped && baseSong && flipped.off === baseSong.off && flipped.shift !== baseSong.shift && flipped.order === baseSong.order, flipped ? `${flipped.shift}` : 'null');
-const newFixed = ovMap([{ driverName: '유영욱', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' }]);
-const newFc = getDispatchForecast('유영욱', FIXED_DATE, undefined, newFixed);
-check('1-8 새 이름 고정 등록: 유영욱 1000번 4587 조2 첫 근무 오전 → 1/4 예상 오후 8번', newFc && newFc.route === '1000번' && newFc.car === '4587' && newFc.shift === '오후' && newFc.order === 8 && newFc.off === false, JSON.stringify(newFc));
-check('1-9 새 이름인데 정보 부족(휴무조 없음) → null (추측하지 않음)', getDispatchForecast('유영욱', FIXED_DATE, undefined, ovMap([{ driverName: '유영욱', status: '고정', route: '1000번', car: '4587', groupIdx: null, firstShift: '오전' }])) === null && getDispatchForecast('유영욱', FIXED_DATE) === null && getDispatchForecast('유영욱', FIXED_DATE, undefined, {}) === null);
+// 새 이름 테스트는 기본 편성에 없는 가상 이름(강신규)으로 한다
+const newFixed = ovMap([{ driverName: '강신규', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' }]);
+const newFc = getDispatchForecast('강신규', FIXED_DATE, undefined, newFixed);
+check('1-8 새 이름 고정 등록: 강신규 1000번 4587 조2 첫 근무 오전 → 1/4 예상 오후 8번', newFc && newFc.route === '1000번' && newFc.car === '4587' && newFc.shift === '오후' && newFc.order === 8 && newFc.off === false, JSON.stringify(newFc));
+check('1-9 새 이름인데 정보 부족(휴무조 없음) → null (추측하지 않음)', getDispatchForecast('강신규', FIXED_DATE, undefined, ovMap([{ driverName: '강신규', status: '고정', route: '1000번', car: '4587', groupIdx: null, firstShift: '오전' }])) === null && getDispatchForecast('강신규', FIXED_DATE) === null && getDispatchForecast('강신규', FIXED_DATE, undefined, {}) === null);
 const routeMap = ovMap([{ driverName: '김철', status: '고정', route: '1000번', car: '4595', groupIdx: 1, firstShift: '오전' }]);
 const movedRoute = getDispatchForecast('김철', '2027-01-05', undefined, routeMap);
 check('1-10 노선 오버라이드(9500→1000): 오버라이드 노선이 우선 (라우트 인자 없이도 1000번)', movedRoute && movedRoute.route === '1000번' && movedRoute.car === '4595' && forecastRouteForDriver('김철', undefined, routeMap) === '1000번' && forecastRouteForDriver('김철', '9500번', routeMap) === '1000번', JSON.stringify(movedRoute));
@@ -142,15 +143,15 @@ const listBase = listEffectiveRoster();
 check('1-12 기본 편성 목록 = 4개 노선 102명 전부 고정 · 오버라이드 없음 표시', listBase.length === 102 && listBase.every((e) => e.status === '고정' && e.overridden === false && e.isNew === false) && listBase[0].route === '9500번', `len=${listBase.length}`);
 const combined = ovMap([
   { driverName: '김철', status: '고정', route: '9500번', car: '4574', groupIdx: 2, firstShift: '오후' },
-  { driverName: '유영욱', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' },
+  { driverName: '강신규', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' },
   { driverName: '박국관', status: '예비', route: '9500번', car: '4566', groupIdx: 2, firstShift: '오전' },
   { driverName: '송준석', status: '퇴사', route: '9500번', car: '4559', groupIdx: 2, firstShift: '오전' },
 ]);
 const listOv = listEffectiveRoster(combined);
 const byName = Object.fromEntries(listOv.map((e) => [e.name, e]));
-check('1-13 listEffectiveRoster: 오버라이드 반영 + 새 이름 추가(102→103명) · 퇴사·예비도 목록에 남음', listOv.length === 103 && byName['김철'].car === '4574' && byName['김철'].overridden === true && byName['유영욱'].isNew === true && byName['유영욱'].route === '1000번' && byName['박국관'].status === '예비' && byName['송준석'].status === '퇴사' && byName['송준석'].overridden === true, `len=${listOv.length}`);
-check('1-14 resolveEffectiveRoster: 퇴사·예비는 null, 고정은 유효 편성 반환', resolveEffectiveRoster('송준석', undefined, combined) === null && resolveEffectiveRoster('박국관', undefined, combined) === null && resolveEffectiveRoster('김철', undefined, combined)?.car === '4574' && resolveEffectiveRoster('유영욱', '1000번', combined)?.group === 2);
-check('1-15 getActiveForecast 오버라이드: 새 이름은 미래 날짜 예상 표시, 퇴사는 null', getActiveForecast('유영욱', '2027-01-05', seed.dates, '2027-01-02', '1000번', combined) !== null && getActiveForecast('송준석', '2027-01-05', seed.dates, '2027-01-02', '9500번', combined) === null);
+check('1-13 listEffectiveRoster: 오버라이드 반영 + 새 이름 추가(102→103명) · 퇴사·예비도 목록에 남음', listOv.length === 103 && byName['김철'].car === '4574' && byName['김철'].overridden === true && byName['강신규'].isNew === true && byName['강신규'].route === '1000번' && byName['박국관'].status === '예비' && byName['송준석'].status === '퇴사' && byName['송준석'].overridden === true, `len=${listOv.length}`);
+check('1-14 resolveEffectiveRoster: 퇴사·예비는 null, 고정은 유효 편성 반환', resolveEffectiveRoster('송준석', undefined, combined) === null && resolveEffectiveRoster('박국관', undefined, combined) === null && resolveEffectiveRoster('김철', undefined, combined)?.car === '4574' && resolveEffectiveRoster('강신규', '1000번', combined)?.group === 2);
+check('1-15 getActiveForecast 오버라이드: 새 이름은 미래 날짜 예상 표시, 퇴사는 null', getActiveForecast('강신규', '2027-01-05', seed.dates, '2027-01-02', '1000번', combined) !== null && getActiveForecast('송준석', '2027-01-05', seed.dates, '2027-01-02', '9500번', combined) === null);
 check('1-16 detail 문구는 그대로 (예상 · 오후 5번 (평일 확정))', formatForecastDetail(baseSong) === '예상 · 오후 5번 (평일 확정)');
 
 // ── 2. 감지 도우미 ─────────────────────────────────────────────────────────
@@ -166,33 +167,42 @@ check('2-7 offDutyNamesFromRows: 휴무 행 이름만', JSON.stringify(offDutyNa
 const det = (dateKey, rowsArg, overrides, offDutyNames = offDutyNamesFromDispatchDay(day(dateKey))) =>
   detectRosterChanges({ date: dateKey, rows: rowsArg ?? rowsFromDispatchDay(day(dateKey)), overrides, offDutyNames });
 
+// 시드 오타 정정(이흥희·유영옥) 후: 1/1~1/4 실제 배차표가 기본 편성과 일치 → 가짜 교체 0건
 const items4 = det(FIXED_DATE);
-check('3-1 1/4 감지 = 2건 (둘 다 자리 교체: 이흥희→이홍희, 유영옥→유영욱)', items4.length === 2 && items4.every((i) => i.kind === 'replace' && i.defaultChecked === true), items4.map((i) => `${i.kind}:${i.driverName}`).join(','));
-const itemLee = items4.find((i) => i.driverName === '이홍희');
-const itemYoo = items4.find((i) => i.driverName === '유영욱');
-check('3-2 이홍희 자리 교체: 1000번 4515호 · 조3 · 오전 / 이흥희 예비 + 이홍희 고정', itemLee && itemLee.label === '미등록 신규' && itemLee.summary === '1000번 4515호 · 조3 · 오전' && itemLee.detail === '이흥희 고정 → 예비 · 이홍희 미등록 → 고정' && itemLee.entries.length === 2 && itemLee.entries[0].driverName === '이흥희' && itemLee.entries[0].status === '예비' && itemLee.entries[1].driverName === '이홍희' && itemLee.entries[1].status === '고정' && itemLee.entries[1].car === '4515' && itemLee.entries[1].groupIdx === 3 && itemLee.entries[1].firstShift === '오전', JSON.stringify(itemLee));
-check('3-3 유영욱 자리 교체: 1000번 4587호 · 조2 · 오전 / 유영옥 예비 + 유영욱 고정', itemYoo && itemYoo.summary === '1000번 4587호 · 조2 · 오전' && itemYoo.detail === '유영옥 고정 → 예비 · 유영욱 미등록 → 고정' && itemYoo.entries[0].driverName === '유영옥' && itemYoo.entries[0].status === '예비' && itemYoo.entries[1].car === '4587' && itemYoo.entries[1].groupIdx === 2 && itemYoo.entries[1].firstShift === '오전', JSON.stringify(itemYoo));
+check('3-1 1/4 감지 = 0건 (오타 정정 후 가짜 교체 없음)', items4.length === 0, items4.map((i) => `${i.kind}:${i.driverName}`).join(','));
+const hui4 = getDispatchForecast('이흥희', FIXED_DATE, '1000번');
+const yoo4 = getDispatchForecast('유영옥', FIXED_DATE, '1000번');
+check('3-2 이흥희 기본 편성: 1000번 4515호 · 조3 · 1/4 예상 오후 5번', hui4 && hui4.route === '1000번' && hui4.car === '4515' && hui4.shift === '오후' && hui4.order === 5 && hui4.off === false, JSON.stringify(hui4));
+check('3-3 유영옥 기본 편성: 1000번 4587호 · 조2 · 1/4 예상 오후 8번', yoo4 && yoo4.route === '1000번' && yoo4.car === '4587' && yoo4.shift === '오후' && yoo4.order === 8 && yoo4.off === false, JSON.stringify(yoo4));
 const items2 = det('2027-01-02');
-check('3-4 1/2 감지 = 1건 (이홍희 교체)', items2.length === 1 && items2[0].driverName === '이홍희' && items2[0].kind === 'replace');
+check('3-4 1/2 감지 = 0건', items2.length === 0, items2.map((i) => `${i.kind}:${i.driverName}`).join(','));
 const items3 = det('2027-01-03');
-check('3-5 1/3 감지 = 1건 (유영욱 교체)', items3.length === 1 && items3[0].driverName === '유영욱' && items3[0].kind === 'replace');
+check('3-5 1/3 감지 = 0건', items3.length === 0, items3.map((i) => `${i.kind}:${i.driverName}`).join(','));
 const items1 = det('2027-01-01');
 const car1 = items1.filter((i) => i.kind === 'car').map((i) => i.driverName).sort();
-check('3-6 1/1 감지 = 6건 (정비 차량 교체 4명 + 이름 교체 2건)', items1.length === 6 && JSON.stringify(car1) === JSON.stringify(['권현태', '김대행', '석성근', '최영현'].sort()) && items1.filter((i) => i.kind === 'replace').length === 2, items1.map((i) => `${i.kind}:${i.driverName}`).join(','));
+check('3-6 1/1 감지 = 4건 (정비 차량 교체 4명만 · 이름 교체 0건)', items1.length === 4 && JSON.stringify(car1) === JSON.stringify(['권현태', '김대행', '석성근', '최영현'].sort()) && items1.filter((i) => i.kind === 'replace').length === 0, items1.map((i) => `${i.kind}:${i.driverName}`).join(','));
 const seok1 = items1.find((i) => i.driverName === '석성근');
 check('3-7 1/1 석성근 차량 변동: 4585→4516 · 4516호 조1 (1/1은 조1 휴무일이라 첫 근무는 기존값 유지)', seok1 && seok1.label === '차량' && seok1.summary === '차량 4585호 → 4516호 · 조 0 → 1' && seok1.entries[0].car === '4516' && seok1.entries[0].groupIdx === 1 && seok1.entries[0].firstShift === '오전', JSON.stringify(seok1));
 
-// 1/4 교체 2건 반영 → 재감지 0건 · 예상이 실제 배차와 일치
-const applied4 = ovMap(items4.flatMap((i) => i.entries));
-const again4 = det(FIXED_DATE, rows4, applied4);
-check('3-8 1/4 교체 2건 반영 후 재감지 = 0건 (수렴)', again4.length === 0, again4.map((i) => i.driverName).join(','));
-const yooFc = getDispatchForecast('유영욱', FIXED_DATE, undefined, applied4);
-const leeFc = getDispatchForecast('이홍희', FIXED_DATE, undefined, applied4);
-check('3-9 반영 후 예상 = 실제 배차 (유영욱 1000번 4587 오후 8번 · 이홍희 1000번 4515 오후 5번)', yooFc && yooFc.shift === '오후' && yooFc.car === '4587' && yooFc.order === 8 && leeFc && leeFc.shift === '오후' && leeFc.car === '4515' && leeFc.order === 5, `${JSON.stringify(yooFc)} / ${JSON.stringify(leeFc)}`);
-check('3-10 반영 후 옛 이름(유영옥·이흥희)은 예비 → 예상 null', getDispatchForecast('유영옥', FIXED_DATE, undefined, applied4) === null && getDispatchForecast('이흥희', FIXED_DATE, undefined, applied4) === null);
+// 합성: 실제 배차표 복사본에 옛 오타 이름(가상 김오타·박오타)이 다시 들어온 경우 → 교체 2건 감지 → 반영 → 재감지 0건
+const rowsTypo = clone(rows4).map((r) => ({
+  ...r,
+  driverName: r.driverName === '이흥희' ? '김오타' : r.driverName === '유영옥' ? '박오타' : r.driverName,
+}));
+const itemsTypo = det(FIXED_DATE, rowsTypo);
+const typoLee = itemsTypo.find((i) => i.driverName === '김오타');
+const typoYoo = itemsTypo.find((i) => i.driverName === '박오타');
+check('3-8 복사본에 옛 오타 이름(김오타·박오타)이 들어오면 자리 교체 2건 감지', itemsTypo.length === 2 && itemsTypo.every((i) => i.kind === 'replace' && i.defaultChecked === true) && typoLee && typoLee.label === '미등록 신규' && typoLee.summary === '1000번 4515호 · 조3 · 오전' && typoLee.detail === '이흥희 고정 → 예비 · 김오타 미등록 → 고정' && typoLee.entries.length === 2 && typoLee.entries[0].driverName === '이흥희' && typoLee.entries[0].status === '예비' && typoLee.entries[1].driverName === '김오타' && typoLee.entries[1].status === '고정' && typoLee.entries[1].car === '4515' && typoLee.entries[1].groupIdx === 3 && typoLee.entries[1].firstShift === '오전' && typoYoo && typoYoo.summary === '1000번 4587호 · 조2 · 오전' && typoYoo.detail === '유영옥 고정 → 예비 · 박오타 미등록 → 고정' && typoYoo.entries[0].driverName === '유영옥' && typoYoo.entries[0].status === '예비' && typoYoo.entries[1].car === '4587' && typoYoo.entries[1].groupIdx === 2 && typoYoo.entries[1].firstShift === '오전', itemsTypo.map((i) => `${i.kind}:${i.driverName}`).join(','));
+const appliedTypo = ovMap(itemsTypo.flatMap((i) => i.entries));
+const againTypo = det(FIXED_DATE, rowsTypo, appliedTypo);
+check('3-9 교체 2건 반영 후 재감지 = 0건 (수렴)', againTypo.length === 0, againTypo.map((i) => i.driverName).join(','));
+const typoYooFc = getDispatchForecast('박오타', FIXED_DATE, undefined, appliedTypo);
+const typoLeeFc = getDispatchForecast('김오타', FIXED_DATE, undefined, appliedTypo);
+check('3-10 반영 후 예상 = 실제 배차 (박오타 1000번 4587 오후 8번 · 김오타 1000번 4515 오후 5번)', typoYooFc && typoYooFc.shift === '오후' && typoYooFc.car === '4587' && typoYooFc.order === 8 && typoLeeFc && typoLeeFc.shift === '오후' && typoLeeFc.car === '4515' && typoLeeFc.order === 5, `${JSON.stringify(typoYooFc)} / ${JSON.stringify(typoLeeFc)}`);
+check('3-11 반영 후 옛 고정 이름(유영옥·이흥희)은 예비 → 예상 null', getDispatchForecast('유영옥', FIXED_DATE, undefined, appliedTypo) === null && getDispatchForecast('이흥희', FIXED_DATE, undefined, appliedTypo) === null);
 const withoutOff = det(FIXED_DATE, rows4, undefined, []);
-check('3-11 휴무 명단 없으면 휴무·연차자 자리(고해창→이세주·추교안→임경환)까지 후보로 잡힘 → 명단을 주면 정상 SP 대체는 제외', withoutOff.length === 4 && withoutOff.some((i) => i.driverName === '이세주') && withoutOff.some((i) => i.driverName === '임경환') && items4.length === 2, withoutOff.map((i) => i.driverName).join(','));
-check('3-12 같은 배차표를 두 번 감지해도 id 중복 없음', new Set(items4.map((i) => i.id)).size === items4.length && items4.every((i) => i.id.includes(i.driverName)));
+check('3-12 휴무 명단 없으면 휴무·연차자 자리(고해창→이세주·추교안→임경환)까지 후보로 잡힘 → 명단을 주면 정상 SP 대체는 제외', withoutOff.length === 2 && withoutOff.some((i) => i.driverName === '이세주') && withoutOff.some((i) => i.driverName === '임경환') && items4.length === 0, withoutOff.map((i) => i.driverName).join(','));
+check('3-13 같은 배차표를 두 번 감지해도 id 중복 없음', new Set(itemsTypo.map((i) => i.id)).size === itemsTypo.length && itemsTypo.every((i) => i.id.includes(i.driverName)));
 
 // ── 4. 합성 도미노 시나리오 ────────────────────────────────────────────────
 // A) 기사↔차량 맞바꿈 (김철 4566 ↔ 최남규 4574)
@@ -204,7 +214,7 @@ rowsA.forEach((r) => {
 const itemsA = det(FIXED_DATE, rowsA);
 const kimA = itemsA.find((i) => i.driverName === '김철');
 const choiA = itemsA.find((i) => i.driverName === '최남규');
-check('4-1 차량 맞바꿈: 김철·최남규 둘 다 차량 변동으로 감지 (총 4건: +이름 교체 2건)', itemsA.length === 4 && kimA && kimA.kind === 'car' && kimA.summary === '차량 4566호 → 4574호' && kimA.entries[0].car === '4574' && kimA.entries[0].groupIdx === 2 && kimA.entries[0].firstShift === '오후' && choiA && choiA.summary === '차량 4574호 → 4566호' && choiA.entries[0].car === '4566', itemsA.map((i) => `${i.kind}:${i.driverName}`).join(','));
+check('4-1 차량 맞바꿈: 김철·최남규 둘 다 차량 변동으로 감지 (총 2건)', itemsA.length === 2 && itemsA.every((i) => i.kind === 'car') && kimA && kimA.kind === 'car' && kimA.summary === '차량 4566호 → 4574호' && kimA.entries[0].car === '4574' && kimA.entries[0].groupIdx === 2 && kimA.entries[0].firstShift === '오후' && choiA && choiA.summary === '차량 4574호 → 4566호' && choiA.entries[0].car === '4566', itemsA.map((i) => `${i.kind}:${i.driverName}`).join(','));
 const appliedA = ovMap(itemsA.flatMap((i) => i.entries));
 const kimAFc = getDispatchForecast('김철', FIXED_DATE, undefined, appliedA);
 check('4-2 차량 맞바꿈 반영 후: 김철 1/4 예상 오전 6번 4574호 (실제 배차와 일치)', kimAFc && kimAFc.shift === '오전' && kimAFc.car === '4574' && kimAFc.order === 6 && det(FIXED_DATE, rowsA, appliedA).length === 0, JSON.stringify(kimAFc));
@@ -237,16 +247,17 @@ const itemsC = det(FIXED_DATE, rowsC);
 const songC = itemsC.find((i) => i.driverName === '송준석');
 check('4-5 노선 이동: 송준석 9500번 → 1000번 · 4601호 (조0)', songC && songC.kind === 'route' && songC.label === '노선' && songC.summary === '9500번 → 1000번 · 4601호' && songC.entries[0].route === '1000번' && songC.entries[0].car === '4601' && songC.entries[0].groupIdx === 0 && songC.defaultChecked === true, JSON.stringify(songC));
 
-// D) 예비 기사가 고정 자리를 채움 → 예비→고정
-const ovSpLee = ovMap([{ driverName: '이홍희', status: '예비', route: '1000번', car: '4515', groupIdx: 3, firstShift: '오전' }]);
-const itemsD = det(FIXED_DATE, rows4, ovSpLee);
-const leeD = itemsD.find((i) => i.driverName === '이홍희');
-check('4-6 예비→고정: 예비 등록된 이홍희가 이흥희 자리를 채움 → 라벨 예비→고정 · 이흥희 예비 + 이홍희 고정', leeD && leeD.kind === 'replace' && leeD.label === '예비→고정' && leeD.detail === '이흥희 고정 → 예비 · 이홍희 예비 → 고정' && leeD.entries[1].status === '고정', JSON.stringify(leeD));
+// D) 예비 기사가 고정 자리를 채움 → 예비→고정 (가상 이름 김예비 · 배차표 복사본에서 이흥희 자리를 채움)
+const ovSpNew = ovMap([{ driverName: '김예비', status: '예비', route: '1000번', car: '4515', groupIdx: 3, firstShift: '오전' }]);
+const rowsD = clone(rows4).map((r) => (r.driverName === '이흥희' ? { ...r, driverName: '김예비' } : r));
+const itemsD = det(FIXED_DATE, rowsD, ovSpNew);
+const leeD = itemsD.find((i) => i.driverName === '김예비');
+check('4-6 예비→고정: 예비 등록된 김예비가 이흥희 자리를 채움 → 라벨 예비→고정 · 이흥희 예비 + 김예비 고정', itemsD.length === 1 && leeD && leeD.kind === 'replace' && leeD.label === '예비→고정' && leeD.detail === '이흥희 고정 → 예비 · 김예비 예비 → 고정' && leeD.entries[1].status === '고정', JSON.stringify(leeD));
 
 // E) 퇴사 기사가 배차표에 있어도 자리 교체로 되살리지 않음
 const ovOutKim = ovMap([{ driverName: '김철', status: '퇴사', route: '9500번', car: '4566', groupIdx: 2, firstShift: '오후' }]);
 const itemsE = det(FIXED_DATE, rows4, ovOutKim);
-check('4-7 퇴사 처리된 김철은 예상 대상에서 빠져 교체 후보를 만들지 않음 (기존 2건만)', itemsE.length === 2 && itemsE.every((i) => i.kind === 'replace') && !itemsE.some((i) => i.driverName === '김철'), itemsE.map((i) => i.driverName).join(','));
+check('4-7 퇴사 처리된 김철은 예상 대상에서 빠져 교체 후보를 만들지 않음 (감지 0건)', itemsE.length === 0 && !itemsE.some((i) => i.driverName === '김철'), itemsE.map((i) => i.driverName).join(','));
 
 // ── 5. localStore 통합 (관리자 편성 저장 · 퇴사 로그인 차단) ────────────────
 const localStore = createLocalStore();
@@ -360,7 +371,7 @@ check('8-9 신청 탭 기본값 = 내 근무(work) · sessionStorage(manibus.dri
 check('8-10 내 근무 탭에만 MyOffCalendarCard 렌더 (연차·정비 탭에서는 제거)', (requestsSrc.match(/<MyOffCalendarCard \/>/g) || []).length === 1 && requestsSrc.indexOf('<MyOffCalendarCard />') > requestsSrc.indexOf("sub === 'maint' ? (") && requestsSrc.indexOf('<MyOffCalendarCard />') > requestsSrc.indexOf('내 정비 요청 · 대차 현황'));
 check('8-11 CSS: 신청 3칸 서브탭 3열 그리드 + 줄바꿈 없음', /\.chip-row\.sub-tabs \{[\s\S]{0,200}grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/.test(readFileSync(path.join(root, 'src/styles/app.css'), 'utf8')) && /\.sub-tabs \.chip \{[\s\S]{0,160}white-space: nowrap/.test(readFileSync(path.join(root, 'src/styles/app.css'), 'utf8')));
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('8-6 sw.js 캐시 manibus-shell-v44', swSrc.includes("const CACHE_NAME = 'manibus-shell-v44'"));
+check('8-6 sw.js 캐시 manibus-shell-v45', swSrc.includes("const CACHE_NAME = 'manibus-shell-v45'"));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
 
