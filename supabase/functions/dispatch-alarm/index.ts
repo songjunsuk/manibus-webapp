@@ -1,6 +1,12 @@
 // ============================================================
 // 마니버스 배차 · 출발 전 Web Push 발송 (Supabase Edge Function)
 //
+// v8 (2027-01-02 · sw v44): 퇴사 처리된 기사 제외
+// - public.driver_roster_overrides 에서 status = '퇴사' 인 기사 이름을 읽어, 그 이름의
+//   배차 행은 출발 알람(푸시) 발송을 건너뛴다(응답의 resignedSkipped 로 확인).
+// - 표가 아직 없을 때(스키마 적용 전)는 빈 목록으로 두고 기존처럼 동작한다.
+// - 원본 public.dispatches 는 읽기만 하며 절대 수정하지 않는다.
+//
 // v7 (2027-01-02): 기사 본인 전용 순번 임시 변경(public.personal_order_swaps) 반영
 // - 오늘·내일 분량의 personal_order_swaps 를 함께 읽어, (driver_id, service_date) 에
 //   매칭되는 행이 있으면 그 행의 route · car · trips · first_start 로 덮어서 알람 창 검사·발송
@@ -92,6 +98,11 @@ interface OrderSwapRow {
   trips: string[] | null;
 }
 
+interface RosterOverrideRow {
+  driver_name: string;
+  status: string | null;
+}
+
 /** personal_order_swaps 테이블이 아직 없을 때(스키마 적용 전)만 빈 목록으로 대체하기 위한 판별 */
 function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -168,6 +179,26 @@ Deno.serve(async () => {
       });
     }
 
+    // 퇴사 처리된 기사 (driver_roster_overrides.status = '퇴사') — 출발 알람 발송 대상에서 제외
+    const { data: rosterData, error: rosterError } = await supabase
+      .from('driver_roster_overrides')
+      .select('driver_name, status')
+      .eq('status', '퇴사');
+    let resignedNames: string[] = [];
+    if (rosterError && isMissingTableError(rosterError)) {
+      console.warn('[dispatch-alarm] driver_roster_overrides 테이블 없음(schema.sql 필요):', rosterError.message);
+    } else if (rosterError) {
+      throw rosterError;
+    } else {
+      resignedNames = ((rosterData ?? []) as RosterOverrideRow[])
+        .map((row) => String(row?.driver_name ?? '').trim())
+        .filter(Boolean);
+    }
+    const { active: activeDispatches, skipped: resignedSkipped } = filterResignedDispatches(
+      dispatches,
+      resignedNames,
+    );
+
     // 기사 본인 전용 순번 임시 변경 (오늘·내일) — 있으면 배차 행을 그 순번 기준으로 덮어쓴다.
     const { data: swapData, error: swapError } = await supabase
       .from('personal_order_swaps')
@@ -209,7 +240,7 @@ Deno.serve(async () => {
     // Cron 이 매분 실행되므로 "지금부터 70초 안"에 울려야 하는 알람만 발송합니다.
     const WINDOW_MS = 70 * 1000;
 
-    for (const d of dispatches) {
+    for (const d of activeDispatches) {
       if (!d.driver_id) continue;
       const userSubs = subsByUser.get(d.driver_id) ?? [];
       if (userSubs.length === 0) continue;
@@ -271,6 +302,7 @@ Deno.serve(async () => {
         dispatches: dispatches.length,
         subscriptions: subs.length,
         swaps,
+        resignedSkipped,
       }),
       { headers: { 'Content-Type': 'application/json' } },
     );
@@ -334,4 +366,23 @@ export function applyOrderSwapOverride(d: DispatchRow, swap: OrderSwapRow | null
     first_start: swap.first_start ?? d.first_start,
     trips: Array.isArray(swap.trips) ? swap.trips : [],
   };
+}
+
+/**
+ * 퇴사 처리된 기사(driver_roster_overrides.status = '퇴사')의 배차 행을 출발 알람 발송에서 뺀다.
+ * 원본 배열은 mutate 하지 않는다.
+ */
+export function filterResignedDispatches(
+  dispatches: DispatchRow[],
+  resignedNames: Iterable<string>,
+): { active: DispatchRow[]; skipped: number } {
+  const resigned = new Set(
+    Array.from(resignedNames ?? [], (name) => String(name ?? '').trim()).filter(Boolean),
+  );
+  const active: DispatchRow[] = [];
+  for (const d of dispatches) {
+    if (resigned.has(String(d?.driver_name ?? '').trim())) continue;
+    active.push(d);
+  }
+  return { active, skipped: dispatches.length - active.length };
 }

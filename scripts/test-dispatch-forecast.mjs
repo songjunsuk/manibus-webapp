@@ -1,4 +1,4 @@
-// 9500·1000·1500·1400번 예상 근무·순번·휴무(배차표가 아직 없는 날짜) 단위 테스트 — sw v43
+// 9500·1000·1500·1400번 예상 근무·순번·휴무(배차표가 아직 없는 날짜) 단위 테스트 — sw v44
 // 실행: node scripts/test-dispatch-forecast.mjs  (npm run test:forecast)
 import { build } from 'esbuild';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -355,7 +355,7 @@ for (let day = 5; day <= 31; day += 1) {
 }
 check('8-14 날짜별 근무 칸 = 20칸(조2 휴무일 18칸) · 순번·차량 중복 없음', dupOk, dupDetail);
 
-// ── 9. 소스 가드 (DB 쓰기 0건 · 화면 연결 · sw v43) ──────────────────────
+// ── 9. 소스 가드 (DB 쓰기 0건 · 화면 연결 · sw v44) ──────────────────────
 const forecastSrc = readFileSync(path.join(root, 'src/lib/dispatchForecast.ts'), 'utf8');
 check('9-1 순수 모듈: supabase/store/fetch/DB 접근 전혀 없음', !/supabase|\.from\(|fetch\(|XMLHttpRequest|localStorage|import .*store/i.test(forecastSrc), (forecastSrc.match(/supabase|\.from\(|fetch\(|localStorage/i) || [''])[0]);
 const cardSrc = readFileSync(path.join(root, 'src/components/MyOffCalendarCard.tsx'), 'utf8');
@@ -367,7 +367,7 @@ check('9-6 캘린더 카드: 확정 휴무(3근1휴 정기)는 예상 날짜에 
 const cssSrc = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
 check('9-7 CSS: 예상 배지 점선 테두리 + 오전·오후·휴 색 + 범례 점선', cssSrc.includes('.off-badge.forecast {') && cssSrc.includes('border: 1px dashed currentColor') && cssSrc.includes('.off-badge.forecast.am') && cssSrc.includes('.off-badge.forecast.pm') && cssSrc.includes('.off-badge.forecast.off') && cssSrc.includes('.legend-dot.forecast-dot'));
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('9-8 sw.js 캐시 manibus-shell-v43', swSrc.includes("const CACHE_NAME = 'manibus-shell-v43'"));
+check('9-8 sw.js 캐시 manibus-shell-v44', swSrc.includes("const CACHE_NAME = 'manibus-shell-v44'"));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('9-9 package.json test:forecast 스크립트', pkg.scripts && pkg.scripts['test:forecast'] === 'node scripts/test-dispatch-forecast.mjs');
 
@@ -693,7 +693,7 @@ check('13-4 1000번 주말 상세 문구: 이창수 1/9 "예상 · 오후 1번 (
 check('13-5 1500번: 박희철 1/5 정기 휴무 · 1/6 오전 3번 · 이창원 1/5 오전 2번 · 정영석 1/10 정기 휴무 + 운행 가능(4708)', f1500('박희철', '2027-01-05').off === true && f1500('박희철', '2027-01-06').shift === '오전' && f1500('박희철', '2027-01-06').order === 3 && f1500('이창원', '2027-01-05').shift === '오전' && f1500('이창원', '2027-01-05').order === 2 && f1500('정영석', '2027-01-10').off === true && f1500('정영석', '2027-01-10').operable === true && f1500('옥현우', '2027-01-16').operable === false && f1500('구재훈', '2027-01-16').operable === true);
 check('13-6 1400번: 추교안 1/5 오전 15번 · 1/6 정기 휴무 · 김대환 1/5 정기 휴무 · 1/6 오후 7번 · 김영석 1/8 정기 휴무 · 이세훈 1/23(조3) 정기 휴무·운행 가능 없음', f1400('추교안', '2027-01-05').shift === '오전' && f1400('추교안', '2027-01-05').order === 15 && f1400('추교안', '2027-01-06').off === true && f1400('김대환', '2027-01-05').off === true && f1400('김대환', '2027-01-06').shift === '오후' && f1400('김대환', '2027-01-06').order === 7 && f1400('김영석', '2027-01-08').off === true && f1400('이세훈', '2027-01-23').off === true && f1400('이세훈', '2027-01-23').operable === false);
 check('13-7 예상 결과에 route 포함 (9500/1000/1500/1400)', getDispatchForecast('송준석', '2027-01-05').route === '9500번' && f1000('이창수', '2027-01-05').route === '1000번' && f1500('박희철', '2027-01-05').route === '1500번' && f1400('추교안', '2027-01-05').route === '1400번');
-check('13-8 캘린더 카드: 기사 프로필 노선(profile.route)을 getActiveForecast 에 전달', cardSrc.includes('getActiveForecast(driverName, ds, dates, today, profile.route)') && cardSrc.includes('getActiveForecast(driverName, selected, dates, today, profile.route)'));
+check('13-8 캘린더 카드: 기사 프로필 노선(profile.route)과 편성 오버라이드를 getActiveForecast 에 전달', cardSrc.includes('getActiveForecast(driverName, ds, dates, today, profile.route, rosterOverrides)') && cardSrc.includes('getActiveForecast(driverName, selected, dates, today, profile.route, rosterOverrides)'));
 check('13-9 노선별 예상 대상 노선 수 = 4개 · 모두 FORECAST_ROUTE_CONFIGS 에 존재', FORECAST_ROUTES.length === 4 && FORECAST_ROUTES.every((r) => Boolean(FORECAST_ROUTE_CONFIGS[r])));
 
 rmSync(tempDir, { recursive: true, force: true });

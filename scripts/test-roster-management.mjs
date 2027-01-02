@@ -1,0 +1,372 @@
+// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v44 · driver_roster_overrides · dispatch-alarm v8)
+// 실행: npm run test:roster  (node scripts/test-roster-management.mjs)
+import { build, transform } from 'esbuild';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const tempDir = path.join(root, '.test-tmp-roster');
+mkdirSync(tempDir, { recursive: true });
+const entryFile = path.join(tempDir, 'entry.ts');
+const outFile = path.join(tempDir, 'bundle.mjs');
+
+const join = (rel) => path.join(root, rel).replace(/\\/g, '/');
+writeFileSync(
+  entryFile,
+  [
+    `export * from '${join('src/lib/rosterOverrides.ts')}';`,
+    `export * from '${join('src/lib/rosterDiff.ts')}';`,
+    `export * from '${join('src/lib/dispatchForecast.ts')}';`,
+    `export { SEED_DISPATCH } from '${join('src/data/seedDispatch.ts')}';`,
+    `export { applyOfficial9500ToDispatch } from '${join('src/data/official9500.ts')}';`,
+    `export { createLocalStore } from '${join('src/lib/store/localStore.ts')}';`,
+  ].join('\n'),
+);
+
+await build({
+  entryPoints: [entryFile],
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  outfile: outFile,
+  logLevel: 'silent',
+});
+
+// localStorage 모의 (localStore 테스트용)
+const memStore = {};
+globalThis.localStorage = {
+  getItem: (k) => (Object.prototype.hasOwnProperty.call(memStore, k) ? memStore[k] : null),
+  setItem: (k, v) => {
+    memStore[k] = String(v);
+  },
+  removeItem: (k) => {
+    delete memStore[k];
+  },
+};
+
+const mod = await import(pathToFileURL(outFile).href);
+const {
+  ROSTER_STATUSES,
+  ROSTER_SHIFTS,
+  ROSTER_GROUPS,
+  ROSTER_ROUTES,
+  RESIGNED_LOGIN_MESSAGE,
+  normalizeRosterStatus,
+  normalizeRosterShift,
+  normalizeRosterRoute,
+  normalizeRosterCar,
+  normalizeRosterGroup,
+  normalizeRosterOverride,
+  rosterOverrideFromRow,
+  rosterOverridesFromRows,
+  buildRosterOverrideRow,
+  isResignedDriver,
+  resignedDriverNames,
+  mergeRosterOverrideMaps,
+  groupOfCar,
+  deriveFirstShift,
+  rowsFromDispatchDay,
+  offDutyNamesFromDispatchDay,
+  offDutyNamesFromRows,
+  detectRosterChanges,
+  resolveEffectiveRoster,
+  listEffectiveRoster,
+  getDispatchForecast,
+  getActiveForecast,
+  forecastRouteForDriver,
+  formatForecastDetail,
+  FORECAST_ROUTES,
+  SEED_DISPATCH,
+  applyOfficial9500ToDispatch,
+  createLocalStore,
+} = mod;
+
+const results = [];
+function check(name, cond, extra) {
+  results.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra !== undefined && extra !== '' ? ` :: ${extra}` : ''}`);
+}
+const clone = (value) => JSON.parse(JSON.stringify(value));
+const FIXED_DATE = '2027-01-04';
+const seed = applyOfficial9500ToDispatch(clone(SEED_DISPATCH), '송준석');
+const day = (key) => seed.dates.find((d) => d.key === key);
+const rows4 = rowsFromDispatchDay(day(FIXED_DATE));
+const off4 = offDutyNamesFromDispatchDay(day(FIXED_DATE));
+const ov = (input) => normalizeRosterOverride(input, { refDate: FIXED_DATE, updatedBy: '관리자' });
+const ovMap = (list) => Object.fromEntries(list.map((item) => [item.driverName, ov(item)]));
+
+// ── 0. 정규화 · DB 행 변환 ────────────────────────────────────────────────
+check('0-1 상태 상수·정규화: 고정/예비/퇴사, 알 수 없는 값은 고정', JSON.stringify(ROSTER_STATUSES) === JSON.stringify(['고정', '예비', '퇴사']) && normalizeRosterStatus('예비') === '예비' && normalizeRosterStatus('퇴사') === '퇴사' && normalizeRosterStatus('아무거나') === '고정' && normalizeRosterStatus(null) === '고정');
+check('0-2 차량번호 정규화: 4559호/45-59 → 4559, 빈 값 → null', normalizeRosterCar('4559호') === '4559' && normalizeRosterCar('45-59') === '4559' && normalizeRosterCar('') === null && normalizeRosterCar('-') === null);
+check('0-3 노선 정규화: 9500/9500번/1500 번 → 9500번·1500번, 미지원 노선 → null', normalizeRosterRoute('9500') === '9500번' && normalizeRosterRoute('9500번') === '9500번' && normalizeRosterRoute('1500 번') === '1500번' && normalizeRosterRoute('9999번') === null);
+check('0-4 첫 근무·휴무조 정규화: 오전/오후만, 조 0~3만', JSON.stringify(ROSTER_SHIFTS) === JSON.stringify(['오전', '오후']) && JSON.stringify(ROSTER_GROUPS) === JSON.stringify([0, 1, 2, 3]) && normalizeRosterShift('오전') === '오전' && normalizeRosterShift('야간') === null && normalizeRosterGroup(3) === 3 && normalizeRosterGroup('2') === 2 && normalizeRosterGroup(4) === null && normalizeRosterGroup(-1) === null && normalizeRosterGroup('') === null);
+check('0-5 노선 목록 상수 = 9500·1000·1400·1500', JSON.stringify(ROSTER_ROUTES) === JSON.stringify(['9500번', '1000번', '1400번', '1500번']));
+const rowSample = buildRosterOverrideRow({ driverName: ' 김철 ', status: '고정', route: '9500', car: '4574호', groupIdx: 2, firstShift: '오후' }, '관리자', FIXED_DATE);
+check('0-6 buildRosterOverrideRow: snake_case 컬럼 · 숫자 차량 · ref_date · updated_by · updated_at', rowSample.driver_name === '김철' && rowSample.status === '고정' && rowSample.route === '9500번' && rowSample.car === '4574' && rowSample.group_idx === 2 && rowSample.first_shift === '오후' && rowSample.ref_date === FIXED_DATE && rowSample.updated_by === '관리자' && typeof rowSample.updated_at === 'string' && rowSample.updated_at.includes('T'), JSON.stringify(rowSample));
+const back = rosterOverrideFromRow(rowSample);
+check('0-7 rosterOverrideFromRow 왕복: 이름·상태·노선·차량·조·첫 근무·기준일', back && back.driverName === '김철' && back.status === '고정' && back.route === '9500번' && back.car === '4574' && back.groupIdx === 2 && back.firstShift === '오후' && back.refDate === FIXED_DATE && back.updatedBy === '관리자');
+check('0-8 빈 이름 행은 null · 알 수 없는 상태는 고정으로 보정', rosterOverrideFromRow({ driver_name: '  ', status: '퇴사' }) === null && rosterOverrideFromRow({ driver_name: '홍길동', status: '??', route: null, car: null, group_idx: null, first_shift: null, ref_date: null }).status === '고정');
+check('0-9 rosterOverridesFromRows: 배열 → 이름 맵, 배열 아니면 빈 맵', Object.keys(rosterOverridesFromRows([rowSample, { driver_name: '박국관', status: '예비' }])).sort().join(',') === '김철,박국관' && Object.keys(rosterOverridesFromRows(null)).length === 0 && rosterOverridesFromRows({}).constructor === Object);
+check('0-10 퇴사 판별 · 퇴사 이름 목록 · 안내 문구', isResignedDriver('김철', { 김철: ov({ driverName: '김철', status: '퇴사', route: '9500번', car: '4566', groupIdx: 2, firstShift: '오후' }) }) === true && isResignedDriver('박국관', null) === false && RESIGNED_LOGIN_MESSAGE === '퇴사 처리된 계정이에요.' && JSON.stringify(resignedDriverNames({ 김철: ov({ driverName: '김철', status: '퇴사', route: null, car: null, groupIdx: null, firstShift: null }) })) === JSON.stringify(['김철']));
+check('0-11 mergeRosterOverrideMaps: 뒤에 온 값이 이김', mergeRosterOverrideMaps({ a: { driverName: 'a' } }, { a: { driverName: 'a', status: '퇴사' }, b: { driverName: 'b' } }).a.status === '퇴사' && Object.keys(mergeRosterOverrideMaps(undefined, undefined)).length === 0);
+
+// ── 1. 예상 근무 계산 + 편성 오버라이드 ────────────────────────────────────
+const baseSong = getDispatchForecast('송준석', '2027-01-05');
+check('1-1 오버라이드 없음(undefined·빈 맵) = 기존 기본 편성과 100% 동일', JSON.stringify(baseSong) === JSON.stringify(getDispatchForecast('송준석', '2027-01-05', undefined, {})) && baseSong && baseSong.order === 5 && baseSong.shift === '오후' && baseSong.car === '4559', JSON.stringify(baseSong));
+const resignedMap = ovMap([{ driverName: '송준석', status: '퇴사', route: '9500번', car: '4559', groupIdx: 2, firstShift: '오전' }]);
+check('1-2 퇴사 오버라이드: 예상 근무 null (미래 날짜 · 확정 없는 날 · getActiveForecast 모두)', getDispatchForecast('송준석', '2027-01-05', undefined, resignedMap) === null && getActiveForecast('송준석', '2027-01-05', seed.dates, '2027-01-02', '9500번', resignedMap) === null && getDispatchForecast('송준석', '2027-01-05', '9500번', resignedMap) === null);
+check('1-3 퇴사 오버라이드: forecastRouteForDriver 도 null (라우트 인자 포함)', forecastRouteForDriver('송준석', undefined, resignedMap) === null && forecastRouteForDriver('송준석', '9500번', resignedMap) === null && forecastRouteForDriver('송준석', undefined) === '9500번');
+const spMap = ovMap([{ driverName: '김철', status: '예비', route: '9500번', car: '4566', groupIdx: 2, firstShift: '오후' }]);
+check('1-4 예비 오버라이드: 예상 근무 null (고정 편성에서 제외)', getDispatchForecast('김철', '2027-01-05', undefined, spMap) === null && getActiveForecast('김철', '2027-01-05', seed.dates, '2027-01-02', '9500번', spMap) === null && forecastRouteForDriver('김철', undefined, spMap) === null);
+const carMap = ovMap([{ driverName: '김철', status: '고정', route: '9500번', car: '4574', groupIdx: 2, firstShift: '오후' }]);
+const kimCar = getDispatchForecast('김철', '2027-01-05', undefined, carMap);
+const choiBase = getDispatchForecast('최남규', '2027-01-05');
+check('1-5 차량 오버라이드: 김철 4566→4574 → 최남규와 같은 차·순번으로 계산', kimCar && kimCar.car === '4574' && kimCar.order === choiBase.order && kimCar.shift === getDispatchForecast('김철', '2027-01-05').shift && kimCar !== null, kimCar ? `${kimCar.car}/${kimCar.order}` : 'null');
+const groupMap = ovMap([{ driverName: '송준석', status: '고정', route: '9500번', car: '4559', groupIdx: 1, firstShift: '오전' }]);
+const baseOff = getDispatchForecast('송준석', '2027-01-06');
+const moved = getDispatchForecast('송준석', '2027-01-06', undefined, groupMap);
+check('1-6 휴무조 오버라이드(조2→조1): 송준석 1/6 정기 휴무 → 근무로 변경', baseOff && baseOff.off === true && moved && moved.off === false, moved ? `${moved.off}/${moved.shift}/${moved.order}` : 'null');
+const shiftMap = ovMap([{ driverName: '송준석', status: '고정', route: '9500번', car: '4559', groupIdx: 2, firstShift: '오후' }]);
+const flipped = getDispatchForecast('송준석', '2027-01-05', undefined, shiftMap);
+check('1-7 첫 근무 오버라이드(오전→오후): 같은 날 오전/오후가 반대로', flipped && baseSong && flipped.off === baseSong.off && flipped.shift !== baseSong.shift && flipped.order === baseSong.order, flipped ? `${flipped.shift}` : 'null');
+const newFixed = ovMap([{ driverName: '유영욱', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' }]);
+const newFc = getDispatchForecast('유영욱', FIXED_DATE, undefined, newFixed);
+check('1-8 새 이름 고정 등록: 유영욱 1000번 4587 조2 첫 근무 오전 → 1/4 예상 오후 8번', newFc && newFc.route === '1000번' && newFc.car === '4587' && newFc.shift === '오후' && newFc.order === 8 && newFc.off === false, JSON.stringify(newFc));
+check('1-9 새 이름인데 정보 부족(휴무조 없음) → null (추측하지 않음)', getDispatchForecast('유영욱', FIXED_DATE, undefined, ovMap([{ driverName: '유영욱', status: '고정', route: '1000번', car: '4587', groupIdx: null, firstShift: '오전' }])) === null && getDispatchForecast('유영욱', FIXED_DATE) === null && getDispatchForecast('유영욱', FIXED_DATE, undefined, {}) === null);
+const routeMap = ovMap([{ driverName: '김철', status: '고정', route: '1000번', car: '4595', groupIdx: 1, firstShift: '오전' }]);
+const movedRoute = getDispatchForecast('김철', '2027-01-05', undefined, routeMap);
+check('1-10 노선 오버라이드(9500→1000): 오버라이드 노선이 우선 (라우트 인자 없이도 1000번)', movedRoute && movedRoute.route === '1000번' && movedRoute.car === '4595' && forecastRouteForDriver('김철', undefined, routeMap) === '1000번' && forecastRouteForDriver('김철', '9500번', routeMap) === '1000번', JSON.stringify(movedRoute));
+const oddCar = getDispatchForecast('김철', '2027-01-05', undefined, ovMap([{ driverName: '김철', status: '고정', route: '9500번', car: '9999', groupIdx: 2, firstShift: '오후' }]));
+check('1-11 기본 순환링에 없는 차량으로 바뀌어도 null 아님(마지막 순번 뒤에 붙임)', oddCar && oddCar.off === false && oddCar.car === '9999' && oddCar.order === 14, oddCar ? `${oddCar.order}` : 'null');
+const listBase = listEffectiveRoster();
+check('1-12 기본 편성 목록 = 4개 노선 102명 전부 고정 · 오버라이드 없음 표시', listBase.length === 102 && listBase.every((e) => e.status === '고정' && e.overridden === false && e.isNew === false) && listBase[0].route === '9500번', `len=${listBase.length}`);
+const combined = ovMap([
+  { driverName: '김철', status: '고정', route: '9500번', car: '4574', groupIdx: 2, firstShift: '오후' },
+  { driverName: '유영욱', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' },
+  { driverName: '박국관', status: '예비', route: '9500번', car: '4566', groupIdx: 2, firstShift: '오전' },
+  { driverName: '송준석', status: '퇴사', route: '9500번', car: '4559', groupIdx: 2, firstShift: '오전' },
+]);
+const listOv = listEffectiveRoster(combined);
+const byName = Object.fromEntries(listOv.map((e) => [e.name, e]));
+check('1-13 listEffectiveRoster: 오버라이드 반영 + 새 이름 추가(102→103명) · 퇴사·예비도 목록에 남음', listOv.length === 103 && byName['김철'].car === '4574' && byName['김철'].overridden === true && byName['유영욱'].isNew === true && byName['유영욱'].route === '1000번' && byName['박국관'].status === '예비' && byName['송준석'].status === '퇴사' && byName['송준석'].overridden === true, `len=${listOv.length}`);
+check('1-14 resolveEffectiveRoster: 퇴사·예비는 null, 고정은 유효 편성 반환', resolveEffectiveRoster('송준석', undefined, combined) === null && resolveEffectiveRoster('박국관', undefined, combined) === null && resolveEffectiveRoster('김철', undefined, combined)?.car === '4574' && resolveEffectiveRoster('유영욱', '1000번', combined)?.group === 2);
+check('1-15 getActiveForecast 오버라이드: 새 이름은 미래 날짜 예상 표시, 퇴사는 null', getActiveForecast('유영욱', '2027-01-05', seed.dates, '2027-01-02', '1000번', combined) !== null && getActiveForecast('송준석', '2027-01-05', seed.dates, '2027-01-02', '9500번', combined) === null);
+check('1-16 detail 문구는 그대로 (예상 · 오후 5번 (평일 확정))', formatForecastDetail(baseSong) === '예상 · 오후 5번 (평일 확정)');
+
+// ── 2. 감지 도우미 ─────────────────────────────────────────────────────────
+check('2-1 groupOfCar: 노선별 휴무 조별 차량에서 조 찾기 (없으면 null)', groupOfCar('9500번', '4585') === 0 && groupOfCar('9500번', '4516') === 1 && groupOfCar('9500번', '4541') === 3 && groupOfCar('1000번', '1439') === 2 && groupOfCar('1400번', '4742') === 3 && groupOfCar('1500번', '9999') === null);
+check('2-2 deriveFirstShift: 1/4 조2 오전 근무 → 첫 근무 오후 / 오후 근무 → 첫 근무 오전', deriveFirstShift(FIXED_DATE, 2, '오전') === '오후' && deriveFirstShift(FIXED_DATE, 2, '오후') === '오전');
+check('2-3 deriveFirstShift: 조의 휴무일이면 null, 잘못된 날짜·근무도 null', deriveFirstShift(FIXED_DATE, 0, '오전') === null && deriveFirstShift('bad', 2, '오전') === null && deriveFirstShift(FIXED_DATE, 2, '휴무') === null && deriveFirstShift(FIXED_DATE, null, '오전') === null);
+check('2-4 deriveFirstShift: 1/1(휴일) 조0 오전 근무 → 첫 근무 오후', deriveFirstShift('2027-01-01', 0, '오전') === '오후');
+check('2-5 rowsFromDispatchDay: 1/4 114행 · 오전/오후만 · 노선·차량 그대로', rows4.length === 114 && rows4.every((r) => r.shift === '오전' || r.shift === '오후') && rows4.some((r) => r.route === '9500번' && r.driverName === '송준석' && r.shift === '오후' && r.car === '4559'));
+check('2-6 offDutyNamesFromDispatchDay: 1/4 휴무·연차 명단(고해창·유정호 포함) 중복 없음', off4.includes('고해창') && off4.includes('유정호') && off4.length === new Set(off4).size && off4.length === 36, `len=${off4.length}`);
+check('2-7 offDutyNamesFromRows: 휴무 행 이름만', JSON.stringify(offDutyNamesFromRows([{ route: '9500번', shift: '휴무', order: '-', driverName: '고해창', car: '-' }, { route: '9500번', shift: '오전', order: '01', driverName: '김철', car: '4566' }, { route: '9500번', shift: '휴무', order: '-', driverName: '고해창', car: '-' }])) === JSON.stringify(['고해창']));
+
+// ── 3. 실제 배차표(1/1~1/4) 감지 ───────────────────────────────────────────
+const det = (dateKey, rowsArg, overrides, offDutyNames = offDutyNamesFromDispatchDay(day(dateKey))) =>
+  detectRosterChanges({ date: dateKey, rows: rowsArg ?? rowsFromDispatchDay(day(dateKey)), overrides, offDutyNames });
+
+const items4 = det(FIXED_DATE);
+check('3-1 1/4 감지 = 2건 (둘 다 자리 교체: 이흥희→이홍희, 유영옥→유영욱)', items4.length === 2 && items4.every((i) => i.kind === 'replace' && i.defaultChecked === true), items4.map((i) => `${i.kind}:${i.driverName}`).join(','));
+const itemLee = items4.find((i) => i.driverName === '이홍희');
+const itemYoo = items4.find((i) => i.driverName === '유영욱');
+check('3-2 이홍희 자리 교체: 1000번 4515호 · 조3 · 오전 / 이흥희 예비 + 이홍희 고정', itemLee && itemLee.label === '미등록 신규' && itemLee.summary === '1000번 4515호 · 조3 · 오전' && itemLee.detail === '이흥희 고정 → 예비 · 이홍희 미등록 → 고정' && itemLee.entries.length === 2 && itemLee.entries[0].driverName === '이흥희' && itemLee.entries[0].status === '예비' && itemLee.entries[1].driverName === '이홍희' && itemLee.entries[1].status === '고정' && itemLee.entries[1].car === '4515' && itemLee.entries[1].groupIdx === 3 && itemLee.entries[1].firstShift === '오전', JSON.stringify(itemLee));
+check('3-3 유영욱 자리 교체: 1000번 4587호 · 조2 · 오전 / 유영옥 예비 + 유영욱 고정', itemYoo && itemYoo.summary === '1000번 4587호 · 조2 · 오전' && itemYoo.detail === '유영옥 고정 → 예비 · 유영욱 미등록 → 고정' && itemYoo.entries[0].driverName === '유영옥' && itemYoo.entries[0].status === '예비' && itemYoo.entries[1].car === '4587' && itemYoo.entries[1].groupIdx === 2 && itemYoo.entries[1].firstShift === '오전', JSON.stringify(itemYoo));
+const items2 = det('2027-01-02');
+check('3-4 1/2 감지 = 1건 (이홍희 교체)', items2.length === 1 && items2[0].driverName === '이홍희' && items2[0].kind === 'replace');
+const items3 = det('2027-01-03');
+check('3-5 1/3 감지 = 1건 (유영욱 교체)', items3.length === 1 && items3[0].driverName === '유영욱' && items3[0].kind === 'replace');
+const items1 = det('2027-01-01');
+const car1 = items1.filter((i) => i.kind === 'car').map((i) => i.driverName).sort();
+check('3-6 1/1 감지 = 6건 (정비 차량 교체 4명 + 이름 교체 2건)', items1.length === 6 && JSON.stringify(car1) === JSON.stringify(['권현태', '김대행', '석성근', '최영현'].sort()) && items1.filter((i) => i.kind === 'replace').length === 2, items1.map((i) => `${i.kind}:${i.driverName}`).join(','));
+const seok1 = items1.find((i) => i.driverName === '석성근');
+check('3-7 1/1 석성근 차량 변동: 4585→4516 · 4516호 조1 (1/1은 조1 휴무일이라 첫 근무는 기존값 유지)', seok1 && seok1.label === '차량' && seok1.summary === '차량 4585호 → 4516호 · 조 0 → 1' && seok1.entries[0].car === '4516' && seok1.entries[0].groupIdx === 1 && seok1.entries[0].firstShift === '오전', JSON.stringify(seok1));
+
+// 1/4 교체 2건 반영 → 재감지 0건 · 예상이 실제 배차와 일치
+const applied4 = ovMap(items4.flatMap((i) => i.entries));
+const again4 = det(FIXED_DATE, rows4, applied4);
+check('3-8 1/4 교체 2건 반영 후 재감지 = 0건 (수렴)', again4.length === 0, again4.map((i) => i.driverName).join(','));
+const yooFc = getDispatchForecast('유영욱', FIXED_DATE, undefined, applied4);
+const leeFc = getDispatchForecast('이홍희', FIXED_DATE, undefined, applied4);
+check('3-9 반영 후 예상 = 실제 배차 (유영욱 1000번 4587 오후 8번 · 이홍희 1000번 4515 오후 5번)', yooFc && yooFc.shift === '오후' && yooFc.car === '4587' && yooFc.order === 8 && leeFc && leeFc.shift === '오후' && leeFc.car === '4515' && leeFc.order === 5, `${JSON.stringify(yooFc)} / ${JSON.stringify(leeFc)}`);
+check('3-10 반영 후 옛 이름(유영옥·이흥희)은 예비 → 예상 null', getDispatchForecast('유영옥', FIXED_DATE, undefined, applied4) === null && getDispatchForecast('이흥희', FIXED_DATE, undefined, applied4) === null);
+const withoutOff = det(FIXED_DATE, rows4, undefined, []);
+check('3-11 휴무 명단 없으면 휴무·연차자 자리(고해창→이세주·추교안→임경환)까지 후보로 잡힘 → 명단을 주면 정상 SP 대체는 제외', withoutOff.length === 4 && withoutOff.some((i) => i.driverName === '이세주') && withoutOff.some((i) => i.driverName === '임경환') && items4.length === 2, withoutOff.map((i) => i.driverName).join(','));
+check('3-12 같은 배차표를 두 번 감지해도 id 중복 없음', new Set(items4.map((i) => i.id)).size === items4.length && items4.every((i) => i.id.includes(i.driverName)));
+
+// ── 4. 합성 도미노 시나리오 ────────────────────────────────────────────────
+// A) 기사↔차량 맞바꿈 (김철 4566 ↔ 최남규 4574)
+let rowsA = clone(rows4);
+rowsA.forEach((r) => {
+  if (r.route === '9500번' && r.shift === '오전' && r.driverName === '김철') r.car = '4574';
+  else if (r.route === '9500번' && r.shift === '오전' && r.driverName === '최남규') r.car = '4566';
+});
+const itemsA = det(FIXED_DATE, rowsA);
+const kimA = itemsA.find((i) => i.driverName === '김철');
+const choiA = itemsA.find((i) => i.driverName === '최남규');
+check('4-1 차량 맞바꿈: 김철·최남규 둘 다 차량 변동으로 감지 (총 4건: +이름 교체 2건)', itemsA.length === 4 && kimA && kimA.kind === 'car' && kimA.summary === '차량 4566호 → 4574호' && kimA.entries[0].car === '4574' && kimA.entries[0].groupIdx === 2 && kimA.entries[0].firstShift === '오후' && choiA && choiA.summary === '차량 4574호 → 4566호' && choiA.entries[0].car === '4566', itemsA.map((i) => `${i.kind}:${i.driverName}`).join(','));
+const appliedA = ovMap(itemsA.flatMap((i) => i.entries));
+const kimAFc = getDispatchForecast('김철', FIXED_DATE, undefined, appliedA);
+check('4-2 차량 맞바꿈 반영 후: 김철 1/4 예상 오전 6번 4574호 (실제 배차와 일치)', kimAFc && kimAFc.shift === '오전' && kimAFc.car === '4574' && kimAFc.order === 6 && det(FIXED_DATE, rowsA, appliedA).length === 0, JSON.stringify(kimAFc));
+
+// B) 첫 근무 변동 + 고정→예비 (박국관을 오전으로, 김철 행 제거)
+let rowsB = clone(rows4).filter((r) => !(r.route === '9500번' && r.driverName === '김철'));
+rowsB.forEach((r) => {
+  if (r.route === '9500번' && r.driverName === '박국관') {
+    r.shift = '오전';
+    r.order = '03';
+  }
+});
+const itemsB = det(FIXED_DATE, rowsB);
+const parkB = itemsB.find((i) => i.driverName === '박국관');
+const kimB = itemsB.find((i) => i.kind === 'fixed_to_sp');
+check('4-3 첫 근무 변동: 박국관 1/4 예상 오후 → 배차표 오전 → 첫 근무 오전→오후 후보', parkB && parkB.kind === 'shift' && parkB.label === '첫 근무' && parkB.summary === '첫 근무 오전 → 오후' && parkB.entries[0].firstShift === '오후' && parkB.defaultChecked === true, JSON.stringify(parkB));
+check('4-4 고정→예비 후보: 김철 자리(4566호)를 박국관이 근무 → 김철 예비 후보(기본 체크 해제)', kimB && kimB.driverName === '김철' && kimB.label === '고정→예비' && kimB.summary === '고정 → 예비 · 4566호 자리를 박국관님이 근무' && kimB.entries[0].status === '예비' && kimB.defaultChecked === false, JSON.stringify(kimB));
+
+// C) 노선 이동 (송준석 → 1000번 4601호 조0)
+let rowsC = clone(rows4);
+rowsC.forEach((r) => {
+  if (r.route === '9500번' && r.driverName === '송준석') {
+    r.route = '1000번';
+    r.shift = '오전';
+    r.order = '01';
+    r.car = '4601';
+  }
+});
+const itemsC = det(FIXED_DATE, rowsC);
+const songC = itemsC.find((i) => i.driverName === '송준석');
+check('4-5 노선 이동: 송준석 9500번 → 1000번 · 4601호 (조0)', songC && songC.kind === 'route' && songC.label === '노선' && songC.summary === '9500번 → 1000번 · 4601호' && songC.entries[0].route === '1000번' && songC.entries[0].car === '4601' && songC.entries[0].groupIdx === 0 && songC.defaultChecked === true, JSON.stringify(songC));
+
+// D) 예비 기사가 고정 자리를 채움 → 예비→고정
+const ovSpLee = ovMap([{ driverName: '이홍희', status: '예비', route: '1000번', car: '4515', groupIdx: 3, firstShift: '오전' }]);
+const itemsD = det(FIXED_DATE, rows4, ovSpLee);
+const leeD = itemsD.find((i) => i.driverName === '이홍희');
+check('4-6 예비→고정: 예비 등록된 이홍희가 이흥희 자리를 채움 → 라벨 예비→고정 · 이흥희 예비 + 이홍희 고정', leeD && leeD.kind === 'replace' && leeD.label === '예비→고정' && leeD.detail === '이흥희 고정 → 예비 · 이홍희 예비 → 고정' && leeD.entries[1].status === '고정', JSON.stringify(leeD));
+
+// E) 퇴사 기사가 배차표에 있어도 자리 교체로 되살리지 않음
+const ovOutKim = ovMap([{ driverName: '김철', status: '퇴사', route: '9500번', car: '4566', groupIdx: 2, firstShift: '오후' }]);
+const itemsE = det(FIXED_DATE, rows4, ovOutKim);
+check('4-7 퇴사 처리된 김철은 예상 대상에서 빠져 교체 후보를 만들지 않음 (기존 2건만)', itemsE.length === 2 && itemsE.every((i) => i.kind === 'replace') && !itemsE.some((i) => i.driverName === '김철'), itemsE.map((i) => i.driverName).join(','));
+
+// ── 5. localStore 통합 (관리자 편성 저장 · 퇴사 로그인 차단) ────────────────
+const localStore = createLocalStore();
+const adminProfile = { id: 'u-admin-dispatch', name: '관리자', employee_no: 'M-00001', role: 'admin', password_changed: false };
+const snap0 = await localStore.fetchSnapshot(adminProfile);
+check('5-1 localStore 스냅샷: rosterOverrides 기본 빈 객체', snap0.rosterOverrides && Object.keys(snap0.rosterOverrides).length === 0);
+await localStore.saveRosterOverrides([{ driverName: '김철', status: '고정', route: '9500번', car: '4574', groupIdx: 2, firstShift: '오후' }], '관리자', FIXED_DATE);
+const snap1 = await localStore.fetchSnapshot(adminProfile);
+check('5-2 saveRosterOverrides: 저장 후 스냅샷에 반영 (차량 4574 · 기준일 · 수정자)', snap1.rosterOverrides['김철'] && snap1.rosterOverrides['김철'].car === '4574' && snap1.rosterOverrides['김철'].refDate === FIXED_DATE && snap1.rosterOverrides['김철'].updatedBy === '관리자' && JSON.parse(memStore['manibus.v1.roster_overrides'])['김철'].status === '고정');
+check('5-3 저장된 오버라이드로 예상 계산: 김철 1/5 차량 4574', getDispatchForecast('김철', '2027-01-05', undefined, snap1.rosterOverrides)?.car === '4574');
+await localStore.deleteRosterOverride('김철');
+const snap2 = await localStore.fetchSnapshot(adminProfile);
+check('5-4 deleteRosterOverride: 기본 편성으로 되돌림', !snap2.rosterOverrides['김철'] && getDispatchForecast('김철', '2027-01-05', undefined, snap2.rosterOverrides)?.car === '4566');
+await localStore.saveRosterOverrides([{ driverName: '이창수', status: '퇴사', route: '1000번', car: '1439', groupIdx: 2, firstShift: '오후' }], '관리자', FIXED_DATE);
+let resignedErr = '';
+try {
+  await localStore.signIn('이창수', '0000');
+} catch (error) {
+  resignedErr = error instanceof Error ? error.message : String(error);
+}
+check('5-5 퇴사 계정 로그인 차단: "퇴사 처리된 계정이에요."', resignedErr === '퇴사 처리된 계정이에요.', resignedErr);
+const stillSong = await localStore.signIn('송준석', '0000');
+check('5-6 다른 기사(송준석) 로그인은 정상', stillSong && stillSong.name === '송준석');
+await localStore.deleteRosterOverride('이창수');
+await localStore.signIn('이창수', '0000');
+await localStore.saveRosterOverrides([{ driverName: '이창수', status: '퇴사', route: '1000번', car: '1439', groupIdx: 2, firstShift: '오후' }], '관리자', FIXED_DATE);
+const restored = await localStore.restoreSession();
+check('5-7 퇴사 처리된 계정의 남은 세션은 복원하지 않음(null)', restored === null);
+await localStore.deleteRosterOverride('이창수');
+const backLogin = await localStore.signIn('이창수', '0000');
+check('5-8 퇴사 해제(오버라이드 삭제) 후 다시 로그인 가능', backLogin && backLogin.name === '이창수');
+
+// ── 6. dispatch-alarm Edge Function(v8) ───────────────────────────────────
+const edgeSrc = readFileSync(path.join(root, 'supabase/functions/dispatch-alarm/index.ts'), 'utf8');
+check('6-1 edge v8: driver_roster_overrides 에서 status = 퇴사 조회', edgeSrc.includes("from('driver_roster_overrides')") && edgeSrc.includes(".eq('status', '퇴사')") && edgeSrc.includes('interface RosterOverrideRow'));
+check('6-2 edge v8: 표가 없을 때(스키마 전) 허용 + 조회 오류는 throw', edgeSrc.includes('isMissingTableError(rosterError)') && edgeSrc.includes('resignedNames = ((rosterData ?? []) as RosterOverrideRow[])') && edgeSrc.includes('} else if (rosterError) {\n      throw rosterError;'));
+check('6-3 edge v8: 퇴사 기사 배차 행을 발송에서 제외하고 응답에 resignedSkipped 포함', edgeSrc.includes('const { active: activeDispatches, skipped: resignedSkipped } = filterResignedDispatches(') && edgeSrc.includes('for (const d of activeDispatches)') && edgeSrc.includes('resignedSkipped,'));
+check('6-4 edge v8: 기존 v7(스왑 오버라이드) 유지', edgeSrc.includes('applyOrderSwapOverride(d, swap)') && edgeSrc.includes(".from('personal_order_swaps')") && edgeSrc.includes('swaps: 0'));
+const pureStart = edgeSrc.indexOf('// ── 순수 함수');
+const pureJs = (await transform(edgeSrc.slice(pureStart), { loader: 'ts', format: 'esm' })).code;
+const edgeFile = path.join(tempDir, 'edge-pure.mjs');
+writeFileSync(edgeFile, pureJs);
+const edgeMod = await import(pathToFileURL(edgeFile).href);
+const { filterResignedDispatches, extractStartTimes, applyOrderSwapOverride } = edgeMod;
+const dRows = [
+  { id: 'd1', service_date: '2027-01-05', route: '9500번', order_no: '05', driver_id: 'u1', driver_name: '송준석', car: '4559호', first_start: '05:10', trips: ['1회차 05:10~07:30'] },
+  { id: 'd2', service_date: '2027-01-05', route: '9500번', order_no: '03', driver_id: 'u2', driver_name: '김철', car: '4566호', first_start: '05:20', trips: [] },
+  { id: 'd3', service_date: '2027-01-05', route: '1000번', order_no: '02', driver_id: 'u3', driver_name: '이창수', car: '1439호', first_start: '06:00', trips: [] },
+];
+const dCopy = clone(dRows);
+const filtered = filterResignedDispatches(dRows, [' 김철 ']);
+check('6-5 filterResignedDispatches: 퇴사 이름(공백 포함) 행만 제외 · skipped 카운트 · 원본 불변', filtered.skipped === 1 && filtered.active.length === 2 && filtered.active.every((d) => d.driver_name !== '김철') && JSON.stringify(dRows) === JSON.stringify(dCopy), JSON.stringify(filtered.active.map((d) => d.driver_name)));
+check('6-6 filterResignedDispatches: 퇴사 명단 없으면 전원 유지 · 알람 시각 추출 회귀 없음', filterResignedDispatches(dRows, []).skipped === 0 && filterResignedDispatches(dRows, []).active.length === 3 && JSON.stringify(extractStartTimes(applyOrderSwapOverride(dRows[0], null))) === JSON.stringify(['05:10', '07:30']));
+
+// ── 7. 소스 가드 (순수 모듈 · 스토어 · 스키마 · 화면 · 스티어링) ─────────────
+const roSrc = readFileSync(path.join(root, 'src/lib/rosterOverrides.ts'), 'utf8');
+const rdSrc = readFileSync(path.join(root, 'src/lib/rosterDiff.ts'), 'utf8');
+const fcSrc = readFileSync(path.join(root, 'src/lib/dispatchForecast.ts'), 'utf8');
+check('7-1 rosterOverrides/rosterDiff/dispatchForecast 순수 모듈: DB·네트워크·저장소 접근 없음', [roSrc, rdSrc, fcSrc].every((src) => !/supabase|\.from\(|fetch\(|XMLHttpRequest|localStorage|import .*store/i.test(src)));
+const cardSrc = readFileSync(path.join(root, 'src/components/MyOffCalendarCard.tsx'), 'utf8');
+check('7-2 내 근무·휴무 캘린더: 편성 오버라이드를 getActiveForecast 에 전달', cardSrc.includes('snapshot?.rosterOverrides') && cardSrc.includes('getActiveForecast(driverName, ds, dates, today, profile.route, rosterOverrides)') && cardSrc.includes('getActiveForecast(driverName, selected, dates, today, profile.route, rosterOverrides)') && !/store\.|supabase/.test(cardSrc));
+const supaSrc = readFileSync(path.join(root, 'src/lib/store/supabaseStore.ts'), 'utf8');
+const saveFn = supaSrc.slice(supaSrc.indexOf('async saveRosterOverrides'), supaSrc.indexOf('async deleteRosterOverride'));
+const delFn = supaSrc.slice(supaSrc.indexOf('async deleteRosterOverride'), supaSrc.indexOf('subscribe(profile: Profile'));
+check('7-3 supabaseStore: fetchSnapshot 이 driver_roster_overrides 조회 + 누락 테이블 허용 + rosterOverrides 반환', supaSrc.includes("sb.from('driver_roster_overrides').select('*')") && supaSrc.includes('isMissingTableError(rosterRes.error)') && supaSrc.includes('rosterOverrides,') && supaSrc.includes('rosterOverridesFromRows(rosterRes.data'));
+check('7-4 supabaseStore.saveRosterOverrides: upsert onConflict driver_name · driver_roster_overrides 만 대상(dispatches 미접근)', saveFn.includes("from('driver_roster_overrides')") && saveFn.includes(".upsert(rows, { onConflict: 'driver_name' })") && !saveFn.includes('dispatches') && saveFn.includes('buildRosterOverrideRow('));
+check('7-5 supabaseStore.deleteRosterOverride: driver_name 조건 삭제', delFn.includes(".delete()") && delFn.includes(".eq('driver_name', driverName)") && !delFn.includes('dispatches'));
+const signInFn = supaSrc.slice(supaSrc.indexOf('async signIn'), supaSrc.indexOf('async signOut'));
+const restoreFn = supaSrc.slice(supaSrc.indexOf('async restoreSession'), supaSrc.indexOf('async changePassword'));
+check('7-6 supabaseStore 로그인: 퇴사 계정이면 로그아웃 후 "퇴사 처리된 계정이에요." · 세션 복원도 차단', signInFn.includes('fetchResignedDriverNames()') && signInFn.includes('new Error(RESIGNED_LOGIN_MESSAGE)') && signInFn.includes('await sb.auth.signOut()') && restoreFn.includes('fetchResignedDriverNames()') && restoreFn.includes('return null'));
+check('7-7 supabaseStore: 퇴사 명단 조회 실패·표 없음은 빈 목록(로그인을 막지 않음)', supaSrc.includes('async function fetchResignedDriverNames') && supaSrc.includes("from('driver_roster_overrides')\n      .select('driver_name, status')\n      .eq('status', '퇴사')") && supaSrc.includes('return new Set();'));
+check('7-8 supabaseStore: 편성 변경 실시간 구독은 별도 채널(표 없을 때 본 채널에 영향 없음)', supaSrc.includes("sb.channel(`manibus-roster-${profile.id}-${Date.now()}`)") && supaSrc.includes("table: 'driver_roster_overrides'") && supaSrc.includes('sb.removeChannel(rosterChannel)'));
+const localSrc = readFileSync(path.join(root, 'src/lib/store/localStore.ts'), 'utf8');
+check('7-9 localStore: 퇴사 로그인 차단·세션 차단·rosterOverrides 스냅샷 포함', localSrc.includes('RESIGNED_LOGIN_MESSAGE') && localSrc.includes("rosterOverrides: readJSON<RosterOverrideMap>(K.rosterOverrides, {})") && localSrc.includes('rosterOverrides: \'manibus.v1.roster_overrides\'') && localSrc.includes('rosterOverrideFromRow(row)'));
+const schemaSrc = readFileSync(path.join(root, 'supabase/schema.sql'), 'utf8');
+check('7-10 schema.sql: driver_roster_overrides 테이블 컬럼·제약(status/group_idx/first_shift)', /create table if not exists public\.driver_roster_overrides \([\s\S]*?driver_name text primary key[\s\S]*?status text not null default '고정' check \(status in \('고정', '예비', '퇴사'\)\)[\s\S]*?route text[\s\S]*?car text[\s\S]*?group_idx integer check \(group_idx is null or \(group_idx between 0 and 3\)\)[\s\S]*?first_shift text check \(first_shift is null or first_shift in \('오전', '오후'\)\)[\s\S]*?ref_date date[\s\S]*?updated_at timestamptz not null default now\(\)[\s\S]*?updated_by text[\s\S]*?\);/.test(schemaSrc));
+check('7-11 schema.sql: RLS 활성 + 기사 읽기/관리자 쓰기 정책 2종 + updated_at 트리거 + realtime 게시', schemaSrc.includes('alter table public.driver_roster_overrides enable row level security;') && schemaSrc.includes('create policy "roster_override_select_all" on public.driver_roster_overrides') && schemaSrc.includes('create policy "roster_override_admin_write" on public.driver_roster_overrides') && schemaSrc.includes('create trigger trg_roster_override_updated') && /'driver_roster_overrides'\n  \]/.test(schemaSrc));
+const rosterCardSrc = readFileSync(path.join(root, 'src/components/RosterAdminCard.tsx'), 'utf8');
+const editSrc = readFileSync(path.join(root, 'src/components/RosterEditSheet.tsx'), 'utf8');
+const changeSrc = readFileSync(path.join(root, 'src/components/RosterChangeSheet.tsx'), 'utf8');
+const adminSrc = readFileSync(path.join(root, 'src/pages/admin/DispatchAdminPage.tsx'), 'utf8');
+const adminAppSrc = readFileSync(path.join(root, 'src/pages/admin/AdminApp.tsx'), 'utf8');
+check('7-12 관리자 탭은 4개 그대로 (탭 추가 없음) · 편성 관리는 배차 탭 안 카드', (adminAppSrc.match(/label: '/g) || []).length === 4 && adminSrc.includes('<RosterAdminCard') && adminSrc.includes('date={rangeFrom}'));
+check('7-13 RosterAdminCard: 제목 기사별 편성 관리 · 변동 감지 · + 기사 추가 · listEffectiveRoster/detectRosterChanges 사용', rosterCardSrc.includes('기사별 편성 관리') && rosterCardSrc.includes('변동 감지') && rosterCardSrc.includes('+ 기사 추가') && rosterCardSrc.includes('listEffectiveRoster(snapshot?.rosterOverrides)') && rosterCardSrc.includes('detectRosterChanges({') && rosterCardSrc.includes('offDutyNames: offDutyNamesFromDispatchDay(day)') && rosterCardSrc.includes('store.saveRosterOverrides(') && rosterCardSrc.includes('store.deleteRosterOverride('));
+check('7-14 RosterEditSheet: 상태(고정/예비/퇴사) · 노선 · 고정 차번호 · 휴무조 · 첫 근무 · 저장/기본값/닫기', editSrc.includes('ROSTER_STATUSES.map') && editSrc.includes('ROSTER_ROUTES.map') && editSrc.includes('ROSTER_GROUPS.map') && editSrc.includes('ROSTER_SHIFTS.map') && editSrc.includes('고정 차번호') && editSrc.includes('휴무조') && editSrc.includes('첫 근무') && editSrc.includes('저장') && editSrc.includes('기본값') && editSrc.includes('닫기') && editSrc.includes('퇴사 처리하면 로그인·출발 알람·예상 근무 캘린더에서 빠지고'));
+check('7-15 RosterChangeSheet: "변경 N건 감지됨 · 편성표에 반영할까요?" · 개별 체크 · 선택 항목 반영 · 닫기', changeSrc.includes('변경 {items.length}건 감지됨 · 편성표에 반영할까요?') && changeSrc.includes('type="checkbox"') && changeSrc.includes('선택 항목 반영') && changeSrc.includes('닫기') && changeSrc.includes('defaultChecked'));
+check('7-16 DispatchAdminPage: replaceDispatchDay 저장 후 detectRosterChanges 호출 + 시트 반영 시 saveRosterOverrides(rosterChanges.date)', adminSrc.includes('await store.replaceDispatchDay(preview.date, clean)') && adminSrc.includes('detectRosterChanges({') && adminSrc.includes('setRosterChanges({ date: preview.date, items: detected })') && adminSrc.includes('store.saveRosterOverrides(inputs, profile?.name ?? \'관리자\', rosterChanges.date)') && adminSrc.includes('<RosterChangeSheet'));
+const allNewSrc = [rosterCardSrc, editSrc, changeSrc, adminSrc].join('\n');
+check('7-17 "자리 승계" 버튼 없음 (요청대로 넣지 않음)', !allNewSrc.includes('자리 승계'));
+check('7-18 원본 dispatches 삭제·수정 코드는 기존 replaceDispatchDay 경로 그대로 (편성 저장은 dispatches 미접근)', !saveFn.includes('dispatches') && !rosterCardSrc.includes("from('dispatches')") && adminSrc.includes("store.saveRosterOverrides"));
+
+// ── 8. 스티어링: 사고 배너를 노선·내비 위로 · 기사 탭 순서 ─────────────────
+const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
+const routePageSrc = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
+const driverAppSrc = readFileSync(path.join(root, 'src/pages/driver/DriverApp.tsx'), 'utf8');
+check('8-1 배차 탭: 서울 돌발·고속도로 사고 배너 제거 (seoul-banner/ex-banner/폴링 없음)', !dispatchPageSrc.includes('seoul-banner') && !dispatchPageSrc.includes('seoulIncidentsClient') && !dispatchPageSrc.includes('exIncidents') && !dispatchPageSrc.includes('fetchSeoulIncidents') && !dispatchPageSrc.includes('fetchExIncidents'));
+const navIdx = routePageSrc.indexOf('<section className="card card-nav">');
+const seoulBannerIdx = routePageSrc.indexOf('className={`seoul-banner${seoulIncidentsOpen');
+const exBannerIdx = routePageSrc.indexOf('className={`seoul-banner ex-banner is-${exIncidentChipSeverity');
+check('8-2 노선·내비 탭: 서울 돌발 배너 + 고속도로 배너가 내비(card-nav) 위쪽에 배치', seoulBannerIdx > 0 && exBannerIdx > 0 && navIdx > 0 && seoulBannerIdx < navIdx && exBannerIdx < navIdx && seoulBannerIdx < exBannerIdx, `${seoulBannerIdx}/${exBannerIdx}/${navIdx}`);
+check('8-3 노선·내비 탭: 기존 300m 노선 필터·폴링 로직 유지 · 0건이면 숨김 · 정류장 안내의 중복 칩 제거', routePageSrc.includes('filterIncidentsNearRoutes(seoulIncidents?.incidents ?? []') && routePageSrc.includes('filterExIncidentsForRoute(exIncidents?.items ?? [], route, seoulRouteLines)') && routePageSrc.includes('incidentBannerText(seoulIncidentList)') && routePageSrc.includes('exIncidentBannerText(exIncidentList)') && routePageSrc.includes('seoulIncidentList.length > 0 &&') && routePageSrc.includes('exIncidentList.length > 0 &&') && !routePageSrc.includes('incidentChipText') && !routePageSrc.includes('exIncidentChipText') && routePageSrc.includes('SEOUL_INCIDENTS_POLL_INTERVAL_MS') && routePageSrc.includes('EX_INCIDENTS_POLL_INTERVAL_MS'));
+const tabOrder = [...driverAppSrc.matchAll(/\{ id: '([a-zA-Z]+)', label: '([^']+)'/g)].map((m) => `${m[1]}:${m[2]}`);
+check('8-4 기사 하단 탭 순서 = 배차 → 노선·내비 → 전체 배차 → 신청 → 마감·공지', JSON.stringify(tabOrder) === JSON.stringify(['dispatch:배차', 'route:노선·내비', 'allDispatch:전체 배차', 'requests:신청', 'notices:마감·공지']), tabOrder.join(' | '));
+check('8-5 기사 탭 전환·세션 복원 동작 유지 (onTabChange · sessionStorage)', driverAppSrc.includes('onTabChange={changeTab}') && driverAppSrc.includes('activeTab={tab}') && driverAppSrc.includes("sessionStorage.setItem(TAB_KEY, id)") && driverAppSrc.includes("{tab === 'route' && <RoutePage />}") && driverAppSrc.includes("{tab === 'allDispatch' && <AllDispatchPage />}"));
+
+// sw · package
+const requestsSrc = readFileSync(path.join(root, 'src/pages/driver/RequestsPage.tsx'), 'utf8');
+const subTabOrder = [...requestsSrc.matchAll(/aria-pressed=\{sub === '(leave|maint|work)'\}[\s\S]{0,80}?\n\s+(내 근무|연차 신청|정비 요청)\n/g)].map((m) => `${m[1]}:${m[2]}`);
+check('8-8 신청 탭 서브탭 3칸 순서 = 내 근무 | 연차 신청 | 정비 요청', JSON.stringify(subTabOrder) === JSON.stringify(['work:내 근무', 'leave:연차 신청', 'maint:정비 요청']), subTabOrder.join(' | '));
+check('8-9 신청 탭 기본값 = 내 근무(work) · sessionStorage(manibus.driver.reqsub) 세 값 저장·복원', requestsSrc.includes("const SUB_KEY = 'manibus.driver.reqsub';") && requestsSrc.includes("return saved === 'leave' || saved === 'maint' ? saved : 'work';") && requestsSrc.includes('sessionStorage.setItem(SUB_KEY, next)') && requestsSrc.includes("useState<'leave' | 'maint' | 'work'>") && requestsSrc.includes("const changeSub = (next: 'leave' | 'maint' | 'work')"));
+check('8-10 내 근무 탭에만 MyOffCalendarCard 렌더 (연차·정비 탭에서는 제거)', (requestsSrc.match(/<MyOffCalendarCard \/>/g) || []).length === 1 && requestsSrc.indexOf('<MyOffCalendarCard />') > requestsSrc.indexOf("sub === 'maint' ? (") && requestsSrc.indexOf('<MyOffCalendarCard />') > requestsSrc.indexOf('내 정비 요청 · 대차 현황'));
+check('8-11 CSS: 신청 3칸 서브탭 3열 그리드 + 줄바꿈 없음', /\.chip-row\.sub-tabs \{[\s\S]{0,200}grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/.test(readFileSync(path.join(root, 'src/styles/app.css'), 'utf8')) && /\.sub-tabs \.chip \{[\s\S]{0,160}white-space: nowrap/.test(readFileSync(path.join(root, 'src/styles/app.css'), 'utf8')));
+const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+check('8-6 sw.js 캐시 manibus-shell-v44', swSrc.includes("const CACHE_NAME = 'manibus-shell-v44'"));
+const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
+
+rmSync(tempDir, { recursive: true, force: true });
+
+results.forEach((line) => console.log(line));
+const failed = results.filter((line) => line.startsWith('FAIL'));
+console.log(`\n${results.length - failed.length}/${results.length} passed`);
+if (failed.length > 0) process.exit(1);

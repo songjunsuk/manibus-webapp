@@ -9,8 +9,8 @@ import { RoutePage } from './RoutePage';
 
 const TABS: TabDef[] = [
   { id: 'dispatch', label: '배차', icon: 'calendar' },
-  { id: 'allDispatch', label: '전체 배차', icon: 'bus' },
   { id: 'route', label: '노선·내비', icon: 'map-pin' },
+  { id: 'allDispatch', label: '전체 배차', icon: 'bus' },
   { id: 'requests', label: '신청', icon: 'list' },
   { id: 'notices', label: '마감·공지', icon: 'bell' },
 ];

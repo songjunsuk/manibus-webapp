@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AmendedDispatchModal } from '../../components/AmendedDispatchModal';
 import { DispatchBoard, countMatchedRows } from '../../components/DispatchBoard';
 import { DispatchHistoryList } from '../../components/DispatchHistoryList';
+import { RosterAdminCard } from '../../components/RosterAdminCard';
+import { RosterChangeSheet } from '../../components/RosterChangeSheet';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
@@ -21,6 +23,12 @@ import {
   buildAutoCompleteAdminNote,
   findAutoCompleteCandidates,
 } from '../../lib/autoCompleteMaintenance';
+import {
+  detectRosterChanges,
+  offDutyNamesFromDispatchDay,
+  offDutyNamesFromRows,
+  type RosterChangeItem,
+} from '../../lib/rosterDiff';
 import { ROUTE_NAMES, type AmendedDispatch, type DayRowInput } from '../../types';
 import type { DispatchHistoryRow } from '../../lib/dispatchSearch';
 
@@ -80,6 +88,12 @@ export function DispatchAdminPage() {
   const [parseBusy, setParseBusy] = useState(false);
   const [preview, setPreview] = useState<ParsePreview | null>(null);
   const [parseConfirm, setParseConfirm] = useState(false);
+  // 배차표 저장 직후 또는 '변동 감지'로 뜨는 도미노 변동 시트
+  const [rosterChanges, setRosterChanges] = useState<{
+    date: string;
+    items: RosterChangeItem[];
+  } | null>(null);
+  const [rosterBusy, setRosterBusy] = useState(false);
 
   // 목록이 끝없이 쌓이지 않게 앞 5건만 보여 주고 '더보기/접기'
   const amendedShow = useShowMore(snapshot?.amendedDispatches.length ?? 0);
@@ -286,6 +300,24 @@ export function DispatchAdminPage() {
       setParseConfirm(false);
       setSheetFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = '';
+      // 배차표 저장 → 현재 편성(기본 + 오버라이드)과 비교해 도미노 변동을 모은다
+      try {
+        const detectBaseDay = snapshot?.dispatch.dates?.find((day) => day.key === preview.date);
+        const detected = detectRosterChanges({
+          date: preview.date,
+          rows: clean,
+          overrides: snapshot?.rosterOverrides,
+          offDutyNames: [
+            ...offDutyNamesFromDispatchDay(detectBaseDay),
+            ...offDutyNamesFromRows(clean),
+          ],
+        });
+        if (detected.length > 0) {
+          setRosterChanges({ date: preview.date, items: detected });
+        }
+      } catch (detectError) {
+        console.warn('[manibus] 편성 변동 감지 실패:', detectError);
+      }
     } catch (error) {
       notify(
         error instanceof Error
@@ -294,6 +326,23 @@ export function DispatchAdminPage() {
       );
     } finally {
       setParseBusy(false);
+    }
+  };
+
+  /** 도미노 변동 시트에서 선택한 항목을 편성 오버라이드에 한 번에 저장 */
+  const handleApplyRosterChanges = async (selected: RosterChangeItem[]) => {
+    if (!rosterChanges) return;
+    setRosterBusy(true);
+    try {
+      const inputs = selected.flatMap((item) => item.entries);
+      await store.saveRosterOverrides(inputs, profile?.name ?? '관리자', rosterChanges.date);
+      await refresh();
+      notify(`편성표에 ${selected.length}건 반영했어요. 기사 캘린더에 바로 적용됩니다.`);
+      setRosterChanges(null);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : '편성표 반영에 실패했어요.');
+    } finally {
+      setRosterBusy(false);
     }
   };
 
@@ -714,6 +763,21 @@ export function DispatchAdminPage() {
       </section>
 
       <AmendedDispatchModal sheet={zoomSheet} onClose={() => setZoomSheet(null)} />
+
+      <RosterAdminCard
+        date={rangeFrom}
+        onChanges={(date, items) => setRosterChanges({ date, items })}
+      />
+
+      {rosterChanges && (
+        <RosterChangeSheet
+          items={rosterChanges.items}
+          dateLabel={shortLabel(rosterChanges.date)}
+          busy={rosterBusy}
+          onApply={(selected) => void handleApplyRosterChanges(selected)}
+          onClose={() => setRosterChanges(null)}
+        />
+      )}
     </>
   );
 }

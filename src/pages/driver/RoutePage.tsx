@@ -38,14 +38,13 @@ import {
   fetchSeoulIncidents,
   filterIncidentsNearRoutes,
   formatIncidentEnd,
-  incidentChipSeverity,
-  incidentChipText,
+  incidentBannerText,
   type SeoulIncidentsSnapshot,
 } from '../../lib/seoulIncidentsClient';
 import {
   EX_INCIDENTS_POLL_INTERVAL_MS,
+  exIncidentBannerText,
   exIncidentChipSeverity,
-  exIncidentChipText,
   exIncidentSummary,
   fetchExIncidents,
   filterExIncidentsForRoute,
@@ -1191,7 +1190,66 @@ export function RoutePage() {
         ))}
       </div>
 
-      {/* 노선·내비: 인앱 GPS 내비(위) → 네이버 실제 노선도 버튼(아래) */}
+      {/* 노선·내비: 사고·공사 배너(위) → 인앱 GPS 내비 → 네이버 실제 노선도 버튼(아래) */}
+      {seoulIncidentList.length > 0 && (
+        <div className="seoul-banner-wrap">
+          <button
+            type="button"
+            className={`seoul-banner${seoulIncidentsOpen ? ' open' : ''}`}
+            aria-expanded={seoulIncidentsOpen}
+            aria-label={`서울 돌발 ${seoulIncidentList.length}건 ${seoulIncidentsOpen ? '접기' : '자세히 보기'}`}
+            onClick={() => setSeoulIncidentsOpen((open) => !open)}
+          >
+            <span className="seoul-banner-text">{incidentBannerText(seoulIncidentList)}</span>
+            <span className="seoul-banner-caret" aria-hidden="true">
+              {seoulIncidentsOpen ? '▲' : '▼'}
+            </span>
+          </button>
+          {seoulIncidentsOpen && (
+            <ul className="seoul-incident-list seoul-banner-list">
+              {seoulIncidentList.map((incident) => (
+                <li key={incident.id} className="seoul-incident-item">
+                  <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
+                  <span className="seoul-incident-title">{incident.title}</span>
+                  {incident.expectedEndAt && (
+                    <span className="seoul-incident-end">
+                      {formatIncidentEnd(incident.expectedEndAt, now)}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {exIncidentList.length > 0 && (
+        <div className="seoul-banner-wrap ex-banner-wrap">
+          <button
+            type="button"
+            className={`seoul-banner ex-banner is-${exIncidentChipSeverity(exIncidentList)}${exIncidentsOpen ? ' open' : ''}`}
+            aria-expanded={exIncidentsOpen}
+            aria-label={`고속도로 사고·공사 ${exIncidentList.length}건 ${exIncidentsOpen ? '접기' : '자세히 보기'}`}
+            onClick={() => setExIncidentsOpen((open) => !open)}
+          >
+            <span className="seoul-banner-text">{exIncidentBannerText(exIncidentList)}</span>
+            <span className="seoul-banner-caret" aria-hidden="true">
+              {exIncidentsOpen ? '▲' : '▼'}
+            </span>
+          </button>
+          {exIncidentsOpen && (
+            <ul className="seoul-incident-list seoul-banner-list">
+              {exIncidentList.map((incident) => (
+                <li key={incident.id} className="seoul-incident-item">
+                  <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
+                  <span className="seoul-incident-title">{exIncidentSummary(incident)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
       <section className="card card-nav">
         <div className="section-head">
           <h2>{route} 노선·내비</h2>
@@ -1439,63 +1497,6 @@ export function RoutePage() {
             {virtualCount > 0 ? ` · 가상 ${virtualCount}` : ''})
           </span>
         </div>
-
-        {seoulIncidentList.length > 0 && (
-          <div className="seoul-incidents">
-            <button
-              type="button"
-              className={`seoul-incident-chip is-${incidentChipSeverity(seoulIncidentList)}${seoulIncidentsOpen ? ' open' : ''}`}
-              aria-expanded={seoulIncidentsOpen}
-              onClick={() => setSeoulIncidentsOpen((open) => !open)}
-            >
-              <span>{incidentChipText(seoulIncidentList.length)}</span>
-              <span className="seoul-incident-caret" aria-hidden="true">
-                {seoulIncidentsOpen ? '▲' : '▼'}
-              </span>
-            </button>
-            {seoulIncidentsOpen && (
-              <ul className="seoul-incident-list">
-                {seoulIncidentList.map((incident) => (
-                  <li key={incident.id} className="seoul-incident-item">
-                    <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
-                    <span className="seoul-incident-title">{incident.title}</span>
-                    {incident.expectedEndAt && (
-                      <span className="seoul-incident-end">
-                        {formatIncidentEnd(incident.expectedEndAt, now)}
-                      </span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-
-        {exIncidentList.length > 0 && (
-          <div className="seoul-incidents ex-incidents">
-            <button
-              type="button"
-              className={`seoul-incident-chip ex-incident-chip is-${exIncidentChipSeverity(exIncidentList)}${exIncidentsOpen ? ' open' : ''}`}
-              aria-expanded={exIncidentsOpen}
-              onClick={() => setExIncidentsOpen((open) => !open)}
-            >
-              <span>{exIncidentChipText(exIncidentList.length)}</span>
-              <span className="seoul-incident-caret" aria-hidden="true">
-                {exIncidentsOpen ? '▲' : '▼'}
-              </span>
-            </button>
-            {exIncidentsOpen && (
-              <ul className="seoul-incident-list">
-                {exIncidentList.map((incident) => (
-                  <li key={incident.id} className="seoul-incident-item">
-                    <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
-                    <span className="seoul-incident-title">{exIncidentSummary(incident)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
 
         {cctvUrl && (
           <div className="cctv-row">

@@ -67,6 +67,8 @@ export function MyOffCalendarCard() {
   }, [driverName]);
 
   const dates = snapshot?.dispatch.dates;
+  // 관리자 기사별 편성 오버라이드(퇴사·예비·차량/조/첫 근무 변경) — 없으면 기본 편성 그대로
+  const rosterOverrides = snapshot?.rosterOverrides;
   const resolution = useMemo(
     () => resolveOffAnchor(driverName, dates, storedAnchor),
     [driverName, dates, storedAnchor],
@@ -156,7 +158,7 @@ export function MyOffCalendarCard() {
     const dow = (firstDow + day - 1) % 7;
     const info = getOffDayInfo(ds, dayOptions);
     // 확정 배차표가 없는 날짜의 본인 노선 예상 배차 (있으면 정기휴무 표시 대신 예상 배지를 쓴다)
-    const forecast = getActiveForecast(driverName, ds, dates, today, profile.route);
+    const forecast = getActiveForecast(driverName, ds, dates, today, profile.route, rosterOverrides);
     const lines = offDayDetailLines(forecast ? { ...info, regular: false } : info);
     const detailTexts = forecast ? [...lines, formatForecastDetail(forecast)] : lines;
     const holiday = getHoliday(ds);
@@ -260,7 +262,7 @@ export function MyOffCalendarCard() {
   );
   if (selected) {
     const selInfo: OffDayInfo = getOffDayInfo(selected, dayOptions);
-    const selForecast = getActiveForecast(driverName, selected, dates, today, profile.route);
+    const selForecast = getActiveForecast(driverName, selected, dates, today, profile.route, rosterOverrides);
     const lines = offDayDetailLines(selForecast ? { ...selInfo, regular: false } : selInfo);
     const selHoliday = getHoliday(selected);
     const detailParts = [

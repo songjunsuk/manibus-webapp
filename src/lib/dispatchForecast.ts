@@ -1,10 +1,11 @@
 import type { DispatchDay } from '../types';
 import { getHoliday } from './holidays';
 import { dateKeyToUtcDay } from './offCycle';
+import type { RosterOverrideMap, RosterStatus } from './rosterOverrides';
 
 /**
  * 마니버스 4개 노선 `예상 근무·순번·휴무` — 아직 배차표가 올라오지 않은 날짜용 순수 계산 모듈.
- * (2027-01-02 9500번 v42 추가 → 2027-01-02 1000·1500·1400번 v43 확대 · DB 쓰기 0건 · 순수 함수만)
+ * (2027-01-02 9500번 v42 추가 → 2027-01-02 1000·1500·1400번 v43 확대 → v44 관리자 기사별 편성 오버라이드 반영 · DB 쓰기 0건 · 순수 함수만)
  *
  * 규칙은 `work/dispatch-pattern-2m/`(9500, 65일)와 `work/dispatch-pattern-other-routes/`(1000·1400·1500, 65일)
  * 실측(2026-11-01~2027-01-04)에서 검증한 값이다.
@@ -38,6 +39,11 @@ import { dateKeyToUtcDay } from './offCycle';
  *    · 1500번: 고정 기사 29명 (15대 × 2 − 박세영: 12/17까지 근무 후 배차표에서 빠짐 → null)
  *    · 1400번: 2026-11-17~2027-01-04 49일 재검증에서 8일 사이클 적합도 ≥85%인 현역 고정 기사 19명만 포함
  *      (나머지 11명은 대차·편성 변동으로 fit <85% → 추측하지 않고 null)
+ *
+ * 6) 관리자 기사별 편성 오버라이드 (v44 · `RosterOverrideMap`, 선택 인자)
+ *    · 오버라이드가 없으면(0행) 위 기본 편성과 100% 동일하게 동작한다.
+ *    · 상태가 `퇴사`·`예비` 인 기사는 null (예상 근무·순번 캘린더에서 제외).
+ *    · `고정` 이면 노선·고정 차량·휴무조·첫 근무를 기본값 위에 덮어써 예상 배차를 계산한다.
  *
  * 등록되지 않은 기사(예비/비고정 SP 풀 · 타 노선)는 null 을 돌려주어 기존 동작을 유지한다.
  */
@@ -457,14 +463,135 @@ export function offGroupForDate(dateKey: string): number | null {
  * - route 를 주면 그 노선의 고정 기사일 때만 그 노선을 돌려준다(타 노선 동명이인 안전).
  * - route 가 없으면 이름이 등록된 노선이 정확히 하나일 때만 돌려준다(둘 이상이면 null).
  */
-export function forecastRouteForDriver(driverName: string, route?: ForecastRoute): ForecastRoute | null {
+export function forecastRouteForDriver(
+  driverName: string,
+  route?: ForecastRoute,
+  overrides?: RosterOverrideMap,
+): ForecastRoute | null {
   if (!driverName) return null;
+  const ov = overrides?.[driverName];
+  if (ov) {
+    if (ov.status === '퇴사' || ov.status === '예비') return null;
+    if (ov.route && isForecastRoute(ov.route)) return ov.route;
+  }
   if (route) {
     const cfg = FORECAST_ROUTE_CONFIGS[route];
     return cfg && cfg.drivers[driverName] ? route : null;
   }
   const hits = FORECAST_ROUTES.filter((r) => Boolean(FORECAST_ROUTE_CONFIGS[r].drivers[driverName]));
   return hits.length === 1 ? hits[0] : null;
+}
+
+function isForecastRoute(value: unknown): value is ForecastRoute {
+  return typeof value === 'string' && (FORECAST_ROUTES as readonly string[]).includes(value);
+}
+
+/** 기사 1명의 유효 편성 (기본 편성 + 관리자 오버라이드) */
+export interface EffectiveRosterEntry {
+  name: string;
+  status: RosterStatus;
+  route: ForecastRoute | null;
+  car: string | null;
+  group: number | null;
+  firstShift: ForecastShift | null;
+  /** 오버라이드 행이 있는지 */
+  overridden: boolean;
+  /** 기본 편성에 없는 새 이름인지 */
+  isNew: boolean;
+}
+
+/**
+ * 기사 1명의 유효 편성을 해석한다. 예상 계산에 쓸 수 없으면(퇴사·예비·정보 부족) null.
+ * - route 인자를 주면 그 노선의 기본 고정 기사일 때만 인정한다(타 노선 동명이인 안전).
+ * - 오버라이드에 노선이 있으면 오버라이드 노선이 우선한다.
+ */
+export function resolveEffectiveRoster(
+  driverName: string,
+  route?: ForecastRoute,
+  overrides?: RosterOverrideMap,
+): EffectiveRosterEntry | null {
+  if (!driverName) return null;
+  const ov = overrides?.[driverName];
+  if (ov && (ov.status === '퇴사' || ov.status === '예비')) return null;
+  let resolvedRoute: ForecastRoute | null = null;
+  if (ov?.route && isForecastRoute(ov.route)) {
+    resolvedRoute = ov.route;
+  } else if (route) {
+    resolvedRoute = FORECAST_ROUTE_CONFIGS[route]?.drivers[driverName] ? route : null;
+  } else {
+    const hits = FORECAST_ROUTES.filter((r) => Boolean(FORECAST_ROUTE_CONFIGS[r].drivers[driverName]));
+    if (hits.length === 1) resolvedRoute = hits[0];
+  }
+  if (!resolvedRoute) return null;
+  const base = FORECAST_ROUTE_CONFIGS[resolvedRoute].drivers[driverName];
+  const car = ov?.car ?? base?.car ?? null;
+  const group = ov?.groupIdx ?? base?.group ?? null;
+  const firstShift = ov?.firstShift ?? base?.firstShift ?? null;
+  if (!car || group === null || !firstShift) return null;
+  return {
+    name: driverName,
+    status: '고정',
+    route: resolvedRoute,
+    car,
+    group,
+    firstShift,
+    overridden: Boolean(ov),
+    isNew: !base,
+  };
+}
+
+/**
+ * 기본 편성(4개 노선 102명) + 오버라이드를 합친 기사 명단 (관리자 편성 관리 화면용).
+ * - 오버라이드가 없으면 기본 편성 그대로(102명).
+ * - 예비·퇴사도 목록에 남고 상태로 구분한다(퇴사해도 과거 데이터는 보존).
+ */
+export function listEffectiveRoster(overrides?: RosterOverrideMap): EffectiveRosterEntry[] {
+  const byName = new Map<string, EffectiveRosterEntry>();
+  FORECAST_ROUTES.forEach((route) => {
+    const cfg = FORECAST_ROUTE_CONFIGS[route];
+    Object.entries(cfg.drivers).forEach(([name, fixed]) => {
+      byName.set(name, {
+        name,
+        status: '고정',
+        route,
+        car: fixed.car,
+        group: fixed.group,
+        firstShift: fixed.firstShift,
+        overridden: false,
+        isNew: false,
+      });
+    });
+  });
+  if (overrides) {
+    Object.values(overrides).forEach((ov) => {
+      if (!ov || !ov.driverName) return;
+      const base = byName.get(ov.driverName);
+      const route =
+        ov.route && isForecastRoute(ov.route) ? ov.route : (base?.route ?? null);
+      byName.set(ov.driverName, {
+        name: ov.driverName,
+        status: ov.status,
+        route,
+        car: ov.car ?? base?.car ?? null,
+        group: ov.groupIdx ?? base?.group ?? null,
+        firstShift: ov.firstShift ?? base?.firstShift ?? null,
+        overridden: true,
+        isNew: !base,
+      });
+    });
+  }
+  const statusOrder: Record<RosterStatus, number> = { 고정: 0, 예비: 1, 퇴사: 2 };
+  const routeIdx = (route: ForecastRoute | null) =>
+    route ? FORECAST_ROUTES.indexOf(route) : FORECAST_ROUTES.length;
+  const shiftIdx = (shift: ForecastShift | null) => (shift === '오전' ? 0 : shift === '오후' ? 1 : 2);
+  return [...byName.values()].sort(
+    (a, b) =>
+      routeIdx(a.route) - routeIdx(b.route) ||
+      statusOrder[a.status] - statusOrder[b.status] ||
+      Number(a.car ?? '999999') - Number(b.car ?? '999999') ||
+      shiftIdx(a.firstShift) - shiftIdx(b.firstShift) ||
+      a.name.localeCompare(b.name, 'ko'),
+  );
 }
 
 /**
@@ -475,12 +602,13 @@ export function getDispatchForecast(
   driverName: string,
   dateKey: string,
   route?: ForecastRoute,
+  overrides?: RosterOverrideMap,
 ): DispatchForecast | null {
-  const resolvedRoute = forecastRouteForDriver(driverName, route);
-  if (!resolvedRoute) return null;
+  const entry = resolveEffectiveRoster(driverName, route, overrides);
+  if (!entry || !entry.route || !entry.car || entry.group === null || !entry.firstShift) return null;
+  const resolvedRoute = entry.route;
+  const fixed = { car: entry.car, group: entry.group, firstShift: entry.firstShift };
   const cfg = FORECAST_ROUTE_CONFIGS[resolvedRoute];
-  const fixed = cfg.drivers[driverName];
-  if (!fixed) return null;
   const day = dateKeyToUtcDay(dateKey);
   const cycleAnchor = dateKeyToUtcDay(CYCLE_ANCHOR_DATE);
   const dayType = forecastDayType(dateKey);
@@ -519,7 +647,9 @@ export function getDispatchForecast(
       ? '오후'
       : '오전';
   const roster = reduced ? ring.filter((car) => !cut.includes(car)) : ring;
-  const index = roster.indexOf(fixed.car);
+  // 관리자 편성이 기본 순환링에 없는 차량으로 바뀐 경우에도 순번을 계산한다(마지막 순번 뒤에 붙임)
+  const searchPool = cfg.baseRing.includes(fixed.car) ? roster : [...roster, fixed.car];
+  const index = searchPool.indexOf(fixed.car);
   if (index < 0) {
     // 이론상 없음(감차 차량의 기사는 그날 휴무 조). 안전하게 휴무로 처리한다.
     return {
@@ -579,12 +709,13 @@ export function getActiveForecast(
   dates: DispatchDay[] | undefined,
   today: string,
   route?: ForecastRoute,
+  overrides?: RosterOverrideMap,
 ): DispatchForecast | null {
   if (!driverName || !dateKey || dateKey < today) return null;
-  const resolvedRoute = forecastRouteForDriver(driverName, route);
+  const resolvedRoute = forecastRouteForDriver(driverName, route, overrides);
   if (!resolvedRoute) return null;
   if (hasConfirmedDispatchDate(dates, dateKey, resolvedRoute)) return null;
-  return getDispatchForecast(driverName, dateKey, resolvedRoute);
+  return getDispatchForecast(driverName, dateKey, resolvedRoute, overrides);
 }
 
 /** 달력 아래 상세 한 줄 문구 */

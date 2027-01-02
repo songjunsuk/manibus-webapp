@@ -49,6 +49,14 @@ import {
   type PersonalOrderSwap,
   type PersonalOrderSwapDbRow,
 } from '../personalOrderSwap';
+import {
+  buildRosterOverrideRow,
+  RESIGNED_LOGIN_MESSAGE,
+  rosterOverridesFromRows,
+  type RosterOverrideDbRow,
+  type RosterOverrideInput,
+  type RosterOverrideMap,
+} from '../rosterOverrides';
 
 interface ProfileRecord {
   id: string;
@@ -241,6 +249,34 @@ function isMissingTableError(error: { code?: string; message?: string } | null):
   );
 }
 
+/**
+ * 퇴사 처리된 기사 이름 (public.driver_roster_overrides.status = '퇴사').
+ * 표가 아직 없거나 조회에 실패하면 빈 목록으로 두어 로그인을 막지 않는다.
+ */
+async function fetchResignedDriverNames(): Promise<Set<string>> {
+  try {
+    const sb = getSupabase();
+    const { data, error } = await sb
+      .from('driver_roster_overrides')
+      .select('driver_name, status')
+      .eq('status', '퇴사');
+    if (error) {
+      if (!isMissingTableError(error)) {
+        console.warn('[manibus] 퇴사 명단을 확인하지 못했습니다:', error.message);
+      }
+      return new Set();
+    }
+    return new Set(
+      ((data ?? []) as Array<{ driver_name?: string | null }>)
+        .map((row) => String(row.driver_name ?? '').trim())
+        .filter(Boolean),
+    );
+  } catch (error) {
+    console.warn('[manibus] 퇴사 명단 확인 실패:', error);
+    return new Set();
+  }
+}
+
 function recordToDayRow(rec: DispatchRecord): DayRowInput {
   const shift: DayRowInput['shift'] =
     rec.shift === '오전' || rec.shift === '오후' || rec.shift === '휴무' || rec.shift === '대기'
@@ -362,6 +398,12 @@ export function createSupabaseStore(): ManibusStore {
         await sb.auth.signOut();
         throw new Error('직원 프로필을 찾을 수 없어요. 관리자에게 문의해 주세요.');
       }
+      // 퇴사 처리된 계정은 로그인할 수 없다 (과거 배차·정비·연차 기록은 그대로 보존)
+      const resigned = await fetchResignedDriverNames();
+      if (resigned.has(profile.name)) {
+        await sb.auth.signOut();
+        throw new Error(RESIGNED_LOGIN_MESSAGE);
+      }
       return profile;
     },
 
@@ -374,7 +416,15 @@ export function createSupabaseStore(): ManibusStore {
       const { data } = await sb.auth.getSession();
       const user = data.session?.user;
       if (!user) return null;
-      return fetchProfileById(user.id);
+      const profile = await fetchProfileById(user.id);
+      if (!profile) return null;
+      // 퇴사 처리된 계정의 남은 세션은 로그아웃시킨다
+      const resigned = await fetchResignedDriverNames();
+      if (resigned.has(profile.name)) {
+        await sb.auth.signOut();
+        return null;
+      }
+      return profile;
     },
 
     async changePassword(
@@ -410,6 +460,7 @@ export function createSupabaseStore(): ManibusStore {
         personalRes,
         deadlineRes,
         swapRes,
+        rosterRes,
       ] = await Promise.all([
         sb.from('dispatches').select('*').order('service_date', { ascending: true }),
         sb.from('route_reserves').select('route, car'),
@@ -420,6 +471,7 @@ export function createSupabaseStore(): ManibusStore {
         sb.from('personal_notices').select('*').order('created_at', { ascending: false }),
         sb.from('deadlines').select('*').eq('active', true).order('due_date', { ascending: true }),
         sb.from('personal_order_swaps').select('*').eq('user_id', profile.id),
+        sb.from('driver_roster_overrides').select('*'),
       ]);
 
       // personal_notices 는 이번에 추가된 테이블 — 스키마 적용 전에만 빈 목록으로 대체한다.
@@ -442,6 +494,16 @@ export function createSupabaseStore(): ManibusStore {
         personalOrderSwaps = ((swapRes.data ?? []) as PersonalOrderSwapDbRow[])
           .map((row) => personalOrderSwapFromRow(row, profile.name))
           .filter((swap): swap is PersonalOrderSwap => Boolean(swap));
+      }
+
+      // driver_roster_overrides 도 새 테이블 — 스키마 적용 전에만 빈 맵(기본 편성)으로 대체한다.
+      let rosterOverrides: RosterOverrideMap = {};
+      if (rosterRes.error && isMissingTableError(rosterRes.error)) {
+        console.warn('[manibus] driver_roster_overrides 테이블이 아직 없습니다 (schema.sql 실행 필요):', rosterRes.error.message);
+      } else if (rosterRes.error) {
+        console.warn('[manibus] driver_roster_overrides 를 불러오지 못했습니다:', rosterRes.error.message);
+      } else {
+        rosterOverrides = rosterOverridesFromRows(rosterRes.data as RosterOverrideDbRow[]);
       }
 
       const firstError = [
@@ -496,6 +558,7 @@ export function createSupabaseStore(): ManibusStore {
         deadlines,
         amendedDispatches: readAmended(),
         personalOrderSwaps,
+        rosterOverrides,
       };
     },
 
@@ -939,6 +1002,37 @@ export function createSupabaseStore(): ManibusStore {
       assertOk(error, '순번 변경 되돌리기');
     },
 
+    /**
+     * 기사별 편성(상태·노선·고정 차량·휴무조·첫 근무) 저장 — public.driver_roster_overrides upsert.
+     * 원본 public.dispatches · 정비 · 연차 기록은 절대 건드리지 않는다.
+     * 저장되면 재배포 없이 전 기사 예상 근무 캘린더에 바로 반영된다.
+     */
+    async saveRosterOverrides(
+      inputs: RosterOverrideInput[],
+      updatedBy: string,
+      refDate: string,
+    ): Promise<void> {
+      const sb = getSupabase();
+      const rows = (Array.isArray(inputs) ? inputs : [])
+        .filter((item) => item && String(item.driverName ?? '').trim() !== '')
+        .map((item) => buildRosterOverrideRow(item, updatedBy, refDate));
+      if (rows.length === 0) return;
+      const { error } = await sb
+        .from('driver_roster_overrides')
+        .upsert(rows, { onConflict: 'driver_name' });
+      assertOk(error, '기사 편성 저장');
+    },
+
+    /** 오버라이드 행 삭제 — 기본 편성으로 되돌리기 */
+    async deleteRosterOverride(driverName: string): Promise<void> {
+      const sb = getSupabase();
+      const { error } = await sb
+        .from('driver_roster_overrides')
+        .delete()
+        .eq('driver_name', driverName);
+      assertOk(error, '기사 편성 되돌리기');
+    },
+
     subscribe(profile: Profile, onChange: () => void): () => void {
       const sb = getSupabase();
       const tables = [
@@ -960,6 +1054,14 @@ export function createSupabaseStore(): ManibusStore {
         );
       });
       channel.subscribe();
+      // 편성 오버라이드 표는 아직 없을 수 있어(스키마 적용 전) 별도 채널로 구독한다.
+      let rosterChannel = sb.channel(`manibus-roster-${profile.id}-${Date.now()}`);
+      rosterChannel = rosterChannel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'driver_roster_overrides' },
+        () => onChange(),
+      );
+      rosterChannel.subscribe();
       const onStorage = (event: StorageEvent) => {
         if (event.key === AMENDED_KEY) onChange();
       };
@@ -967,6 +1069,7 @@ export function createSupabaseStore(): ManibusStore {
       return () => {
         window.removeEventListener('storage', onStorage);
         void sb.removeChannel(channel);
+        void sb.removeChannel(rosterChannel);
       };
     },
   };

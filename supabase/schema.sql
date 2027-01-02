@@ -211,6 +211,22 @@ create table if not exists public.personal_order_swaps (
 
 create index if not exists personal_order_swaps_date_idx on public.personal_order_swaps (service_date);
 
+-- 10) 기사별 편성 오버라이드 (2027-01-02 · sw v44) ------------------
+-- 관리자가 `기사별 편성 관리`에서 기사 1명의 상태(고정/예비/퇴사) · 노선 · 고정 차 · 휴무조(0~3) ·
+-- 첫 근무(오전/오후)를 바꾼 값. 행이 없으면 src/lib/dispatchForecast.ts 의 기본 편성(102명)을 그대로 쓴다.
+-- 퇴사는 과거 배차·정비·연차 기록을 절대 지우지 않고 예상 근무·로그인·출발 알람에서만 뺀다.
+create table if not exists public.driver_roster_overrides (
+  driver_name text primary key,
+  status text not null default '고정' check (status in ('고정', '예비', '퇴사')),
+  route text,                       -- '9500번' | '1000번' | '1400번' | '1500번'
+  car text,                         -- 고정 차량번호 숫자 (예: '4559')
+  group_idx integer check (group_idx is null or (group_idx between 0 and 3)),
+  first_shift text check (first_shift is null or first_shift in ('오전', '오후')),
+  ref_date date,                    -- 이 편성이 기준으로 삼은 배차 날짜
+  updated_at timestamptz not null default now(),
+  updated_by text
+);
+
 -- updated_at 트리거 ------------------------------------------
 drop trigger if exists trg_dispatches_updated on public.dispatches;
 create trigger trg_dispatches_updated
@@ -240,6 +256,11 @@ create trigger trg_reserves_updated
 drop trigger if exists trg_order_swap_updated on public.personal_order_swaps;
 create trigger trg_order_swap_updated
   before update on public.personal_order_swaps
+  for each row execute function public.set_updated_at();
+
+drop trigger if exists trg_roster_override_updated on public.driver_roster_overrides;
+create trigger trg_roster_override_updated
+  before update on public.driver_roster_overrides
   for each row execute function public.set_updated_at();
 
 -- ============================================================
@@ -376,6 +397,7 @@ alter table public.personal_notices enable row level security;
 alter table public.deadlines enable row level security;
 alter table public.push_subscriptions enable row level security;
 alter table public.personal_order_swaps enable row level security;
+alter table public.driver_roster_overrides enable row level security;
 
 -- profiles: 본인 또는 관리자만 조회, 수정은 관리자만 (권한 승격 방지)
 drop policy if exists "profiles_select_own_or_admin" on public.profiles;
@@ -558,6 +580,18 @@ create policy "order_swap_delete_own" on public.personal_order_swaps
   for delete to authenticated
   using (user_id = auth.uid() or public.is_admin());
 
+-- driver_roster_overrides: 조회는 로그인한 전체(기사 캘린더 예상 계산용), 쓰기는 관리자만
+drop policy if exists "roster_override_select_all" on public.driver_roster_overrides;
+create policy "roster_override_select_all" on public.driver_roster_overrides
+  for select to authenticated
+  using (true);
+
+drop policy if exists "roster_override_admin_write" on public.driver_roster_overrides;
+create policy "roster_override_admin_write" on public.driver_roster_overrides
+  for all to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
 -- ============================================================
 -- Realtime 게시 (관리자 변경이 기사님 화면에 즉시 반영)
 -- ============================================================
@@ -573,7 +607,8 @@ begin
     'personal_notices',
     'dispatches',
     'route_reserves',
-    'deadlines'
+    'deadlines',
+    'driver_roster_overrides'
   ]
   loop
     begin

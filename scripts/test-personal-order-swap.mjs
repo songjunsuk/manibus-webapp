@@ -251,7 +251,7 @@ check('6-15 partnerTripsToMyDayTrips: 빈 회차는 제외', JSON.stringify(part
 // ── 7. dispatch-alarm Edge Function(v7) 오버라이드 로직 ─────────────────
 const edgeSrc = readFileSync(path.join(root, 'supabase/functions/dispatch-alarm/index.ts'), 'utf8');
 check('7-1 edge: personal_order_swaps 조회(오늘·내일)', edgeSrc.includes(".from('personal_order_swaps')") && edgeSrc.includes('.in(\'service_date\', [todayKey, tomorrowKey])'));
-check('7-2 edge: 응답 진단 JSON 에 swaps 포함', edgeSrc.includes('subscriptions: subs.length,\n        swaps,\n      }),') && edgeSrc.includes('swaps: 0'));
+check('7-2 edge: 응답 진단 JSON 에 swaps 포함', edgeSrc.includes('subscriptions: subs.length,\n        swaps,\n        resignedSkipped,\n      }),') && edgeSrc.includes('swaps: 0'));
 check('7-3 edge: 오버라이드 호출부가 applyOrderSwapOverride 사용', edgeSrc.includes('applyOrderSwapOverride(d, swap)') && edgeSrc.includes('if (swap) swaps += 1;'));
 const pureStart = edgeSrc.indexOf('// ── 순수 함수');
 const pureSnippet = edgeSrc.slice(pureStart);
@@ -309,7 +309,7 @@ check('8-12 AppContext: 로컬 알람 계산에 임시 변경 입력 적용', ct
 check('8-13 AppContext: 로그인·세션복원·새로고침 시 personal_order_swaps 병합', (ctxSrc.match(/mergeSnapshotSwaps\(snap, /g) || []).length === 3 && ctxSrc.includes('mergePersonalSwaps('));
 const supaSrc = readFileSync(path.join(root, 'src/lib/store/supabaseStore.ts'), 'utf8');
 const saveFn = supaSrc.slice(supaSrc.indexOf('async savePersonalOrderSwap'), supaSrc.indexOf('async deletePersonalOrderSwap'));
-const delFn = supaSrc.slice(supaSrc.indexOf('async deletePersonalOrderSwap'), supaSrc.indexOf('subscribe(profile: Profile'));
+const delFn = supaSrc.slice(supaSrc.indexOf('async deletePersonalOrderSwap'), supaSrc.indexOf('/**\n     * 기사별 편성'));
 check('8-14 supabaseStore 저장·삭제는 personal_order_swaps 만 대상(dispatches 미접근)', saveFn.includes(".from('personal_order_swaps')") && !saveFn.includes('dispatches') && delFn.includes(".from('personal_order_swaps')") && !delFn.includes('dispatches'));
 check('8-15 supabaseStore: upsert 충돌키 (user_id,service_date) · 삭제 조건 user_id+service_date', saveFn.includes("{ onConflict: 'user_id,service_date' }") && delFn.includes(".eq('user_id', userId)") && delFn.includes(".eq('service_date', date)"));
 check('8-16 supabaseStore fetchSnapshot: personal_order_swaps 조회 + 누락 테이블 허용', supaSrc.includes("sb.from('personal_order_swaps').select('*').eq('user_id', profile.id)") && supaSrc.includes('personalOrderSwaps,') && supaSrc.includes('isMissingTableError(swapRes.error)'));
@@ -318,7 +318,7 @@ check('8-17 schema: personal_order_swaps 테이블·컬럼·PK(user_id,service_d
 check('8-18 schema: RLS 활성 + push_subscriptions 와 같은 본인 행 정책 4종', schemaSrc.includes('alter table public.personal_order_swaps enable row level security;') && ['order_swap_select_own', 'order_swap_insert_own', 'order_swap_update_own', 'order_swap_delete_own'].every((name) => schemaSrc.includes(`create policy "${name}" on public.personal_order_swaps`)) && schemaSrc.includes('using (user_id = auth.uid() or public.is_admin());'));
 check('8-19 schema: updated_at 트리거(set_updated_at)', schemaSrc.includes('create trigger trg_order_swap_updated') && schemaSrc.includes('before update on public.personal_order_swaps'));
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('8-20 sw.js 캐시 manibus-shell-v43', swSrc.includes("const CACHE_NAME = 'manibus-shell-v43'"));
+check('8-20 sw.js 캐시 manibus-shell-v44', swSrc.includes("const CACHE_NAME = 'manibus-shell-v44'"));
 
 rmSync(tempDir, { recursive: true, force: true });
 

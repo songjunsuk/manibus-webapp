@@ -28,6 +28,15 @@ import type {
 } from '../../types';
 import type { AppSnapshot, CreateLeaveInput, CreateMaintenanceInput, CreateNoticeInput, CreatePersonalNoticeInput, MaintenancePatch, ManibusStore } from './types';
 import type { PersonalOrderSwap } from '../personalOrderSwap';
+import {
+  buildRosterOverrideRow,
+  isResignedDriver,
+  normalizeRosterOverride,
+  RESIGNED_LOGIN_MESSAGE,
+  rosterOverrideFromRow,
+  type RosterOverrideInput,
+  type RosterOverrideMap,
+} from '../rosterOverrides';
 import { normalizePersonalCategory, visiblePersonalNotices } from '../personalNotice';
 import { applyDayRowOverrides, sanitizeDayRows } from '../dispatchDay';
 
@@ -46,6 +55,7 @@ const K = {
   passwords: 'manibus.v1.passwords',
   session: 'manibus.v1.session',
   push: 'manibus.v1.push_subscriptions',
+  rosterOverrides: 'manibus.v1.roster_overrides',
 } as const;
 
 /**
@@ -192,6 +202,10 @@ export function createLocalStore(): ManibusStore {
       if (expected !== password) {
         throw new Error('비밀번호가 일치하지 않아요. (초기 비밀번호: 0000)');
       }
+      // 퇴사 처리된 계정은 로그인할 수 없다 (과거 배차·정비·연차 기록은 그대로 보존)
+      if (isResignedDriver(target.name, readJSON<RosterOverrideMap>(K.rosterOverrides, {}))) {
+        throw new Error(RESIGNED_LOGIN_MESSAGE);
+      }
       // 세션은 만료 없이 localStorage에 영구 보관한다. (직접 '로그아웃' 버튼을 눌렀을 때만 삭제)
       try {
         localStorage.setItem(K.session, target.id);
@@ -218,7 +232,10 @@ export function createLocalStore(): ManibusStore {
       }
       if (!id) return null;
       const found = DEMO_PROFILES.find((p) => p.id === id);
-      return found ? decorateProfile(found) : null;
+      if (!found) return null;
+      // 퇴사 처리된 계정의 남은 세션은 로그아웃시킨다
+      if (isResignedDriver(found.name, readJSON<RosterOverrideMap>(K.rosterOverrides, {}))) return null;
+      return decorateProfile(found);
     },
 
     async changePassword(
@@ -262,6 +279,7 @@ export function createLocalStore(): ManibusStore {
         ),
         deadlines: clone(SEED_DEADLINES),
         amendedDispatches: readJSON<AmendedDispatch[]>(K.amendedDispatches, []),
+        rosterOverrides: readJSON<RosterOverrideMap>(K.rosterOverrides, {}),
       };
     },
 
@@ -570,6 +588,31 @@ export function createLocalStore(): ManibusStore {
     async deletePersonalOrderSwap(userId: string, date: string): Promise<void> {
       void userId;
       void date;
+    },
+
+    // 로컬(데모) 모드: 기사별 편성 오버라이드는 localStorage 에만 저장한다.
+    async saveRosterOverrides(
+      inputs: RosterOverrideInput[],
+      updatedBy: string,
+      refDate: string,
+    ): Promise<void> {
+      const map = readJSON<RosterOverrideMap>(K.rosterOverrides, {});
+      (Array.isArray(inputs) ? inputs : []).forEach((input) => {
+        if (!input || !String(input.driverName ?? '').trim()) return;
+        const row = buildRosterOverrideRow(input, updatedBy, refDate);
+        const ov = rosterOverrideFromRow(row);
+        if (!ov) return;
+        map[ov.driverName] = { ...normalizeRosterOverride(ov, { refDate, updatedBy }), updatedAt: row.updated_at, updatedBy: row.updated_by };
+      });
+      writeJSON(K.rosterOverrides, map);
+      emit();
+    },
+
+    async deleteRosterOverride(driverName: string): Promise<void> {
+      const map = readJSON<RosterOverrideMap>(K.rosterOverrides, {});
+      delete map[driverName];
+      writeJSON(K.rosterOverrides, map);
+      emit();
     },
 
     subscribe(profile: Profile, onChange: () => void): () => void {

@@ -540,19 +540,20 @@ const sampleJson = {
     incidentBannerText(twoIncidents),
   );
   const dispatch = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
-  const noticeIdx = dispatch.indexOf('personal-notice-banner');
-  const bannerIdx = dispatch.indexOf('seoul-banner-wrap');
-  const stripIdx = dispatch.indexOf('<div className="date-strip">');
+  const bannerPage = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
+  const bannerIdx = bannerPage.indexOf('seoul-banner-wrap');
+  const navIdx = bannerPage.indexOf('<section className="card card-nav">');
   check(
-    '6b-5 기사 홈: 개별 공지 아래·일정(date-strip) 위 앰버 한 줄 배너 · 내 노선 상·하행 경로 300m 필터 · 1건 이상일 때만 · 탭하면 유형·제목·예상 종료 시각 펼침',
-    noticeIdx > 0 && bannerIdx > noticeIdx && bannerIdx < stripIdx &&
-      dispatch.includes('filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines)') &&
-      dispatch.includes("['up', 'down'].map") && dispatch.includes('routes-nav/${routeNo}-${dir}.json') &&
-      dispatch.includes('{seoulIncidentList.length > 0 && (') && dispatch.includes('incidentBannerText(seoulIncidentList)') &&
-      dispatch.includes('aria-expanded={seoulBannerOpen}') && dispatch.includes('setSeoulBannerOpen((open) => !open)') &&
-      dispatch.includes('seoulIncidentList.map((incident)') && dispatch.includes('{incident.typeLabel}') &&
-      dispatch.includes('{incident.title}') && dispatch.includes('formatIncidentEnd(incident.expectedEndAt, now)') &&
-      !dispatch.includes('activeSeoulIncidents('),
+    '6b-5 노선·내비 탭: 내비(card-nav) 위 앰버 한 줄 배너 · 내 노선 상·하행 경로 300m 필터 · 1건 이상일 때만 · 탭하면 유형·제목·예상 종료 시각 펼침 · 배차 탭에는 없음',
+    bannerIdx > 0 && navIdx > bannerIdx &&
+      !dispatch.includes('seoul-banner-wrap') && !dispatch.includes('seoulIncidentsClient') &&
+      bannerPage.includes('filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines)') &&
+      bannerPage.includes("['up', 'down'].map") && bannerPage.includes('routes-nav/${data.routeNumber}-${dir}.json') &&
+      bannerPage.includes('{seoulIncidentList.length > 0 && (') && bannerPage.includes('incidentBannerText(seoulIncidentList)') &&
+      bannerPage.includes('aria-expanded={seoulIncidentsOpen}') && bannerPage.includes('setSeoulIncidentsOpen((open) => !open)') &&
+      bannerPage.includes('seoulIncidentList.map((incident)') && bannerPage.includes('{incident.typeLabel}') &&
+      bannerPage.includes('{incident.title}') && bannerPage.includes('formatIncidentEnd(incident.expectedEndAt, now)') &&
+      !bannerPage.includes('activeSeoulIncidents('),
   );
   const cssAll = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   check('6b-6 CSS: 서울 돌발 배너 앰버 톤(.seoul-banner)', /\.seoul-banner \{[\s\S]{0,300}background: var\(--amber-bg\)/.test(cssAll) && /\.seoul-banner-wrap/.test(cssAll));
@@ -632,16 +633,18 @@ const sampleJson = {
 {
   const page = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
   check(
-    '8-1 RoutePage: 정류장 안내 헤더 아래 서울 돌발 배지(현재 노선 상·하행 경로 300m 필터 · 1건 이상일 때만) · 펼침 목록(유형·내용·종료 시각) · 기존 CCTV 버튼 보존',
+    '8-1 RoutePage: 내비(card-nav) 위 서울 돌발 배너(현재 노선 상·하행 경로 300m 필터 · 1건 이상일 때만) · 펼침 목록(유형·내용·종료 시각) · 정류장 안내 중복 칩 제거 · 기존 CCTV 버튼 보존',
     /<h2>정류장 안내<\/h2>/.test(page) &&
-      page.indexOf('seoulIncidentList.length > 0 &&') > page.indexOf('<h2>정류장 안내</h2>') &&
-      page.indexOf('seoulIncidentList.length > 0 &&') < page.indexOf('{cctvUrl && (') &&
-      /incidentChipText\(seoulIncidentList.length\)/.test(page) &&
+      page.indexOf('<section className="card card-nav">') > 0 &&
+      page.indexOf('seoul-banner-wrap') > 0 &&
+      page.indexOf('seoul-banner-wrap') < page.indexOf('<section className="card card-nav">') &&
+      /incidentBannerText\(seoulIncidentList\)/.test(page) &&
       /seoulIncidentList\.map\(\(incident\)/.test(page) &&
       /incident\.typeLabel/.test(page) && /incident\.title/.test(page) && /formatIncidentEnd\(incident\.expectedEndAt, now\)/.test(page) &&
       /filterIncidentsNearRoutes\(seoulIncidents\?\.incidents \?\? \[\], seoulRouteLines\)/.test(page) &&
       /\[dirPolylines\.up, dirPolylines\.down\]/.test(page) &&
       !/activeSeoulIncidents\(seoulIncidents/.test(page) && !page.includes('SEOUL_INCIDENTS_RADIUS_M') &&
+      !/incidentChipText/.test(page) &&
       /aria-expanded=\{seoulIncidentsOpen\}/.test(page) &&
       /전체 노선 · CCTV/.test(page),
   );
@@ -661,7 +664,7 @@ const sampleJson = {
       /\.seoul-incident-list/.test(css) && /\.seoul-incident-title/.test(css) && /\.seoul-incident-end/.test(css),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("8-3 sw.js 캐시 manibus-shell-v43", sw.includes("const CACHE_NAME = 'manibus-shell-v43'"));
+  check("8-3 sw.js 캐시 manibus-shell-v44", sw.includes("const CACHE_NAME = 'manibus-shell-v44'"));
   const fnSrc = readFileSync(path.join(root, 'supabase/functions/seoul-incidents/index.ts'), 'utf8');
   check(
     '8-4 Edge Function: 키는 Deno env(SEOUL_OPEN_API_KEY)로만 읽고 하드코딩 없음 · --no-verify-jwt 공개 배포 주석',

@@ -16,6 +16,7 @@ import type {
   PushSubscriptionPayload,
 } from '../../types';
 import type { PersonalOrderSwap } from '../personalOrderSwap';
+import type { RosterOverrideInput, RosterOverrideMap } from '../rosterOverrides';
 
 export type StoreMode = 'local' | 'supabase';
 
@@ -38,6 +39,11 @@ export interface AppSnapshot {
    * Supabase 모드에서만 채워진다. 없으면(로컬 데모) 병합하지 않는다.
    */
   personalOrderSwaps?: PersonalOrderSwap[];
+  /**
+   * 기사별 편성 오버라이드 (public.driver_roster_overrides · 없으면 빈 객체).
+   * 비어 있으면 dispatchForecast.ts 기본 편성(4개 노선 102명)을 그대로 쓴다.
+   */
+  rosterOverrides?: RosterOverrideMap;
 }
 
 export interface CreateLeaveInput {
@@ -154,6 +160,12 @@ export interface ManibusStore {
   savePersonalOrderSwap(userId: string, swap: PersonalOrderSwap, ownCar: string): Promise<void>;
   /** 되돌리기 — 본인 행을 DB에서 삭제 */
   deletePersonalOrderSwap(userId: string, date: string): Promise<void>;
+
+  // 기사별 편성 (관리자 직접 수정 · public.driver_roster_overrides)
+  /** 기사별 상태·노선·고정 차량·휴무조·첫 근무를 한 번에 저장(있으면 덮어쓰기) */
+  saveRosterOverrides(inputs: RosterOverrideInput[], updatedBy: string, refDate: string): Promise<void>;
+  /** 오버라이드 행 삭제 — 기본 편성(dispatchForecast.ts)으로 되돌리기 */
+  deleteRosterOverride(driverName: string): Promise<void>;
 
   // 실시간 변경 알림(다른 탭/세션 변경 시 콜백)
   subscribe(profile: Profile, onChange: () => void): () => void;

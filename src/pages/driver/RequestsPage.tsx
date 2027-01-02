@@ -16,11 +16,12 @@ const MAX_MAINT_PHOTOS = 3;
 
 export function RequestsPage() {
   const { profile, snapshot, store, refresh, notify } = useApp();
-  const [sub, setSub] = useState<'leave' | 'maint'>(() => {
+  const [sub, setSub] = useState<'leave' | 'maint' | 'work'>(() => {
     try {
-      return sessionStorage.getItem(SUB_KEY) === 'maint' ? 'maint' : 'leave';
+      const saved = sessionStorage.getItem(SUB_KEY);
+      return saved === 'leave' || saved === 'maint' ? saved : 'work';
     } catch {
-      return 'leave';
+      return 'work';
     }
   });
 
@@ -66,7 +67,7 @@ export function RequestsPage() {
   const effectivePick =
     pick && pick >= today && !closedDates[pick] && !isDayFull(pick) ? pick : '';
 
-  const changeSub = (next: 'leave' | 'maint') => {
+  const changeSub = (next: 'leave' | 'maint' | 'work') => {
     setSub(next);
     try {
       sessionStorage.setItem(SUB_KEY, next);
@@ -202,27 +203,35 @@ export function RequestsPage() {
 
   return (
     <>
-      <div className="chip-row">
+      <div className="chip-row sub-tabs" role="group" aria-label="신청 구분">
+        <button
+          type="button"
+          className={`chip${sub === 'work' ? ' active' : ''}`}
+          aria-pressed={sub === 'work'}
+          onClick={() => changeSub('work')}
+        >
+          내 근무
+        </button>
         <button
           type="button"
           className={`chip${sub === 'leave' ? ' active' : ''}`}
+          aria-pressed={sub === 'leave'}
           onClick={() => changeSub('leave')}
         >
-          연차·휴무 신청
+          연차 신청
         </button>
         <button
           type="button"
           className={`chip${sub === 'maint' ? ' active' : ''}`}
+          aria-pressed={sub === 'maint'}
           onClick={() => changeSub('maint')}
         >
-          차량 정비 요청
+          정비 요청
         </button>
       </div>
 
       {sub === 'leave' ? (
         <>
-          <MyOffCalendarCard />
-
           <section className="card">
             <div className="section-head">
               <h2>날짜 선택 (열린 날만 신청 가능)</h2>
@@ -396,7 +405,7 @@ export function RequestsPage() {
             />
           </section>
         </>
-      ) : (
+      ) : sub === 'maint' ? (
         <>
           <section className="card">
             <div className="section-head">
@@ -551,6 +560,8 @@ export function RequestsPage() {
             />
           </section>
         </>
+      ) : (
+        <MyOffCalendarCard />
       )}
       <PhotoZoomModal photo={zoomPhoto} onClose={() => setZoomPhoto(null)} />
     </>

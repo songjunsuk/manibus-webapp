@@ -622,28 +622,22 @@ const lines1500 = loadLines('1500');
 {
   const dispatch = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
   check(
-    '7-1 DispatchPage: 고속도로 돌발 2분 폴링 · 내 노선(myRoute)+경로 폴리라인 필터 · 서울 배너 아래 나란히 배너(0건이면 숨김) · 요약 목록',
-    dispatch.includes('fetchExIncidents()') &&
-      dispatch.includes('EX_INCIDENTS_POLL_INTERVAL_MS') &&
-      /filterExIncidentsForRoute\(exIncidents\?\.items \?\? \[\], myRoute, seoulRouteLines\)/.test(dispatch) &&
-      /exIncidentList\.length > 0 &&/.test(dispatch) &&
-      /exIncidentBannerText\(exIncidentList\)/.test(dispatch) &&
-      /exIncidentSummary\(incident\)/.test(dispatch) &&
-      dispatch.indexOf('ex-banner-wrap') > dispatch.indexOf('seoul-banner-wrap') &&
-      dispatch.indexOf('ex-banner-wrap') < dispatch.indexOf('<div className="date-strip">') &&
-      !/exIncidentList\.length === 0/.test(dispatch),
+    '7-1 DispatchPage: 고속도로 돌발 배너·폴링 제거 (노선·내비 탭 내비 위로 이동) · 배차 탭에는 없음',
+    !dispatch.includes('exIncidents') && !dispatch.includes('fetchExIncidents()') &&
+      !dispatch.includes('EX_INCIDENTS_POLL_INTERVAL_MS') && !dispatch.includes('ex-banner-wrap') &&
+      !dispatch.includes('seoul-banner-wrap'),
   );
   const routePage = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
   check(
-    '7-2 RoutePage: 고속도로 돌발 2분 폴링 · 현재 노선(route)+상·하행 폴리라인 필터 · 정류장 안내의 서울 배지 옆에 칩(1건 이상일 때만)',
+    '7-2 RoutePage: 고속도로 돌발 2분 폴링 · 현재 노선(route)+상·하행 폴리라인 필터 · 서울 배너 아래·내비(card-nav) 위 배너(1건 이상일 때만) · 요약 목록',
     routePage.includes('fetchExIncidents()') &&
       routePage.includes('EX_INCIDENTS_POLL_INTERVAL_MS') &&
       /filterExIncidentsForRoute\(exIncidents\?\.items \?\? \[\], route, seoulRouteLines\)/.test(routePage) &&
-      /exIncidentChipText\(exIncidentList\.length\)/.test(routePage) &&
+      /exIncidentBannerText\(exIncidentList\)/.test(routePage) &&
       /exIncidentSummary\(incident\)/.test(routePage) &&
-      routePage.indexOf('exIncidentList.length > 0 &&') > routePage.indexOf('<h2>정류장 안내</h2>') &&
       routePage.indexOf('exIncidentList.length > 0 &&') > routePage.indexOf('seoulIncidentList.length > 0 &&') &&
-      routePage.indexOf('exIncidentList.length > 0 &&') < routePage.indexOf('{cctvUrl && (') &&
+      routePage.indexOf('exIncidentList.length > 0 &&') < routePage.indexOf('<section className="card card-nav">') &&
+      !routePage.includes('exIncidentChipText') &&
       /aria-expanded=\{exIncidentsOpen\}/.test(routePage),
   );
   const env = readFileSync(path.join(root, '.env.production'), 'utf8');
@@ -652,7 +646,7 @@ const lines1500 = loadLines('1500');
     env.includes('VITE_EX_RELAY_URL=https://manibus-ex-relay.songjunsuk.workers.dev/ex-incidents'),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("7-4 sw.js 캐시 manibus-shell-v43", sw.includes("const CACHE_NAME = 'manibus-shell-v43'"));
+  check("7-4 sw.js 캐시 manibus-shell-v44", sw.includes("const CACHE_NAME = 'manibus-shell-v44'"));
   const css = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   check('7-5 CSS: 고속도로 돌발 alert 배너 빨강 강조', /\.seoul-banner\.is-alert\s*\{[^}]*var\(--red\)/.test(css));
   const lib = readFileSync(path.join(root, 'src/lib/exIncidents.ts'), 'utf8');

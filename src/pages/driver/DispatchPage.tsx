@@ -38,24 +38,6 @@ import {
   pickHydrogenStation,
   type HydrogenSnapshot,
 } from '../../lib/hydrogenClient';
-import {
-  SEOUL_INCIDENTS_POLL_INTERVAL_MS,
-  fetchSeoulIncidents,
-  filterIncidentsNearRoutes,
-  formatIncidentEnd,
-  incidentBannerText,
-  type SeoulIncidentsSnapshot,
-} from '../../lib/seoulIncidentsClient';
-import {
-  EX_INCIDENTS_POLL_INTERVAL_MS,
-  exIncidentBannerText,
-  exIncidentChipSeverity,
-  exIncidentSummary,
-  fetchExIncidents,
-  filterExIncidentsForRoute,
-  type ExIncidentsSnapshot,
-} from '../../lib/exIncidents';
-import { ROUTES } from '../../data/routes';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
 import { OrderSwapSheet } from '../../components/OrderSwapSheet';
 import {
@@ -95,7 +77,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       return '';
     }
   });
-  // 서울 돌발 배너 판정에 쓰는 내 소속 노선 (전체 노선 배차표는 '전체 배차' 탭으로 분리)
+  // 내 소속 노선 (배차표가 없을 때 알람 제목 기본값 · 전체 노선 배차표는 '전체 배차' 탭으로 분리)
   const myRoute: string =
     profile?.route && (ROUTE_NAMES as string[]).includes(profile.route)
       ? profile.route
@@ -105,61 +87,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   // 원창동 수소충전소 실시간 현황 — 작은 칩(탭하면 상세)
   const [hydrogen, setHydrogen] = useState<HydrogenSnapshot | null>(null);
   const [hydrogenOpen, setHydrogenOpen] = useState(false);
-  // 서울시 실시간 돌발(TOPIS) — 내 노선 경로(상행·하행) 300m 이내만 한 줄 배너로 (0건이면 숨김)
-  const [seoulIncidents, setSeoulIncidents] = useState<SeoulIncidentsSnapshot | null>(null);
-  const [seoulRouteLines, setSeoulRouteLines] = useState<Array<[number, number]>[]>([]);
-  const [seoulBannerOpen, setSeoulBannerOpen] = useState(false);
-  // 고속도로 돌발(경인·수도권제1순환) — 실시간은 노선 경로 300m 이내, 공사는 지나는 구간만 (0건이면 숨김)
-  const [exIncidents, setExIncidents] = useState<ExIncidentsSnapshot | null>(null);
-  const [exBannerOpen, setExBannerOpen] = useState(false);
-
-  // 서울 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      if (document.hidden) return;
-      const snap = await fetchSeoulIncidents();
-      if (cancelled) return;
-      if (snap) setSeoulIncidents(snap);
-    };
-    void load();
-    const timer = window.setInterval(() => {
-      void load();
-    }, SEOUL_INCIDENTS_POLL_INTERVAL_MS);
-    const onVisibility = () => {
-      if (!document.hidden) void load();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, []);
-
-  // 고속도로 돌발정보 폴링 — 2분 주기, 탭이 보일 때만. 실패하면 조용히 비워 배너를 숨긴다.
-  useEffect(() => {
-    let cancelled = false;
-    const load = async () => {
-      if (document.hidden) return;
-      const snap = await fetchExIncidents();
-      if (cancelled) return;
-      if (snap) setExIncidents(snap);
-    };
-    void load();
-    const timer = window.setInterval(() => {
-      void load();
-    }, EX_INCIDENTS_POLL_INTERVAL_MS);
-    const onVisibility = () => {
-      if (!document.hidden) void load();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    return () => {
-      cancelled = true;
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, []);
+  // 서울 돌발(TOPIS) · 고속도로 사고·공사 배너는 '노선·내비' 탭(RoutePage) 내비 위로 옮겼다.
 
   // 수소충전소 현황 폴링 — 60초 주기, 탭이 보일 때만. 실패하면 조용히 비워 칩을 숨긴다.
   useEffect(() => {
@@ -202,40 +130,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   }, []);
 
   const today = toDateKey(now);
-  // 내 소속 노선의 상행·하행 경로 폴리라인 — 우리 경로 빨간 선 위/옆 300m 이내 서울 돌발 판정용
-  useEffect(() => {
-    let cancelled = false;
-    const routeNo =
-      (ROUTES as Record<string, { routeNumber?: string } | undefined>)[myRoute]?.routeNumber ??
-      myRoute.replace(/[^0-9]/g, '');
-    const base = import.meta.env.BASE_URL || '/';
-    Promise.all(
-      ['up', 'down'].map((dir) =>
-        fetch(`${base}routes-nav/${routeNo}-${dir}.json`)
-          .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null),
-      ),
-    ).then((list) => {
-      if (cancelled) return;
-      const lines = list
-        .map((json) => (json && Array.isArray(json.polyline) ? json.polyline : []))
-        .filter((line): line is Array<[number, number]> => Array.isArray(line) && line.length > 0);
-      setSeoulRouteLines(lines);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [myRoute]);
-  // 우리 노선 상행·하행 경로 300m 이내 서울 돌발만 (가까운 순 · 처리·종료되면 다음 갱신에 자동으로 빠짐)
-  const seoulIncidentList = useMemo(
-    () => filterIncidentsNearRoutes(seoulIncidents?.incidents ?? [], seoulRouteLines).map((hit) => hit.incident),
-    [seoulIncidents, seoulRouteLines],
-  );
-  // 고속도로 돌발 — 실시간(SMS)은 우리 노선 경로 300m 이내, 공사는 이 노선이 지나는 고속도로 구간만
-  const exIncidentList = useMemo(
-    () => filterExIncidentsForRoute(exIncidents?.items ?? [], myRoute, seoulRouteLines),
-    [exIncidents, myRoute, seoulRouteLines],
-  );
   const myDates = useMemo(
     () => applyPersonalSwapsToMyDates(snapshot?.dispatch.myDates ?? [], profile?.name ?? '', personalSwaps),
     [snapshot, profile?.name, personalSwaps],
@@ -430,65 +324,6 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
           </button>
         </div>
       ))}
-
-      {seoulIncidentList.length > 0 && (
-        <div className="seoul-banner-wrap">
-          <button
-            type="button"
-            className={`seoul-banner${seoulBannerOpen ? ' open' : ''}`}
-            aria-expanded={seoulBannerOpen}
-            aria-label={`서울 돌발 ${seoulIncidentList.length}건 ${seoulBannerOpen ? '접기' : '자세히 보기'}`}
-            onClick={() => setSeoulBannerOpen((open) => !open)}
-          >
-            <span className="seoul-banner-text">{incidentBannerText(seoulIncidentList)}</span>
-            <span className="seoul-banner-caret" aria-hidden="true">
-              {seoulBannerOpen ? '▲' : '▼'}
-            </span>
-          </button>
-          {seoulBannerOpen && (
-            <ul className="seoul-incident-list seoul-banner-list">
-              {seoulIncidentList.map((incident) => (
-                <li key={incident.id} className="seoul-incident-item">
-                  <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
-                  <span className="seoul-incident-title">{incident.title}</span>
-                  {incident.expectedEndAt && (
-                    <span className="seoul-incident-end">
-                      {formatIncidentEnd(incident.expectedEndAt, now)}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      {exIncidentList.length > 0 && (
-        <div className="seoul-banner-wrap ex-banner-wrap">
-          <button
-            type="button"
-            className={`seoul-banner ex-banner is-${exIncidentChipSeverity(exIncidentList)}${exBannerOpen ? ' open' : ''}`}
-            aria-expanded={exBannerOpen}
-            aria-label={`고속도로 사고·공사 ${exIncidentList.length}건 ${exBannerOpen ? '접기' : '자세히 보기'}`}
-            onClick={() => setExBannerOpen((open) => !open)}
-          >
-            <span className="seoul-banner-text">{exIncidentBannerText(exIncidentList)}</span>
-            <span className="seoul-banner-caret" aria-hidden="true">
-              {exBannerOpen ? '▲' : '▼'}
-            </span>
-          </button>
-          {exBannerOpen && (
-            <ul className="seoul-incident-list seoul-banner-list">
-              {exIncidentList.map((incident) => (
-                <li key={incident.id} className="seoul-incident-item">
-                  <span className="tag tag-amber seoul-incident-type">{incident.typeLabel}</span>
-                  <span className="seoul-incident-title">{exIncidentSummary(incident)}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
 
       <div className="date-strip">
         {dayChips.map((chip) => (
