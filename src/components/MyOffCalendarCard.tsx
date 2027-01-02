@@ -26,6 +26,11 @@ import {
   hasOfficialTable,
   holidayDetailText,
 } from '../lib/holidays';
+import {
+  formatForecastBadge,
+  formatForecastDetail,
+  getActiveForecast,
+} from '../lib/dispatchForecast';
 import { Icon } from './Icons';
 
 const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토'];
@@ -45,6 +50,7 @@ function compareYm(aYear: number, aMonth: number, bYear: number, bMonth: number)
  * - 3근 1휴(4일 주기) 정기휴무 자동 표시
  * - 본인 휴무·연차 신청(대기) · 승인 결과 즉시 반영 (반려·취소는 표시 안 함)
  * - 배차표에 확정된 본인 휴무 표시
+ * - 9500번 고정 기사: 배차표가 아직 없는 날짜는 예상 근무·순번·휴무 표시 (점선 배지 · 확정 배차표가 있으면 확정 우선)
  * - 기준 휴무일 설정(localStorage: manibus.offcycle.<기사명>) · 해제
  */
 export function MyOffCalendarCard() {
@@ -149,7 +155,10 @@ export function MyOffCalendarCard() {
     const ds = `${year}-${pad2(month)}-${pad2(day)}`;
     const dow = (firstDow + day - 1) % 7;
     const info = getOffDayInfo(ds, dayOptions);
-    const lines = offDayDetailLines(info);
+    // 확정 배차표가 없는 날짜의 9500번 예상 배차 (있으면 정기휴무 표시 대신 예상 배지를 쓴다)
+    const forecast = getActiveForecast(driverName, ds, dates, today);
+    const lines = offDayDetailLines(forecast ? { ...info, regular: false } : info);
+    const detailTexts = forecast ? [...lines, formatForecastDetail(forecast)] : lines;
     const holiday = getHoliday(ds);
     const isToday = ds === today;
     const isSelected = selected === ds;
@@ -157,6 +166,7 @@ export function MyOffCalendarCard() {
     const approvedKind = info.approved[0]?.kind ?? '';
     let tone = '';
     if (info.approved.length > 0) tone = approvedKind === '연차' ? 'tone-blue' : 'tone-green';
+    else if (forecast?.off) tone = 'tone-rose';
     else if (info.regular || info.dispatchOff) tone = 'tone-rose';
     else if (info.pending.length > 0) tone = 'tone-amber';
 
@@ -187,7 +197,24 @@ export function MyOffCalendarCard() {
         </span>,
       );
     });
-    if (info.regular) {
+    if (forecast) {
+      const fb = formatForecastBadge(forecast);
+      badgeNodes.push(
+        <span
+          key="fc"
+          className={`off-badge forecast ${fb.tone}${fb.sub ? ' stacked' : ''}`}
+        >
+          {fb.sub ? (
+            <>
+              <b>{fb.main}</b>
+              <i>{fb.sub}</i>
+            </>
+          ) : (
+            fb.main
+          )}
+        </span>,
+      );
+    } else if (info.regular) {
       badgeNodes.push(
         <span key="rg" className="off-badge regular">
           정기
@@ -203,7 +230,7 @@ export function MyOffCalendarCard() {
 
     const cellAria = [
       holiday ? `${holiday.name} 공휴일` : '',
-      lines.length > 0 ? lines.join(', ') : '휴무·연차 없음',
+      detailTexts.length > 0 ? detailTexts.join(', ') : '휴무·연차 없음',
     ]
       .filter(Boolean)
       .join(', ');
@@ -233,11 +260,13 @@ export function MyOffCalendarCard() {
   );
   if (selected) {
     const selInfo: OffDayInfo = getOffDayInfo(selected, dayOptions);
-    const lines = offDayDetailLines(selInfo);
+    const selForecast = getActiveForecast(driverName, selected, dates, today);
+    const lines = offDayDetailLines(selForecast ? { ...selInfo, regular: false } : selInfo);
     const selHoliday = getHoliday(selected);
     const detailParts = [
       ...(selHoliday ? [holidayDetailText(selHoliday)] : []),
       ...lines,
+      ...(selForecast ? [formatForecastDetail(selForecast)] : []),
     ];
     selectedDetail = (
       <>
@@ -336,6 +365,10 @@ export function MyOffCalendarCard() {
         <span>
           <i className="legend-dot holiday-dot" />
           공휴일(절수당 참고)
+        </span>
+        <span>
+          <i className="legend-dot forecast-dot" />
+          예상(점선)
         </span>
       </div>
       <p className="off-holiday-note">🎌 {HOLIDAY_NOTE}</p>

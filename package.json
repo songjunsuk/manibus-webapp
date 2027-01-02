@@ -32,7 +32,8 @@
     "test:hydrogen": "node scripts/test-hydrogen.mjs",
     "test:ex-incidents": "node scripts/test-ex-incidents.mjs",
     "test:auto-complete-maintenance": "node scripts/test-auto-complete-maintenance.mjs",
-    "test:personal-order-swap": "node scripts/test-personal-order-swap.mjs"
+    "test:personal-order-swap": "node scripts/test-personal-order-swap.mjs",
+    "test:forecast": "node scripts/test-dispatch-forecast.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

@@ -2854,6 +2854,23 @@ html[data-theme='dark'] .off-badge.approved-off { color: #111214; }
 }
 .off-badge.pending b { font-weight: 800; }
 .off-badge.pending i { font-style: normal; font-size: 7.5px; font-weight: 700; }
+/* 9500번 예상 배지 — 점선 테두리로 확정(정기·휴무·승인)과 구분 */
+.off-badge.forecast {
+  background: transparent;
+  border: 1px dashed currentColor;
+  padding: 0 3px;
+}
+.off-badge.forecast.am { color: var(--blue); }
+.off-badge.forecast.pm { color: var(--amber); }
+.off-badge.forecast.off { color: var(--rose); }
+.off-badge.forecast.stacked {
+  flex-direction: column;
+  gap: 0;
+  line-height: 1.05;
+}
+.off-badge.forecast b { font-weight: 800; }
+.off-badge.forecast i { font-style: normal; font-size: 7px; font-weight: 700; }
+.legend-dot.forecast-dot { background: transparent; border: 1.5px dashed var(--quiet); }
 .off-summary {
   display: flex;
   flex-wrap: wrap;
