@@ -358,7 +358,7 @@ function check(name, cond, extra) {
       /\.day-lookup-row \{[^}]*flex-wrap: wrap/.test(css),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("5-3 sw.js 캐시 manibus-shell-v46", sw.includes("const CACHE_NAME = 'manibus-shell-v46'"));
+  check("5-3 sw.js 캐시 manibus-shell-v47", sw.includes("const CACHE_NAME = 'manibus-shell-v47'"));
   const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
   check('5-4 package.json 에 test:hydrogen 스크립트 등록', pkg.scripts['test:hydrogen'] === 'node scripts/test-hydrogen.mjs');
   const fnSrc = readFileSync(path.join(root, 'supabase/functions/hydrogen-status/index.ts'), 'utf8');

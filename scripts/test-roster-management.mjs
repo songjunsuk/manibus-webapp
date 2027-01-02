@@ -1,4 +1,4 @@
-// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v46 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥)
+// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v47 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥)
 // 실행: npm run test:roster  (node scripts/test-roster-management.mjs)
 import { build, transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -22,6 +22,7 @@ writeFileSync(
     `export { applyOfficial9500ToDispatch } from '${join('src/data/official9500.ts')}';`,
     `export { createLocalStore } from '${join('src/lib/store/localStore.ts')}';`,
     `export { scrollAppToTop } from '${join('src/lib/scrollTop.ts')}';`,
+    `export { clearSubTabKeys, DRIVER_SUB_TAB_KEYS, ADMIN_SUB_TAB_KEYS } from '${join('src/lib/subTabReset.ts')}';`,
   ].join('\n'),
 );
 
@@ -82,6 +83,9 @@ const {
   applyOfficial9500ToDispatch,
   createLocalStore,
   scrollAppToTop,
+  clearSubTabKeys,
+  DRIVER_SUB_TAB_KEYS,
+  ADMIN_SUB_TAB_KEYS,
 } = mod;
 
 const results = [];
@@ -428,11 +432,45 @@ check('8-24 scrollTo 옵션 미지원 폴백: window.scrollTo(0, 0) 호출', JSO
 globalThis.window = savedWin;
 globalThis.document = savedDoc;
 // 하단 탭(기사 5탭·관리자 4탭) + 상단 서브탭 4곳의 전환 함수가 모두 scrollAppToTop을 호출
-const tabChangeBlocks = [driverAppSrc, adminAppSrc].map((s) => s.match(/const changeTab = \(id: string\) => \{[\s\S]{0,200}?\};/)?.[0] ?? '');
+const tabChangeBlocks = [driverAppSrc, adminAppSrc].map((s) => s.match(/const changeTab = \(id: string\) => \{[\s\S]{0,900}?\};/)?.[0] ?? '');
 check('8-25 기사·관리자 하단 탭 전환(같은 탭 재탭 포함) 시 scrollAppToTop 호출', tabChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.indexOf('setTab(id);') < b.indexOf('scrollAppToTop();')) && driverAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';") && adminAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';"), tabChangeBlocks.map((b) => b.length).join(','));
 const subChangeBlocks = [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].map((s) => s.match(/const changeSub = \(next: [^)]*\) => \{[\s\S]{0,260}?\};/)?.[0] ?? '');
 check('8-26 서브탭 4곳(신청 3칸·관리자 배차 3칸·정비 2칸·공지 2칸) 전환 시 scrollAppToTop 호출', subChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.includes('sessionStorage.setItem(')) && [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].every((s) => s.includes("from '../../lib/scrollTop'")), subChangeBlocks.map((b) => b.length).join(','));
-check('8-6 sw.js 캐시 manibus-shell-v46', swSrc.includes("const CACHE_NAME = 'manibus-shell-v46'"));
+check('8-6 sw.js 캐시 manibus-shell-v47', swSrc.includes("const CACHE_NAME = 'manibus-shell-v47'"));
+// ── 8d. 하단 탭 전환 시 상단 서브탭도 첫 칸으로 (sw v47) · 상단 서브탭 컬러 진하게 ──
+const approvalsSrc = readFileSync(path.join(root, 'src/pages/admin/ApprovalsPage.tsx'), 'utf8');
+const subTabResetSrc = readFileSync(path.join(root, 'src/lib/subTabReset.ts'), 'utf8');
+check('8-27 하단 탭 서브탭 키 목록: 기사 신청(reqsub) 1개 · 관리자 배차/승인/정비/공지 4개', JSON.stringify(DRIVER_SUB_TAB_KEYS) === JSON.stringify(['manibus.driver.reqsub']) && JSON.stringify([...ADMIN_SUB_TAB_KEYS].sort()) === JSON.stringify(['manibus.admin.approvalsub', 'manibus.admin.dispatchsub', 'manibus.admin.maintsub', 'manibus.admin.noticesub']));
+const savedSessionStorage = globalThis.sessionStorage;
+const subKeyStore = new Map([
+  ['manibus.tab.driver', 'requests'],
+  ['manibus.tab.admin', 'dispatch'],
+  ['manibus.driver.reqsub', 'maint'],
+  ['manibus.admin.dispatchsub', 'roster'],
+  ['manibus.admin.approvalsub', 'calendar'],
+  ['manibus.admin.maintsub', 'active'],
+  ['manibus.admin.noticesub', 'personal'],
+  ['manibus.navActive', '{"route":"9500"}'],
+]);
+globalThis.sessionStorage = {
+  getItem: (k) => (subKeyStore.has(k) ? subKeyStore.get(k) : null),
+  setItem: (k, v) => {
+    subKeyStore.set(k, String(v));
+  },
+  removeItem: (k) => {
+    subKeyStore.delete(k);
+  },
+};
+clearSubTabKeys(DRIVER_SUB_TAB_KEYS);
+check('8-28 기사 하단 탭 전환: 신청 서브탭 기억 삭제 · 하단 탭 기억·관리자 서브탭·내비 기억은 유지', !subKeyStore.has('manibus.driver.reqsub') && subKeyStore.get('manibus.tab.driver') === 'requests' && subKeyStore.get('manibus.admin.dispatchsub') === 'roster' && subKeyStore.get('manibus.navActive') === '{"route":"9500"}');
+clearSubTabKeys(ADMIN_SUB_TAB_KEYS);
+check('8-29 관리자 하단 탭 전환: 배차·승인·정비·공지 서브탭 기억 모두 삭제 · 하단 탭 기억은 유지', ['manibus.admin.dispatchsub', 'manibus.admin.approvalsub', 'manibus.admin.maintsub', 'manibus.admin.noticesub'].every((k) => !subKeyStore.has(k)) && subKeyStore.get('manibus.tab.admin') === 'dispatch' && subKeyStore.get('manibus.tab.driver') === 'requests');
+check('8-30 서브탭 기억 키가 없으면 각 화면 첫 칸: 신청 내 근무 · 배차 전 노선 배차 · 정비 등록 · 공지 전체 공지 · 승인 승인 목록', requestsSrc.includes("return saved === 'leave' || saved === 'maint' ? saved : 'work';") && adminSrc.includes("return saved === 'edit' || saved === 'roster' ? saved : 'dispatch';") && maintPageSrc.includes("sessionStorage.getItem(MAINT_SUB_KEY) === 'active' ? 'active' : 'register'") && noticesPageSrc.includes("sessionStorage.getItem(NOTICE_SUB_KEY) === 'personal' ? 'personal' : 'all'") && approvalsSrc.includes("sessionStorage.getItem(SUB_KEY) === 'calendar' ? 'calendar' : 'list'"));
+check('8-31 서브탭 기억 키 상수 = 헬퍼 목록과 일치 (신청·배차·승인·정비·공지)', requestsSrc.includes("const SUB_KEY = 'manibus.driver.reqsub';") && adminSrc.includes("const ADMIN_DISPATCH_SUB_KEY = 'manibus.admin.dispatchsub';") && maintPageSrc.includes("const MAINT_SUB_KEY = 'manibus.admin.maintsub';") && noticesPageSrc.includes("const NOTICE_SUB_KEY = 'manibus.admin.noticesub';") && approvalsSrc.includes("const SUB_KEY = 'manibus.admin.approvalsub';") && DRIVER_SUB_TAB_KEYS.every((k) => subTabResetSrc.includes(`'${k}'`)) && ADMIN_SUB_TAB_KEYS.every((k) => subTabResetSrc.includes(`'${k}'`)));
+check('8-32 기사 DriverApp: 하단 탭 클릭 시 서브탭 키 삭제 + resetSeq 증가 + RequestsPage key 재마운트(재탭 포함)', driverAppSrc.includes("import { clearSubTabKeys, DRIVER_SUB_TAB_KEYS } from '../../lib/subTabReset';") && driverAppSrc.includes('const [resetSeq, setResetSeq] = useState(0);') && /const changeTab = \(id: string\) => \{[\s\S]{0,900}?clearSubTabKeys\(DRIVER_SUB_TAB_KEYS\);\s*setResetSeq\(\(n\) => n \+ 1\);/.test(driverAppSrc) && driverAppSrc.includes('<RequestsPage key={`requests-${resetSeq}`} />'));
+check('8-33 관리자 AdminApp: 하단 탭 클릭 시 서브탭 키 삭제 + resetSeq 증가 + 4개 화면 key 재마운트(재탭 포함)', adminAppSrc.includes("import { ADMIN_SUB_TAB_KEYS, clearSubTabKeys } from '../../lib/subTabReset';") && adminAppSrc.includes('const [resetSeq, setResetSeq] = useState(0);') && /const changeTab = \(id: string\) => \{[\s\S]{0,900}?clearSubTabKeys\(ADMIN_SUB_TAB_KEYS\);\s*setResetSeq\(\(n\) => n \+ 1\);/.test(adminAppSrc) && adminAppSrc.includes('<DispatchAdminPage key={`dispatch-${resetSeq}`} />') && adminAppSrc.includes('<ApprovalsPage key={`approvals-${resetSeq}`} />') && adminAppSrc.includes('<MaintenancePage key={`maintenance-${resetSeq}`} />') && adminAppSrc.includes('<AdminNoticesPage key={`notices-${resetSeq}`} />'));
+globalThis.sessionStorage = savedSessionStorage;
+check('8-34 CSS: 상단 서브탭 컬러 진하게 (주간 선택=진한 빨강+흰 글자, 미선택=흰 바탕+진한 글자·테두리, 야간 선택·미선택 대비)', /\.sub-tabs \.chip\.active \{[\s\S]{0,200}background: #a01818;[\s\S]{0,80}color: #ffffff;/.test(cssSrc) && /\.sub-tabs \.chip \{[\s\S]{0,260}color: #23272e;[\s\S]{0,80}border: 1\.5px solid #b4bcc7;/.test(cssSrc) && /\.chip-row\.sub-tabs \{[\s\S]{0,220}background: #e7eaef;/.test(cssSrc) && /html\[data-theme='dark'\] \.chip-row\.sub-tabs \{[\s\S]{0,160}background: rgb\(255 255 255 \/ 0\.08\);/.test(cssSrc) && /html\[data-theme='dark'\] \.sub-tabs \.chip \{[\s\S]{0,160}background: #23262d;[\s\S]{0,80}color: #e6e8ec;/.test(cssSrc) && /html\[data-theme='dark'\] \.sub-tabs \.chip\.active \{[\s\S]{0,160}background: #dc2626;[\s\S]{0,80}color: #ffffff;/.test(cssSrc));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
 

@@ -4462,22 +4462,53 @@ html[data-theme='dark'] .nav-current-line .stop-lane-center {
   color: var(--quiet);
 }
 
-/* 서브탭 3칸 공통 (신청 · 관리자 배차) · 2칸은 .cols-2 (관리자 정비 등록 | 진행 중 · 2027-01-02 sw v45) */
+/* 서브탭 3칸 공통 (신청 · 관리자 배차) · 2칸은 .cols-2 (관리자 정비 등록 | 진행 중 · 2027-01-02 sw v45)
+   상단 서브탭 컬러를 더 진하고 또렷하게 (2027-01-02 sw v47): 은은한 회색 컨테이너 + 테두리 있는 칸,
+   선택 칸은 --accent(#c62828)보다 한 톤 진한 빨강 배경 + 흰 글자 */
 .chip-row.sub-tabs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
+  padding: 5px;
+  border-radius: 16px;
+  background: #e7eaef;
+  border: 1px solid #cfd4dc;
 }
 .chip-row.sub-tabs.cols-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .sub-tabs .chip {
   width: 100%;
+  min-height: 42px;
   padding: 0 6px;
   white-space: nowrap;
   font-size: 13.5px;
   font-weight: 700;
+  background: #ffffff;
+  color: #23272e;
+  border: 1.5px solid #b4bcc7;
+  box-shadow: 0 1px 2px rgb(15 20 30 / 0.07);
 }
 .sub-tabs .chip.active {
   font-weight: 800;
+  background: #a01818;
+  color: #ffffff;
+  border-color: #7a1010;
+  box-shadow: 0 2px 8px rgb(153 27 27 / 0.4);
+}
+html[data-theme='dark'] .chip-row.sub-tabs {
+  background: rgb(255 255 255 / 0.08);
+  border-color: rgb(255 255 255 / 0.18);
+}
+html[data-theme='dark'] .sub-tabs .chip {
+  background: #23262d;
+  color: #e6e8ec;
+  border-color: rgb(255 255 255 / 0.28);
+  box-shadow: none;
+}
+html[data-theme='dark'] .sub-tabs .chip.active {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #fca5a5;
+  box-shadow: 0 2px 10px rgb(239 68 68 / 0.45);
 }

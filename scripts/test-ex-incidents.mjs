@@ -646,7 +646,7 @@ const lines1500 = loadLines('1500');
     env.includes('VITE_EX_RELAY_URL=https://manibus-ex-relay.songjunsuk.workers.dev/ex-incidents'),
   );
   const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-  check("7-4 sw.js 캐시 manibus-shell-v46", sw.includes("const CACHE_NAME = 'manibus-shell-v46'"));
+  check("7-4 sw.js 캐시 manibus-shell-v47", sw.includes("const CACHE_NAME = 'manibus-shell-v47'"));
   const css = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   check('7-5 CSS: 고속도로 돌발 alert 배너 빨강 강조', /\.seoul-banner\.is-alert\s*\{[^}]*var\(--red\)/.test(css));
   const lib = readFileSync(path.join(root, 'src/lib/exIncidents.ts'), 'utf8');

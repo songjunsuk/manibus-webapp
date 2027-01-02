@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AppShell, type TabDef } from '../../components/AppShell';
 import { useApp } from '../../context/AppContext';
 import { scrollAppToTop } from '../../lib/scrollTop';
+import { clearSubTabKeys, DRIVER_SUB_TAB_KEYS } from '../../lib/subTabReset';
 import { AllDispatchPage } from './AllDispatchPage';
 import { DispatchPage } from './DispatchPage';
 import { NoticesPage } from './NoticesPage';
@@ -28,8 +29,14 @@ export function DriverApp() {
     }
   });
 
+  // 하단 탭을 누를 때마다 올려 재탭 시에도 이미 마운트된 화면의 서브탭 상태를 첫 칸으로 되돌린다
+  const [resetSeq, setResetSeq] = useState(0);
+
   const changeTab = (id: string) => {
     setTab(id);
+    // 하단 탭을 누르면 상단 서브탭도 항상 첫 칸으로 (새로고침만 하면 기존 서브탭 유지)
+    clearSubTabKeys(DRIVER_SUB_TAB_KEYS);
+    setResetSeq((n) => n + 1);
     // 다른 탭을 누르거나 이미 열린 탭을 다시 눌러도 화면 맨 위로
     scrollAppToTop();
     try {
@@ -51,7 +58,7 @@ export function DriverApp() {
       {tab === 'dispatch' && <DispatchPage onOpenNotices={() => changeTab('notices')} />}
       {tab === 'allDispatch' && <AllDispatchPage />}
       {tab === 'route' && <RoutePage />}
-      {tab === 'requests' && <RequestsPage />}
+      {tab === 'requests' && <RequestsPage key={`requests-${resetSeq}`} />}
       {tab === 'notices' && <NoticesPage />}
     </AppShell>
   );
