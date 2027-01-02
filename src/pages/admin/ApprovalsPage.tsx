@@ -22,6 +22,8 @@ export function ApprovalsPage() {
   const [calYear, setCalYear] = useState(todayYear);
   const [calMonth, setCalMonth] = useState(todayMonth);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // 승인된 건을 '반려로 변경'할 때 한 번 더 확인 (잘못 누름 방지)
+  const [confirmRejectId, setConfirmRejectId] = useState<string | null>(null);
   const [togglingDate, setTogglingDate] = useState<string | null>(null);
   // 날짜 마감 관리: 선택한 날짜의 허용 인원(빈 값 = 제한 없음)
   const [selectedDate, setSelectedDate] = useState(today);
@@ -63,6 +65,7 @@ export function ApprovalsPage() {
       notify(error instanceof Error ? error.message : '처리에 실패했어요.');
     } finally {
       setBusyId(null);
+      setConfirmRejectId(null);
     }
   };
 
@@ -194,6 +197,39 @@ export function ApprovalsPage() {
                     >
                       승인
                     </button>
+                  </div>
+                )}
+                {item.status === '승인' && (
+                  <div className="action-pair">
+                    {confirmRejectId === item.id ? (
+                      <>
+                        <button
+                          type="button"
+                          className="btn btn-fill btn-sm"
+                          disabled={busyId === item.id}
+                          onClick={() => setConfirmRejectId(null)}
+                        >
+                          돌아가기
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-red btn-sm"
+                          disabled={busyId === item.id}
+                          onClick={() => void decide(item.id, '반려', item.driver_name)}
+                        >
+                          반려 확인
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-red btn-sm"
+                        disabled={busyId === item.id}
+                        onClick={() => setConfirmRejectId(item.id)}
+                      >
+                        반려로 변경
+                      </button>
+                    )}
                   </div>
                 )}
               </section>

@@ -1,4 +1,4 @@
-// 연차·정비 신청 시 관리자 Web Push 알림 (admin-request-push · sw v54) 단위 테스트
+// 연차·정비 신청 시 관리자 Web Push 알림 (admin-request-push · sw v55) 단위 테스트
 // 실행: npm run test:admin-push  (node scripts/test-admin-request-push.mjs)
 import { transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -122,16 +122,16 @@ check('4-3 관리자용 안내 문구에 연차·정비 신청 포함', profileM
 const ctx = readFileSync(path.join(root, 'src/context/AppContext.tsx'), 'utf8');
 check('4-4 enablePush 토스트도 관리자용 문구 분기', ctx.includes("profile.role === 'admin'") && ctx.includes('연차·정비 신청·개별 공지가 와요'));
 
-// ── 5. 서비스워커 · 캐시 버전 v54 ────────────────────────────────────────
+// ── 5. 서비스워커 · 캐시 버전 v55 ────────────────────────────────────────
 const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('5-1 sw.js 캐시 manibus-shell-v54 · ICON_VER ?v=54', sw.includes("const CACHE_NAME = 'manibus-shell-v54'") && sw.includes("const ICON_VER = '?v=54'"));
+check('5-1 sw.js 캐시 manibus-shell-v55 · ICON_VER ?v=55', sw.includes("const CACHE_NAME = 'manibus-shell-v55'") && sw.includes("const ICON_VER = '?v=55'"));
 check('5-2 sw: push 핸들러가 title/body/tag/url 처리', sw.includes("addEventListener('push'") && sw.includes('showNotification(payload.title') && sw.includes('payload.body') && sw.includes('payload.tag') && sw.includes('resolveNotifyUrl(payload.url)'));
 const indexHtml = readFileSync(path.join(root, 'index.html'), 'utf8');
 const manifest = readFileSync(path.join(root, 'public/manifest.webmanifest'), 'utf8');
-check('5-3 index.html manifest·icon ?v=54', indexHtml.includes('manifest.webmanifest?v=54') && indexHtml.includes('favicon.svg?v=54') && indexHtml.includes('apple-touch-icon.png?v=54'));
-check('5-4 manifest 아이콘 3종 ?v=54', (manifest.match(/\?v=54/g) ?? []).length === 3);
+check('5-3 index.html manifest·icon ?v=55', indexHtml.includes('manifest.webmanifest?v=55') && indexHtml.includes('favicon.svg?v=55') && indexHtml.includes('apple-touch-icon.png?v=55'));
+check('5-4 manifest 아이콘 3종 ?v=55', (manifest.match(/\?v=55/g) ?? []).length === 3);
 const notif = readFileSync(path.join(root, 'src/lib/notifications.ts'), 'utf8');
-check('5-5 notifications.ts ICON_URL ?v=54', notif.includes("icons/icon-192.png?v=54") && notif.includes('CACHE_NAME v54'));
+check('5-5 notifications.ts ICON_URL ?v=55', notif.includes("icons/icon-192.png?v=55") && notif.includes('CACHE_NAME v55'));
 
 rmSync(tempDir, { recursive: true, force: true });
 

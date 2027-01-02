@@ -318,7 +318,7 @@ check('8-17 schema: personal_order_swaps 테이블·컬럼·PK(user_id,service_d
 check('8-18 schema: RLS 활성 + push_subscriptions 와 같은 본인 행 정책 4종', schemaSrc.includes('alter table public.personal_order_swaps enable row level security;') && ['order_swap_select_own', 'order_swap_insert_own', 'order_swap_update_own', 'order_swap_delete_own'].every((name) => schemaSrc.includes(`create policy "${name}" on public.personal_order_swaps`)) && schemaSrc.includes('using (user_id = auth.uid() or public.is_admin());'));
 check('8-19 schema: updated_at 트리거(set_updated_at)', schemaSrc.includes('create trigger trg_order_swap_updated') && schemaSrc.includes('before update on public.personal_order_swaps'));
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('8-20 sw.js 캐시 manibus-shell-v54', swSrc.includes("const CACHE_NAME = 'manibus-shell-v54'"));
+check('8-20 sw.js 캐시 manibus-shell-v55', swSrc.includes("const CACHE_NAME = 'manibus-shell-v55'"));
 
 rmSync(tempDir, { recursive: true, force: true });
 

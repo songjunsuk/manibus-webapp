@@ -507,10 +507,11 @@ create policy "leave_update_admin" on public.leave_requests
   using (public.is_admin())
   with check (public.is_admin());
 
+-- 기사 본인 취소: 대기·승인 모두 허용 (5일 전 기한은 앱에서 확인), 반려는 관리자만
 drop policy if exists "leave_delete_own_pending_or_admin" on public.leave_requests;
 create policy "leave_delete_own_pending_or_admin" on public.leave_requests
   for delete to authenticated
-  using (public.is_admin() or (driver_id = auth.uid() and status = '대기'));
+  using (public.is_admin() or (driver_id = auth.uid() and status in ('대기', '승인')));
 
 -- maintenance_requests: 본인 것만 조회/접수, 대차·완료 처리는 관리자
 -- (기사님의 완료 알림 "확인" 은 mark_maintenance_read() 함수로 처리)

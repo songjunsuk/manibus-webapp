@@ -721,8 +721,16 @@ export function createSupabaseStore(): ManibusStore {
           `취소 불가 (5일 전 마감) · ${row.date.slice(0, 10)}까지 ${Math.max(0, remaining)}일 남았어요.`,
         );
       }
-      const { error: deleteError } = await sb.from('leave_requests').delete().eq('id', id);
+      // 삭제된 행을 돌려받아 0건(RLS 차단 등)이면 성공으로 넘기지 않는다
+      const { data: deleted, error: deleteError } = await sb
+        .from('leave_requests')
+        .delete()
+        .eq('id', id)
+        .select('id');
       assertOk(deleteError, '신청 취소');
+      if (!deleted || deleted.length === 0) {
+        throw new Error('신청 취소가 반영되지 않았어요. 잠시 후 다시 시도해 주세요.');
+      }
     },
 
     async createMaintenanceRequest(input: CreateMaintenanceInput): Promise<void> {

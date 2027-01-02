@@ -1,7 +1,7 @@
 // 3근 1휴(4일 주기) 정기휴무 + 휴무·연차 신청/승인 자동 반영 단위 테스트
 // 실행: node scripts/test-off-cycle.mjs  (npm run test:off)
 import { build } from 'esbuild';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -185,6 +185,102 @@ const overlapInfo = {
 };
 const overlapLines = offDayDetailLines(overlapInfo);
 check('6-1 정기휴무 + 연차 승인 둘 다 상세 표시', overlapLines.includes('3근1휴 정기휴무') && overlapLines.includes('연차 승인됨'), overlapLines.join(','));
+
+// ── 7. 승인된 연차 반려·취소 + 캘린더 연차 주황색 (sw v55) ──────────
+const dApprovedCancel = '2027-02-17';
+await store.createLeaveRequest({ driver_id: songProfile.id, driver_name: songProfile.name, route: '9500번', date: dApprovedCancel, kind: '연차', reason: '승인 취소 테스트' });
+const approvedCancelId = myLeavesNow().find((l) => l.date === dApprovedCancel).id;
+await store.updateLeaveStatus(approvedCancelId, '승인');
+info = getOffDayInfo(dApprovedCancel, optsAt(dApprovedCancel));
+check('7-1 승인 후 승인 상태', info.approved.length === 1 && info.approved[0].status === '승인');
+await store.cancelLeaveRequest(approvedCancelId, songProfile);
+info = getOffDayInfo(dApprovedCancel, optsAt(dApprovedCancel));
+check(
+  '7-2 승인된 연차도 기사 본인 취소 가능',
+  !myLeavesNow().some((l) => l.id === approvedCancelId) && info.approved.length === 0,
+);
+
+const dApprovedReject = '2027-02-18';
+await store.createLeaveRequest({ driver_id: songProfile.id, driver_name: songProfile.name, route: '9500번', date: dApprovedReject, kind: '연차', reason: '승인 반려 테스트' });
+const approvedRejectId = myLeavesNow().find((l) => l.date === dApprovedReject).id;
+await store.updateLeaveStatus(approvedRejectId, '승인');
+await store.updateLeaveStatus(approvedRejectId, '반려');
+const rejectedRow = myLeavesNow().find((l) => l.id === approvedRejectId);
+info = getOffDayInfo(dApprovedReject, optsAt(dApprovedReject));
+check(
+  '7-3 승인된 건을 관리자가 다시 반려 가능',
+  rejectedRow?.status === '반려' && info.approved.length === 0 && info.pending.length === 0,
+);
+
+const approvalsSrc = readFileSync(path.join(root, 'src/pages/admin/ApprovalsPage.tsx'), 'utf8');
+check(
+  '7-4 관리자 승인 목록: 승인 건에 반려로 변경 버튼(2단계 확인)',
+  approvalsSrc.includes("item.status === '승인'") &&
+    approvalsSrc.includes('반려로 변경') &&
+    approvalsSrc.includes('반려 확인') &&
+    approvalsSrc.includes("decide(item.id, '반려', item.driver_name)"),
+);
+const requestsSrc = readFileSync(path.join(root, 'src/pages/driver/RequestsPage.tsx'), 'utf8');
+check(
+  '7-5 기사 신청 목록: 대기·승인 모두 같은 5일 기한으로 취소 버튼',
+  requestsSrc.includes("item.status === '대기' || item.status === '승인'") &&
+    requestsSrc.includes('remainingDays >= LEAVE_CANCEL_MIN_DAYS') &&
+    requestsSrc.includes('취소 확인'),
+);
+const supabaseSrc = readFileSync(path.join(root, 'src/lib/store/supabaseStore.ts'), 'utf8');
+const cancelBlock = supabaseSrc.slice(
+  supabaseSrc.indexOf('async cancelLeaveRequest'),
+  supabaseSrc.indexOf('async createMaintenanceRequest'),
+);
+check(
+  '7-6 supabaseStore: 승인 취소 허용 · 삭제 0건(RLS 차단)이면 성공으로 넘기지 않음',
+  cancelBlock.includes("row.status !== '대기' && row.status !== '승인'") &&
+    cancelBlock.includes('.delete()') &&
+    cancelBlock.includes(".eq('id', id)") &&
+    cancelBlock.includes(".select('id')") &&
+    cancelBlock.includes('deleted.length === 0'),
+);
+const schemaSrc = readFileSync(path.join(root, 'supabase/schema.sql'), 'utf8');
+check(
+  '7-7 schema.sql: 기사 본인 취소 delete 정책이 대기·승인 모두 허용',
+  schemaSrc.includes("driver_id = auth.uid() and status in ('대기', '승인')"),
+);
+const cssSrc = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
+check(
+  '7-8 연차 주황색(주간): 승인 배지 #ea580c · 셀 #fff3e0 · 대기 #ffedd5/#c2410c 점선',
+  cssSrc.includes('.off-badge.approved-leave { background: #ea580c; color: #ffffff; }') &&
+    cssSrc.includes('.off-cell.tone-orange { background: #fff3e0; }') &&
+    cssSrc.includes('.off-cell.tone-orange-pending { background: #ffedd5; border: 1px dashed #ea580c; }') &&
+    cssSrc.includes('.off-badge.pending.pending-leave { background: #ffedd5; color: #c2410c; border-color: #ea580c; }') &&
+    !cssSrc.includes('.off-badge.approved-leave { background: var(--blue)'),
+);
+check(
+  '7-9 연차 주황색(야간): 승인 배지 rgb(234 88 12 / 0.25) · 글자 #fdba74',
+  cssSrc.includes("html[data-theme='dark'] .off-badge.approved-leave { background: rgb(234 88 12 / 0.25); color: #fdba74; }") &&
+    cssSrc.includes("html[data-theme='dark'] .off-cell.tone-orange { background: rgb(234 88 12 / 0.18); }") &&
+    cssSrc.includes("html[data-theme='dark'] .off-badge.pending.pending-leave"),
+);
+const offCardSrc = readFileSync(path.join(root, 'src/components/MyOffCalendarCard.tsx'), 'utf8');
+check(
+  '7-10 내 근무·휴무 캘린더: 승인 연차 tone-orange · 대기 연차 pending-leave',
+  offCardSrc.includes("approvedKind === '연차' ? 'tone-orange' : 'tone-green'") &&
+    offCardSrc.includes("item.kind === '연차' ? ' pending-leave'") &&
+    offCardSrc.includes("'tone-orange-pending'"),
+);
+const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
+check(
+  '7-11 sw.js 캐시 manibus-shell-v55 · ICON_VER ?v=55',
+  swSrc.includes("const CACHE_NAME = 'manibus-shell-v55'") && swSrc.includes("const ICON_VER = '?v=55'"),
+);
+const indexSrc = readFileSync(path.join(root, 'index.html'), 'utf8');
+const manifestSrc = readFileSync(path.join(root, 'public/manifest.webmanifest'), 'utf8');
+const notifSrc = readFileSync(path.join(root, 'src/lib/notifications.ts'), 'utf8');
+check(
+  '7-12 v55 캐시 무효화: index.html · manifest 3종 · notifications.ts',
+  indexSrc.includes('manifest.webmanifest?v=55') &&
+    (manifestSrc.match(/\?v=55/g) ?? []).length === 3 &&
+    notifSrc.includes('icons/icon-192.png?v=55'),
+);
 
 rmSync(tempDir, { recursive: true, force: true });
 

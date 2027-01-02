@@ -167,10 +167,12 @@ export function MyOffCalendarCard() {
 
     const approvedKind = info.approved[0]?.kind ?? '';
     let tone = '';
-    if (info.approved.length > 0) tone = approvedKind === '연차' ? 'tone-blue' : 'tone-green';
+    // 연차 = 주황색 (승인 진한 주황 · 대기 연한 주황 점선) / 휴무 = 기존 초록·호박색 유지
+    if (info.approved.length > 0) tone = approvedKind === '연차' ? 'tone-orange' : 'tone-green';
     else if (forecast?.off) tone = 'tone-rose';
     else if (info.regular || info.dispatchOff) tone = 'tone-rose';
-    else if (info.pending.length > 0) tone = 'tone-amber';
+    else if (info.pending.length > 0)
+      tone = info.pending.some((item) => item.kind === '연차') ? 'tone-orange-pending' : 'tone-amber';
 
     let cls = 'off-cell';
     if (dow === 0) cls += ' sun';
@@ -193,7 +195,10 @@ export function MyOffCalendarCard() {
     });
     info.pending.forEach((item) => {
       badgeNodes.push(
-        <span key={`pd-${item.id}`} className="off-badge pending">
+        <span
+          key={`pd-${item.id}`}
+          className={`off-badge pending${item.kind === '연차' ? ' pending-leave' : ''}`}
+        >
           <b>{shortLeaveKind(item.kind)}</b>
           <i>대기</i>
         </span>,
@@ -353,8 +358,15 @@ export function MyOffCalendarCard() {
           정기휴무(3근 1휴)
         </span>
         <span>
-          <i className="legend-dot" style={{ background: 'var(--blue)' }} />
+          <i className="legend-dot" style={{ background: '#ea580c' }} />
           연차 승인
+        </span>
+        <span>
+          <i
+            className="legend-dot"
+            style={{ background: '#ffedd5', border: '1.5px dashed #ea580c' }}
+          />
+          연차 대기
         </span>
         <span>
           <i className="legend-dot" style={{ background: 'var(--green)' }} />
@@ -362,7 +374,7 @@ export function MyOffCalendarCard() {
         </span>
         <span>
           <i className="legend-dot" style={{ background: 'var(--amber)' }} />
-          승인 대기
+          휴무 대기
         </span>
         <span>
           <i className="legend-dot holiday-dot" />
