@@ -122,16 +122,16 @@ check('4-3 관리자용 안내 문구에 연차·정비 신청 포함', profileM
 const ctx = readFileSync(path.join(root, 'src/context/AppContext.tsx'), 'utf8');
 check('4-4 enablePush 토스트도 관리자용 문구 분기', ctx.includes("profile.role === 'admin'") && ctx.includes('연차·정비 신청·개별 공지가 와요'));
 
-// ── 5. 서비스워커 · 캐시 버전 v57 ────────────────────────────────────────
+// ── 5. 서비스워커 · 캐시 버전 v58 ────────────────────────────────────────
 const sw = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('5-1 sw.js 캐시 manibus-shell-v57 · ICON_VER ?v=57', sw.includes("const CACHE_NAME = 'manibus-shell-v57'") && sw.includes("const ICON_VER = '?v=57'"));
+check('5-1 sw.js 캐시 manibus-shell-v58 · ICON_VER ?v=58', sw.includes("const CACHE_NAME = 'manibus-shell-v58'") && sw.includes("const ICON_VER = '?v=58'"));
 check('5-2 sw: push 핸들러가 title/body/tag/url 처리', sw.includes("addEventListener('push'") && sw.includes('showNotification(payload.title') && sw.includes('payload.body') && sw.includes('payload.tag') && sw.includes('resolveNotifyUrl(payload.url)'));
 const indexHtml = readFileSync(path.join(root, 'index.html'), 'utf8');
 const manifest = readFileSync(path.join(root, 'public/manifest.webmanifest'), 'utf8');
-check('5-3 index.html manifest·icon ?v=57', indexHtml.includes('manifest.webmanifest?v=57') && indexHtml.includes('favicon.svg?v=57') && indexHtml.includes('apple-touch-icon.png?v=57'));
-check('5-4 manifest 아이콘 3종 ?v=57', (manifest.match(/\?v=57/g) ?? []).length === 3);
+check('5-3 index.html manifest·icon ?v=58', indexHtml.includes('manifest.webmanifest?v=58') && indexHtml.includes('favicon.svg?v=58') && indexHtml.includes('apple-touch-icon.png?v=58'));
+check('5-4 manifest 아이콘 3종 ?v=58', (manifest.match(/\?v=58/g) ?? []).length === 3);
 const notif = readFileSync(path.join(root, 'src/lib/notifications.ts'), 'utf8');
-check('5-5 notifications.ts ICON_URL ?v=57', notif.includes("icons/icon-192.png?v=57") && notif.includes('CACHE_NAME v57'));
+check('5-5 notifications.ts ICON_URL ?v=58', notif.includes("icons/icon-192.png?v=58") && notif.includes('CACHE_NAME v58'));
 
 rmSync(tempDir, { recursive: true, force: true });
 
