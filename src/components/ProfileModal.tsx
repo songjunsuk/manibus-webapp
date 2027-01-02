@@ -114,9 +114,13 @@ export function ProfileModal({ open, onClose }: { open: boolean; onClose: () => 
           </div>
           <p className="caption push-card-note">
             {push.subscribed
-              ? '앱을 닫아도 개별 공지와 출발 알림이 휴대폰으로 와요.'
+              ? profile.role === 'admin'
+                ? '앱을 닫아도 기사님의 연차·정비 신청과 개별 공지가 휴대폰으로 와요.'
+                : '앱을 닫아도 개별 공지와 출발 알림이 휴대폰으로 와요.'
               : push.supported
-                ? '한 번만 눌러 두면 앱을 닫아도 개별 공지·출발 알림이 휴대폰으로 와요.'
+                ? profile.role === 'admin'
+                  ? '한 번만 눌러 두면 앱을 닫아도 연차·정비 신청·개별 공지가 휴대폰으로 와요.'
+                  : '한 번만 눌러 두면 앱을 닫아도 개별 공지·출발 알림이 휴대폰으로 와요.'
                 : '이 브라우저는 휴대폰 알림을 지원하지 않아요.'}
           </p>
           {isIOS && !isStandalone && (

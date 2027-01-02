@@ -451,7 +451,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         lead_minutes_list: alarm.leadMinutesList,
       });
       setPush({ supported: true, permission: 'granted', subscribed: true });
-      notify('휴대폰 알림이 켜졌어요. 앱을 닫아도 개별 공지·출발 알림이 와요.');
+      notify(
+        profile.role === 'admin'
+          ? '휴대폰 알림이 켜졌어요. 앱을 닫아도 연차·정비 신청·개별 공지가 와요.'
+          : '휴대폰 알림이 켜졌어요. 앱을 닫아도 개별 공지·출발 알림이 와요.',
+      );
     } catch (error) {
       notify(error instanceof Error ? error.message : '휴대폰 알림을 켜지 못했어요.');
     } finally {

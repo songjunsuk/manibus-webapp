@@ -18,8 +18,8 @@ const asset = (path) => `${BASE}${path}`;
 const ROOT_URL = BASE;
 const INDEX_URL = asset('index.html');
 
-const CACHE_NAME = 'manibus-shell-v53';
-const ICON_VER = '?v=53';
+const CACHE_NAME = 'manibus-shell-v54';
+const ICON_VER = '?v=54';
 const SHELL_ASSETS = [
   ROOT_URL,
   INDEX_URL,

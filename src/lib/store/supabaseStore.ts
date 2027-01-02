@@ -238,6 +238,32 @@ function mapPersonalNotice(row: PersonalNoticeRecord): PersonalNotice {
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * 기사님이 연차·휴무 신청 또는 정비 요청을 저장한 직후 관리자 폰으로 Web Push 를 조용히 요청한다.
+ * fire-and-forget — 호출·발송이 실패해도 신청 저장과 화면 흐름은 절대 막지 않는다.
+ */
+function notifyAdminRequestPush(
+  kind: 'leave' | 'maintenance',
+  requestId: string | undefined,
+): void {
+  if (!requestId) return;
+  try {
+    const sb = getSupabase();
+    void sb.functions
+      .invoke('admin-request-push', { body: { kind, requestId } })
+      .then(({ error }) => {
+        if (error) {
+          console.warn(`[manibus] 관리자 푸시 알림 요청 실패(${kind}, 신청은 저장됨):`, error.message);
+        }
+      })
+      .catch((pushErr) => {
+        console.warn(`[manibus] 관리자 푸시 알림 호출 실패(${kind}, 신청은 저장됨):`, pushErr);
+      });
+  } catch (pushErr) {
+    console.warn(`[manibus] 관리자 푸시 알림 호출 실패(${kind}, 신청은 저장됨):`, pushErr);
+  }
+}
+
 /** personal_notices 테이블이 아직 없을 때(스키마 적용 전)만 빈 배열로 대체하기 위한 판별 */
 function isMissingTableError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -646,16 +672,22 @@ export function createSupabaseStore(): ManibusStore {
       if (mine && mine.length > 0) {
         throw new Error(`${input.date}에는 이미 신청한 내역이 있어요.`);
       }
-      const { error } = await sb.from('leave_requests').insert({
-        driver_id: input.driver_id,
-        driver_name: input.driver_name,
-        route: input.route,
-        date: input.date,
-        kind: input.kind,
-        reason: input.reason,
-        status: '대기',
-      });
+      const { data: createdLeave, error } = await sb
+        .from('leave_requests')
+        .insert({
+          driver_id: input.driver_id,
+          driver_name: input.driver_name,
+          route: input.route,
+          date: input.date,
+          kind: input.kind,
+          reason: input.reason,
+          status: '대기',
+        })
+        .select('id')
+        .single();
       assertOk(error, '연차·휴무 신청');
+      // 신청 저장 성공 직후 관리자 폰으로 푸시 알림 (실패해도 신청은 그대로 저장됨)
+      notifyAdminRequestPush('leave', (createdLeave as { id?: string } | null)?.id);
     },
 
     async updateLeaveStatus(id: string, status: LeaveStatus, adminNote?: string): Promise<void> {
@@ -718,21 +750,29 @@ export function createSupabaseStore(): ManibusStore {
       if (maintPhotos.reduce((sum, src) => sum + src.length, 0) > MAX_MAINT_PHOTOS_CHARS) {
         throw new Error('첨부 사진 용량이 너무 커요. 사진 수를 줄여 다시 시도해 주세요.');
       }
-      const { error } = await sb.from('maintenance_requests').insert({
-        driver_id: driverId,
-        driver_name: input.driver_name,
-        car: input.car,
-        category: input.category,
-        note: input.note,
-        date: input.date,
-        status: input.status ?? '접수',
-        replace_car: input.replace_car ?? '',
-        admin_note: input.admin_note ?? '',
-        unread_for_driver: input.unread_for_driver ?? false,
-        direct: input.direct ?? false,
-        photos: maintPhotos,
-      });
+      const { data: createdMaint, error } = await sb
+        .from('maintenance_requests')
+        .insert({
+          driver_id: driverId,
+          driver_name: input.driver_name,
+          car: input.car,
+          category: input.category,
+          note: input.note,
+          date: input.date,
+          status: input.status ?? '접수',
+          replace_car: input.replace_car ?? '',
+          admin_note: input.admin_note ?? '',
+          unread_for_driver: input.unread_for_driver ?? false,
+          direct: input.direct ?? false,
+          photos: maintPhotos,
+        })
+        .select('id')
+        .single();
       assertOk(error, '정비 요청 접수');
+      // 기사 본인 제출만 관리자에게 푸시 알림 (관리자 직접 대차 등록 direct=true 는 제외)
+      if (input.direct !== true) {
+        notifyAdminRequestPush('maintenance', (createdMaint as { id?: string } | null)?.id);
+      }
     },
 
     async updateMaintenance(id: string, patch: MaintenancePatch): Promise<void> {
