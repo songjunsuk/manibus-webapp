@@ -186,7 +186,7 @@ const overlapInfo = {
 const overlapLines = offDayDetailLines(overlapInfo);
 check('6-1 정기휴무 + 연차 승인 둘 다 상세 표시', overlapLines.includes('3근1휴 정기휴무') && overlapLines.includes('연차 승인됨'), overlapLines.join(','));
 
-// ── 7. 승인된 연차 반려·취소 + 캘린더 연차 주황색 (sw v55) ──────────
+// ── 7. 승인된 연차 반려·취소 + 캘린더 연차 주황색 (sw v56) ──────────
 const dApprovedCancel = '2027-02-17';
 await store.createLeaveRequest({ driver_id: songProfile.id, driver_name: songProfile.name, route: '9500번', date: dApprovedCancel, kind: '연차', reason: '승인 취소 테스트' });
 const approvedCancelId = myLeavesNow().find((l) => l.date === dApprovedCancel).id;
@@ -269,17 +269,17 @@ check(
 );
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
 check(
-  '7-11 sw.js 캐시 manibus-shell-v55 · ICON_VER ?v=55',
-  swSrc.includes("const CACHE_NAME = 'manibus-shell-v55'") && swSrc.includes("const ICON_VER = '?v=55'"),
+  '7-11 sw.js 캐시 manibus-shell-v56 · ICON_VER ?v=56',
+  swSrc.includes("const CACHE_NAME = 'manibus-shell-v56'") && swSrc.includes("const ICON_VER = '?v=56'"),
 );
 const indexSrc = readFileSync(path.join(root, 'index.html'), 'utf8');
 const manifestSrc = readFileSync(path.join(root, 'public/manifest.webmanifest'), 'utf8');
 const notifSrc = readFileSync(path.join(root, 'src/lib/notifications.ts'), 'utf8');
 check(
-  '7-12 v55 캐시 무효화: index.html · manifest 3종 · notifications.ts',
-  indexSrc.includes('manifest.webmanifest?v=55') &&
-    (manifestSrc.match(/\?v=55/g) ?? []).length === 3 &&
-    notifSrc.includes('icons/icon-192.png?v=55'),
+  '7-12 v56 캐시 무효화: index.html · manifest 3종 · notifications.ts',
+  indexSrc.includes('manifest.webmanifest?v=56') &&
+    (manifestSrc.match(/\?v=56/g) ?? []).length === 3 &&
+    notifSrc.includes('icons/icon-192.png?v=56'),
 );
 
 rmSync(tempDir, { recursive: true, force: true });

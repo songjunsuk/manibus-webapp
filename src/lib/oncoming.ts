@@ -5,9 +5,19 @@ import { snapToPolyline } from './turnGuidance';
 
 /**
  * 반대편 교행 차량 안내 (우리 회사 4개 노선 9500·1000·1400·1500 전체).
- * - 실시간 GPS 내비가 켜져 있을 때 내 진행 방향 경로 기준으로:
- *   · 같은 노선: 반대 방향으로 오는 차량 (dir !== currentDir)
- *   · 다른 노선: 진행 방향 벡터가 나와 마주 오는 차량 (dot(myHeading, otherHeading) < ONCOMING_CROSS_MAX_DOT)
+ *
+ * [sw v56] 빨간 노선 경로선 겹침 구간 기준으로 정교화:
+ * - 4개 노선 × 상·하행 8개 경로 폴리라인(public/routes-nav/*.json)에서 '마주 오는 방향'끼리
+ *   실제 같은 도로 복도(반대 차로 포함, <= 45m)로 겹치는 구간을 미리 계산해 둔
+ *   public/routes-nav/oncoming-overlaps.json 을 `overlaps` 로 넘기면,
+ *   · 상대 차량의 legFrac(정류장 누적 직선거리 비율)을 상대 경로선상 거리 dB 로 바꾸고(anchors)
+ *     (기존 정류장 직선 보간은 고속도로 장구간에서 경로선과 수백 m 어긋났다)
+ *   · pairs[내노선-내방향][상대노선-상대방향] 의 [b0,b1] 겹침 구간 안에 있고
+ *   · 그 구간이 내 경로선상에서 내 앞쪽(maxMeters 이내)에 있으면 교행으로 판정한다.
+ *   → 평행한 옆길·고가 건너편·교차로 스침은 겹침 구간이 아니므로 제외된다.
+ * - `overlaps` 가 아직 로드되지 않았으면(폴백) 기존 방식 그대로:
+ *   상대 위치를 내 경로선에 투영해 앞쪽 1km 이내 + (다른 노선은) 진행 방향 벡터
+ *   dot(myHeading, otherHeading) < ONCOMING_CROSS_MAX_DOT 인 차량을 찾는다.
  * - 배차 시간표 기준 추정 위치(collectActiveBuses)로 계산해, 내 앞쪽 약 1km 이내에 있으면
  *   노선번호·차량번호·기사님 이름으로 한 번만 음성 안내한다.
  * - 실시간 BIS 연동 전이므로 위치는 추정값이다(화면에 추정 뱃지·툴팁 표시).
@@ -21,6 +31,28 @@ export const ONCOMING_CROSS_MAX_DOT = 0.2;
 
 const ONCOMING_STORAGE_KEY = 'manibus.navOncoming';
 const RAD = Math.PI / 180;
+
+/**
+ * 경로선 겹침 구간 한 줄 — [상대(B) 경로선상 시작 m, 끝 m, 내(A) 경로선상 시작 m, 끝 m].
+ * public/routes-nav/oncoming-overlaps.json (scripts/build-oncoming-overlaps.mjs 생성) 의 pairs 값.
+ * 상대가 반대 방향이라 b 가 커질수록 대응하는 a 는 작아진다.
+ */
+export type OncomingOverlapInterval = [number, number, number, number];
+
+/** oncoming-overlaps.json 구조 (런타임에서는 overlaps 로 전달, 없으면 기존 방식 폴백) */
+export interface OncomingOverlapData {
+  version?: number;
+  thresholdM?: number;
+  crossMaxDot?: number;
+  anchors?: Record<string, number[]>;
+  /** [내 노선-방향] → [상대 노선-방향] → 겹침 구간 목록 */
+  pairs?: Record<string, Record<string, OncomingOverlapInterval[]>>;
+}
+
+/** '9500번' · '9500' · ' 9500 ' → '9500' (노선 번호 숫자만) */
+export function routeNumberDigits(route: string | undefined | null): string {
+  return String(route ?? '').replace(/[^0-9]/g, '');
+}
 
 /** 내 앞쪽 1km 이내에서 마주 오는 차량 한 대 */
 export interface OncomingBus {
@@ -210,6 +242,48 @@ function lineFromStops(stops: RouteStop[]): number[][] {
   return stops.map((s) => [s.lat, s.lng]);
 }
 
+/**
+ * legFrac(정류장 누적 직선거리 비율, pointAlongStops 와 같은 기준)을
+ * 그 노선·방향 경로선상 거리(m)로 바꾼다. anchors = 노드별 경로선상 거리(m) 목록.
+ * 상대 차량 위치를 정류장 직선 보간 대신 실제 빨간 경로선 위에 놓기 위한 변환이다.
+ * anchors 가 없거나 노드 수가 맞지 않으면 null(→ 겹침 판정 불가).
+ */
+export function legFracToPolylineDistance(
+  stops: GeoPoint[],
+  frac: number,
+  anchors: number[] | undefined | null,
+): number | null {
+  if (!stops || stops.length < 2 || !anchors || anchors.length !== stops.length) return null;
+  const cum: number[] = [0];
+  for (let i = 1; i < stops.length; i += 1) {
+    cum.push(cum[i - 1] + haversineMeters(stops[i - 1], stops[i]));
+  }
+  const total = cum[cum.length - 1];
+  if (!(total > 0)) return null;
+  const f = Math.max(0, Math.min(1, Number.isFinite(frac) ? frac : 0));
+  const target = f * total;
+  for (let i = 1; i < stops.length; i += 1) {
+    if (target <= cum[i]) {
+      const seg = cum[i] - cum[i - 1];
+      const t = seg <= 0 ? 0 : (target - cum[i - 1]) / seg;
+      return anchors[i - 1] + (anchors[i] - anchors[i - 1]) * t;
+    }
+  }
+  return anchors[anchors.length - 1];
+}
+
+/** 겹침 구간 안에서 상대(B) 경로선상 거리 dB 에 대응하는 내(A) 경로선상 거리 */
+export function overlapAlongMyPolyline(
+  interval: OncomingOverlapInterval,
+  bDistanceM: number,
+): number | null {
+  const [b0, b1, a0, a1] = interval;
+  if (!(b1 > b0)) return null;
+  const t = (bDistanceM - b0) / (b1 - b0);
+  // 상대는 반대 방향이라 b 가 커질수록 대응하는 a 는 작아진다
+  return a1 - t * (a1 - a0);
+}
+
 /** 내 차량(내 이름 또는 내 차량번호)인지 — 교행 대상에서 제외한다 */
 export function isOwnBus(
   bus: { car: string; driver: string },
@@ -257,6 +331,11 @@ export interface OncomingQuery {
   downStops?: RouteStop[];
   /** 내 진행 방향 경로 폴리라인([lat, lng] 목록). 없으면 내 방향 노드 목록으로 대체 */
   myPolyline?: number[][] | null;
+  /**
+   * 경로선 겹침 구간 데이터(oncoming-overlaps.json). 있으면 겹침 구간 기준 교행 판정,
+   * 없으면(미로드·실패) 기존 dot<0.2 + 직선거리 방식으로 폴백한다.
+   */
+  overlaps?: OncomingOverlapData | null;
   /** 내 이름 (본인 차량 제외) */
   myName?: string | null;
   /** 내 차량번호 (본인 차량 제외, '호' 유무 무관) */
@@ -297,6 +376,15 @@ export function findOncomingBus(query: OncomingQuery): OncomingBus | null {
   const minMeters = query.minMeters ?? ONCOMING_MIN_M;
   const hasRoutes = Boolean(query.routes && query.routes.length > 0);
 
+  // 경로선 겹침 데이터가 로드되어 있고 내 노선·방향 조합이 있으면 '겹침 구간 기준' 모드
+  const overlapData = query.overlaps ?? null;
+  const myOverlapKey = `${routeNumberDigits(myGroup.route || query.route || '')}-${direction}`;
+  const myOverlapPairs =
+    overlapData && overlapData.pairs && typeof overlapData.pairs === 'object'
+      ? overlapData.pairs[myOverlapKey]
+      : undefined;
+  const useCorridor = Boolean(myOverlapPairs && typeof myOverlapPairs === 'object');
+
   let best: OncomingBus | null = null;
   groups.forEach((group) => {
     const sameRoute = !hasRoutes || !query.route || group.route === query.route;
@@ -308,23 +396,56 @@ export function findOncomingBus(query: OncomingQuery): OncomingBus | null {
       if (sameRoute && bus.direction === direction) return;
       const otherStops = bus.direction === 'up' ? group.upStops : group.downStops;
       if (!otherStops || otherStops.length === 0) return;
-      if (!sameRoute) {
-        // 다른 노선: 내 진행 방향과 마주 오는 차량만 (같은 방향으로 나란히 가는 차량 제외)
-        if (!myHeading) return;
-        const otherHeading = headingAlongStops(otherStops, bus.legFrac);
-        if (!otherHeading) return;
-        const dot = myHeading[0] * otherHeading[0] + myHeading[1] * otherHeading[1];
-        if (!(dot < ONCOMING_CROSS_MAX_DOT)) return;
+
+      let point: GeoPoint | null = null;
+      let distanceM = 0;
+      let aheadM = 0;
+
+      if (useCorridor && myOverlapPairs) {
+        // [sw v56] 빨간 경로선이 실제로 마주 오는 방향으로 겹치는 구간 위에 있어야 교행으로 본다.
+        const otherKey = `${routeNumberDigits(group.route)}-${bus.direction}`;
+        const intervals = myOverlapPairs[otherKey];
+        if (!intervals || intervals.length === 0) return; // 두 노선이 같은 도로로 겹치지 않음(옆길·교차로 스침)
+        const anchorsB = overlapData?.anchors?.[otherKey];
+        const dB = legFracToPolylineDistance(otherStops, bus.legFrac, anchorsB);
+        if (dB === null) return;
+        let hit: OncomingOverlapInterval | null = null;
+        for (const interval of intervals) {
+          if (dB >= interval[0] && dB <= interval[1]) {
+            hit = interval;
+            break;
+          }
+        }
+        if (!hit) return; // 상대 차량이 두 노선의 겹침 구간 밖(평행 도로 등) → 제외
+        const aThem = overlapAlongMyPolyline(hit, dB);
+        if (aThem === null) return;
+        aheadM = aThem - mySnap.distanceM;
+        if (!(aheadM > 0)) return; // 내 진행 방향 기준 앞쪽(아직 스쳐 지나가지 않은 쪽)
+        point = pointAtPolylineDistance(line, aThem);
+        if (!point) return;
+        distanceM = haversineMeters(position, point);
+        if (!(distanceM > minMeters && distanceM <= maxMeters)) return;
+      } else {
+        // 폴백(겹침 데이터 미로드·실패): 기존 방식 — 내 앞쪽 1km 이내 + 방향 벡터(dot < 0.2)
+        if (!sameRoute) {
+          // 다른 노선: 내 진행 방향과 마주 오는 차량만 (같은 방향으로 나란히 가는 차량 제외)
+          if (!myHeading) return;
+          const otherHeading = headingAlongStops(otherStops, bus.legFrac);
+          if (!otherHeading) return;
+          const dot = myHeading[0] * otherHeading[0] + myHeading[1] * otherHeading[1];
+          if (!(dot < ONCOMING_CROSS_MAX_DOT)) return;
+        }
+        point = pointAlongStops(otherStops, bus.legFrac);
+        if (!point) return;
+        distanceM = haversineMeters(position, point);
+        if (!(distanceM > minMeters && distanceM <= maxMeters)) return;
+        // 내 진행 방향 기준 앞쪽(아직 스쳐 지나가지 않은 쪽)에 있어야 한다
+        const theirSnap = snapToPolyline(line, point);
+        if (!theirSnap) return;
+        aheadM = theirSnap.distanceM - mySnap.distanceM;
+        if (!(aheadM > 0)) return;
       }
-      const point = pointAlongStops(otherStops, bus.legFrac);
-      if (!point) return;
-      const distanceM = haversineMeters(position, point);
-      if (!(distanceM > minMeters && distanceM <= maxMeters)) return;
-      // 내 진행 방향 기준 앞쪽(아직 스쳐 지나가지 않은 쪽)에 있어야 한다
-      const theirSnap = snapToPolyline(line, point);
-      if (!theirSnap) return;
-      const aheadM = theirSnap.distanceM - mySnap.distanceM;
-      if (!(aheadM > 0)) return;
+
       if (!best || distanceM < best.distanceM) {
         best = {
           car: formatCarNo(bus.car),

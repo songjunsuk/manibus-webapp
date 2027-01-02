@@ -36,7 +36,8 @@
     "test:forecast": "node scripts/test-dispatch-forecast.mjs",
     "test:roster": "node scripts/test-roster-management.mjs",
     "test:weather": "node scripts/test-weather.mjs",
-    "test:admin-push": "node scripts/test-admin-request-push.mjs"
+    "test:admin-push": "node scripts/test-admin-request-push.mjs",
+    "test:complaint-lookup": "node scripts/test-complaint-lookup.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.47.10",

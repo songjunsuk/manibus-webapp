@@ -78,6 +78,7 @@ import {
   oncomingChipText,
   saveOncomingEnabled,
   type OncomingBus,
+  type OncomingOverlapData,
   type OncomingRouteGroup,
 } from '../../lib/oncoming';
 import { formatStopWithLane, getStopLane, stopLaneClass } from '../../data/stopLanes';
@@ -443,6 +444,25 @@ export function RoutePage() {
     };
   }, [data.routeNumber]);
 
+  // 교행 안내용 빨간 경로선 겹침 구간 데이터(4개 노선 8개 경로 사전 계산 JSON) — 한 번만 불러 둔다.
+  // 아직 로드되지 않았거나 실패하면 null → findOncomingBus 가 기존 방식으로 폴백한다.
+  const [oncomingOverlaps, setOncomingOverlaps] = useState<OncomingOverlapData | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const base = import.meta.env.BASE_URL || '/';
+    fetch(`${base}routes-nav/oncoming-overlaps.json`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: OncomingOverlapData | null) => {
+        if (!cancelled && json && json.pairs && typeof json.pairs === 'object') {
+          setOncomingOverlaps(json);
+        }
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // 노선·방향이 바뀌면 해당 경로의 회전 안내·단속카메라 JSON을 불러온다.
   useEffect(() => {
     let cancelled = false;
@@ -759,6 +779,7 @@ export function RoutePage() {
       direction,
       position: progress.position,
       routes: oncomingRouteGroups,
+      overlaps: oncomingOverlaps,
       myPolyline: navRoute?.polyline ?? null,
       myName: profile?.name ?? '',
       myCar,
@@ -770,6 +791,7 @@ export function RoutePage() {
     route,
     direction,
     oncomingRouteGroups,
+    oncomingOverlaps,
     navRoute,
     profile?.name,
     myCar,

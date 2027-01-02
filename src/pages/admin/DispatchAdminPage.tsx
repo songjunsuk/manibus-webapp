@@ -6,6 +6,7 @@ import { RosterAdminCard } from '../../components/RosterAdminCard';
 import { RosterChangeSheet } from '../../components/RosterChangeSheet';
 import { ShowMoreButton, useShowMore } from '../../components/ShowMore';
 import { DirectSwapCard } from './MaintenancePage';
+import { ComplaintLookupCard } from './ComplaintLookupCard';
 import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } from '../../lib/date';
 import { searchDispatchHistory } from '../../lib/dispatchSearch';
@@ -61,14 +62,15 @@ interface ParsePreview {
 }
 
 /**
- * 관리자 · 배차 탭 (하단 탭과 별개로 안에서 3칸 서브탭: 전 노선 배차 | 배차 수정 | 편성 관리)
+ * 관리자 · 배차 탭 (하단 탭과 별개로 안에서 4칸 서브탭: 전 노선 배차 | 배차 수정 | 편성 관리 | 민원 조회)
  * - 전 노선 배차: 전 노선 배차 현황(시작일~종료일 기간 + 통합 검색)
  *   · 하루만 선택(시작일 = 종료일): 노선별 1장 카드 안에 오전 | 오후를 나란히
  *   · 여러 날 기간(시작일 < 종료일): 기간 안의 기록을 날짜별 목록으로
  * - 배차 수정: 수정 배차표 이미지 업로드·목록 + 직접 대차 등록(DirectSwapCard)
  * - 편성 관리: 기사별 편성 관리(RosterAdminCard · 변동 감지 · + 기사 추가)
+ * - 민원 조회: 무정차 민원 정류장·시각으로 유력 기사·차량 찾기(ComplaintLookupCard · sw v56)
  */
-type AdminDispatchSub = 'dispatch' | 'edit' | 'roster';
+type AdminDispatchSub = 'dispatch' | 'edit' | 'roster' | 'complaint';
 const ADMIN_DISPATCH_SUB_KEY = 'manibus.admin.dispatchsub';
 
 export function DispatchAdminPage() {
@@ -76,7 +78,7 @@ export function DispatchAdminPage() {
   const [sub, setSub] = useState<AdminDispatchSub>(() => {
     try {
       const saved = sessionStorage.getItem(ADMIN_DISPATCH_SUB_KEY);
-      return saved === 'edit' || saved === 'roster' ? saved : 'dispatch';
+      return saved === 'edit' || saved === 'roster' || saved === 'complaint' ? saved : 'dispatch';
     } catch {
       return 'dispatch';
     }
@@ -407,7 +409,7 @@ export function DispatchAdminPage() {
 
   return (
     <>
-      <div className="chip-row sub-tabs" role="group" aria-label="배차 구분">
+      <div className="chip-row sub-tabs cols-4" role="group" aria-label="배차 구분">
         <button
           type="button"
           className={`chip${sub === 'dispatch' ? ' active' : ''}`}
@@ -431,6 +433,14 @@ export function DispatchAdminPage() {
           onClick={() => changeSub('roster')}
         >
           편성 관리
+        </button>
+        <button
+          type="button"
+          className={`chip${sub === 'complaint' ? ' active' : ''}`}
+          aria-pressed={sub === 'complaint'}
+          onClick={() => changeSub('complaint')}
+        >
+          민원 조회
         </button>
       </div>
 
@@ -832,6 +842,8 @@ export function DispatchAdminPage() {
         onChanges={(date, items) => setRosterChanges({ date, items })}
       />
       )}
+
+      {sub === 'complaint' && <ComplaintLookupCard />}
 
       {rosterChanges && (
         <RosterChangeSheet
