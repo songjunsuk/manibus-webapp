@@ -50,7 +50,7 @@ function compareYm(aYear: number, aMonth: number, bYear: number, bMonth: number)
  * - 3근 1휴(4일 주기) 정기휴무 자동 표시
  * - 본인 휴무·연차 신청(대기) · 승인 결과 즉시 반영 (반려·취소는 표시 안 함)
  * - 배차표에 확정된 본인 휴무 표시
- * - 9500번 고정 기사: 배차표가 아직 없는 날짜는 예상 근무·순번·휴무 표시 (점선 배지 · 확정 배차표가 있으면 확정 우선)
+ * - 예상 대상 고정 기사(9500·1000·1500·1400번): 배차표가 아직 없는 날짜는 예상 근무·순번·휴무 표시 (점선 배지 · 확정 배차표가 있으면 확정 우선)
  * - 기준 휴무일 설정(localStorage: manibus.offcycle.<기사명>) · 해제
  */
 export function MyOffCalendarCard() {
@@ -155,8 +155,8 @@ export function MyOffCalendarCard() {
     const ds = `${year}-${pad2(month)}-${pad2(day)}`;
     const dow = (firstDow + day - 1) % 7;
     const info = getOffDayInfo(ds, dayOptions);
-    // 확정 배차표가 없는 날짜의 9500번 예상 배차 (있으면 정기휴무 표시 대신 예상 배지를 쓴다)
-    const forecast = getActiveForecast(driverName, ds, dates, today);
+    // 확정 배차표가 없는 날짜의 본인 노선 예상 배차 (있으면 정기휴무 표시 대신 예상 배지를 쓴다)
+    const forecast = getActiveForecast(driverName, ds, dates, today, profile.route);
     const lines = offDayDetailLines(forecast ? { ...info, regular: false } : info);
     const detailTexts = forecast ? [...lines, formatForecastDetail(forecast)] : lines;
     const holiday = getHoliday(ds);
@@ -260,7 +260,7 @@ export function MyOffCalendarCard() {
   );
   if (selected) {
     const selInfo: OffDayInfo = getOffDayInfo(selected, dayOptions);
-    const selForecast = getActiveForecast(driverName, selected, dates, today);
+    const selForecast = getActiveForecast(driverName, selected, dates, today, profile.route);
     const lines = offDayDetailLines(selForecast ? { ...selInfo, regular: false } : selInfo);
     const selHoliday = getHoliday(selected);
     const detailParts = [
