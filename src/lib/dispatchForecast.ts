@@ -36,9 +36,15 @@ import type { RosterOverrideMap, RosterStatus } from './rosterOverrides';
  * 5) 노선별 명단
  *    · 9500번: 고정 기사 26명 (13대 × 2)
  *    · 1000번: 고정 기사 28명 (14대 × 2)
- *    · 1500번: 고정 기사 29명 (15대 × 2 − 박세영: 12/17까지 근무 후 배차표에서 빠짐 → null)
- *    · 1400번: 2026-11-17~2027-01-04 49일 재검증에서 8일 사이클 적합도 ≥85%인 현역 고정 기사 19명만 포함
- *      (나머지 11명은 대차·편성 변동으로 fit <85% → 추측하지 않고 null)
+ *    · 1500번: 예상 계산 29명 (4599 이창원 1명 차 — 박세영은 `ROSTER_ONLY_FIXED_DRIVERS`)
+ *    · 1400번: 예상 계산 19명 (2026-11-17~2027-01-04 49일 재검증에서 8일 사이클 적합도 ≥85%)
+ *      (대차·편성 변동으로 fit <85%인 11명은 `ROSTER_ONLY_FIXED_DRIVERS`)
+ *
+ * 5-1) 고정 편성 명부 114명 (v48 · 2027-01-02)
+ *    · 2027-01-01~04 밴드 승무지시서 `성명`/`고정 근무자 휴무` 흰색 칸 = 고정 기사(114명: 1000 28 · 1400 30 · 1500 30 · 9500 26)
+ *    · `성명`/`SP 근무자 휴무` 연초록 칸 = SP 기사(36명) → SP 는 profiles 150명 − 고정 114명으로 정확히 떨어진다.
+ *    · 예상 계산 가능 102명(`FIXED_*_DRIVERS`) + 명부 전용 12명(`ROSTER_ONLY_FIXED_DRIVERS`: 1400번 11명 + 1500번 박세영)
+ *      → 명부 전용 12명은 편성 관리의 노선·고정 상태·차량·휴무조·첫 근무에만 쓰고 예상 근무는 null(추측하지 않음).
  *
  * 6) 관리자 기사별 편성 오버라이드 (v44 · `RosterOverrideMap`, 선택 인자)
  *    · 오버라이드가 없으면(0행) 위 기본 편성과 100% 동일하게 동작한다.
@@ -247,8 +253,9 @@ export const FIXED_1000_DRIVERS: Record<string, FixedForecastDriver> = {
 };
 
 /**
- * 1500번 현역 고정 기사 29명 (15대 × 2 − 박세영).
- * 박세영은 2026-12-17 이후 배차표에 없어 제외했다(비고정 기사와 같이 null).
+ * 1500번 예상 계산 대상 고정 기사 29명 (15대 × 2 − 박세영).
+ * 박세영은 2026-12-17 이후 배차표에 없어 예상 계산에서 빼 두었다(예상 null — 장기 휴무).
+ * 1월 고정승무원 명부(4599호 · 조2 · 첫 근무 오전)에는 `ROSTER_ONLY_FIXED_DRIVERS` 로 넣어 편성 관리에는 고정으로 보인다. (v48)
  * 이종운(11/30경~)·이지윤(11/21~)은 합류 이후 최근 4주 실측(적합도 92.9%·96.4%) 기준 위상이다.
  */
 export const FIXED_1500_DRIVERS: Record<string, FixedForecastDriver> = {
@@ -288,9 +295,10 @@ export const FIXED_1500_DRIVERS: Record<string, FixedForecastDriver> = {
 };
 
 /**
- * 1400번 현역 고정 기사 19명 — 2026-11-17~2027-01-04 (49일) 재검증에서
+ * 1400번 예상 계산 대상 고정 기사 19명 — 2026-11-17~2027-01-04 (49일) 재검증에서
  * 3근 1휴 4일 주기 + 8일 오전/오후 위상 적합도 ≥85% 이고 1/1~1/4 실제 배차와 맞는 기사만.
- * 제외 11명(fit <85% · 대차/편성 변동): 이용석·손혜연·김병두·최민혁·이우관·이건희·박수성·유송현·조용길·강부근·이준표.
+ * 제외 11명(fit <85% · 대차/편성 변동): 이용석·손혜연·김병두·최민혁·이우관·이건희·박수성·유송현·조용길·강부근·이준표
+ * → 이 11명도 1/1~1/4 배차표 흰색 칸(고정)과 1월 고정승무원 명부로 고정 기사가 확인되어 `ROSTER_ONLY_FIXED_DRIVERS` 에 넣었다(편성 관리에는 1400번 고정으로 표시 · 예상은 null 유지). (v48)
  */
 export const FIXED_1400_DRIVERS: Record<string, FixedForecastDriver> = {
   // 조 0 — 4561(조한규·우근제) · 4740(홍순헌) · 4759(김영석) · 4732(제외)
@@ -316,6 +324,39 @@ export const FIXED_1400_DRIVERS: Record<string, FixedForecastDriver> = {
   이시행: { car: '4742', group: 3, firstShift: '오후' },
   최석호: { car: '4742', group: 3, firstShift: '오전' },
   김수원: { car: '4744', group: 3, firstShift: '오전' },
+};
+
+/** 고정 편성 명부 전용 기사 — 노선 정보 포함 */
+export interface RosterOnlyFixedDriver extends FixedForecastDriver {
+  route: ForecastRoute;
+}
+
+/**
+ * 고정 편성 명부 전용 12명 (2027-01-02 · sw v48)
+ * — 2027-01-01~04 밴드 승무지시서 `성명` 흰색 칸과 `고정 근무자 휴무` 흰색 칸, `27년 01월 고정승무원 근무예정` 공지로
+ *   고정 기사가 확인된 분들. 차량·휴무조·첫 근무는 1/1~1/4 실제 배차(오전/오후·차량)와 8일 주기로 100% 일치한다.
+ * - 다만 1400번 11명은 2026-11-17 링 재편·4732/4752 공용 대차로 49일 적합도가 85%에 못 미쳤고,
+ *   박세영은 장기 휴무로 배차표에 나오지 않아, 예상 근무(3근 1휴·순번)는 기존 기준대로 계산하지 않는다(null).
+ * - 편성 관리(기사별 편성 관리)의 노선·고정 상태·차량·휴무조·첫 근무 표시에만 쓴다.
+ */
+export const ROSTER_ONLY_FIXED_DRIVERS: Record<string, RosterOnlyFixedDriver> = {
+  // 1400번 — 조 0 · 4732(이우관·이건희) · 4740(유송현) · 4759(이준표)
+  이우관: { route: '1400번', car: '4732', group: 0, firstShift: '오후' },
+  이건희: { route: '1400번', car: '4732', group: 0, firstShift: '오전' },
+  유송현: { route: '1400번', car: '4740', group: 0, firstShift: '오전' },
+  이준표: { route: '1400번', car: '4759', group: 0, firstShift: '오후' },
+  // 1400번 — 조 1 · 1694(이용석) · 4738(박수성) · 4743(조용길)
+  이용석: { route: '1400번', car: '1694', group: 1, firstShift: '오전' },
+  박수성: { route: '1400번', car: '4738', group: 1, firstShift: '오전' },
+  조용길: { route: '1400번', car: '4743', group: 1, firstShift: '오후' },
+  // 1400번 — 조 2 · 4718(손혜연·김병두) · 4726(최민혁)
+  손혜연: { route: '1400번', car: '4718', group: 2, firstShift: '오전' },
+  김병두: { route: '1400번', car: '4718', group: 2, firstShift: '오후' },
+  최민혁: { route: '1400번', car: '4726', group: 2, firstShift: '오후' },
+  // 1400번 — 조 3 · 4744(강부근)
+  강부근: { route: '1400번', car: '4744', group: 3, firstShift: '오후' },
+  // 1500번 — 조 2 · 4599(박세영 · 장기 휴무)
+  박세영: { route: '1500번', car: '4599', group: 2, firstShift: '오전' },
 };
 
 interface ForecastRouteConfig {
@@ -540,26 +581,57 @@ export function resolveEffectiveRoster(
   };
 }
 
+/** 고정 편성 명부 1명 (예상 계산 가능 여부 포함) */
+export interface FixedRosterMember extends FixedForecastDriver {
+  name: string;
+  route: ForecastRoute;
+  /** true = 예상 근무 계산 대상(102명) · false = 편성 명부 전용(12명, 예상은 null) */
+  forecast: boolean;
+}
+
 /**
- * 기본 편성(4개 노선 102명) + 오버라이드를 합친 기사 명단 (관리자 편성 관리 화면용).
- * - 오버라이드가 없으면 기본 편성 그대로(102명).
+ * 4개 노선 고정 기사 전체 명부 114명 (예상 102 + 명부 전용 12) — 편성 관리 목록용.
+ * 2027-01-01~04 밴드 승무지시서 흰색 칸(고정) 기준과 100% 일치한다. (v48)
+ */
+export function listFixedRosterMembers(): FixedRosterMember[] {
+  const list: FixedRosterMember[] = [];
+  FORECAST_ROUTES.forEach((route) => {
+    const cfg = FORECAST_ROUTE_CONFIGS[route];
+    Object.entries(cfg.drivers).forEach(([name, fixed]) => {
+      list.push({ name, route, car: fixed.car, group: fixed.group, firstShift: fixed.firstShift, forecast: true });
+    });
+  });
+  Object.entries(ROSTER_ONLY_FIXED_DRIVERS).forEach(([name, member]) => {
+    list.push({
+      name,
+      route: member.route,
+      car: member.car,
+      group: member.group,
+      firstShift: member.firstShift,
+      forecast: false,
+    });
+  });
+  return list;
+}
+
+/**
+ * 고정 편성(4개 노선 114명 = 예상 102명 + 명부 전용 12명) + 오버라이드를 합친 기사 명단 (관리자 편성 관리 화면용).
+ * - 오버라이드가 없으면 고정 명부 그대로(114명: 1000 28 · 1400 30 · 1500 30 · 9500 26).
+ * - 예상 계산은 기존대로 예상 대상 102명 + 오버라이드만 한다(명부 전용 12명은 `resolveEffectiveRoster` 가 null).
  * - 예비·퇴사도 목록에 남고 상태로 구분한다(퇴사해도 과거 데이터는 보존).
  */
 export function listEffectiveRoster(overrides?: RosterOverrideMap): EffectiveRosterEntry[] {
   const byName = new Map<string, EffectiveRosterEntry>();
-  FORECAST_ROUTES.forEach((route) => {
-    const cfg = FORECAST_ROUTE_CONFIGS[route];
-    Object.entries(cfg.drivers).forEach(([name, fixed]) => {
-      byName.set(name, {
-        name,
-        status: '고정',
-        route,
-        car: fixed.car,
-        group: fixed.group,
-        firstShift: fixed.firstShift,
-        overridden: false,
-        isNew: false,
-      });
+  listFixedRosterMembers().forEach((member) => {
+    byName.set(member.name, {
+      name: member.name,
+      status: '고정',
+      route: member.route,
+      car: member.car,
+      group: member.group,
+      firstShift: member.firstShift,
+      overridden: false,
+      isNew: false,
     });
   });
   if (overrides) {

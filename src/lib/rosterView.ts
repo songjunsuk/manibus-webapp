@@ -1,9 +1,11 @@
 /**
- * 관리자 `기사별 편성 관리` 목록 보기 — 순수 모듈 (2027-01-02 · sw v47)
+ * 관리자 `기사별 편성 관리` 목록 보기 — 순수 모듈 (2027-01-02 · sw v47 → v48)
  *
  * - 노선 필터 칩: 1000 | 1400 | 1500 | 9500 | SP (`전체` 없음 · 기본 1000 · SP 맨 끝)
- * - SP 칩: 고정 편성이 아닌 예비·SP 기사 전원 (profiles 기준 · 이름 중복 없음 · 퇴사 제외)
- *   · 노선에 묶이지 않은 퇴사자는 SP 칩에서 퇴사 표시로 확인·복원할 수 있게 남긴다.
+ * - 고정 명부 = 4개 노선 114명 (v48 · 2027-01-01~04 밴드 승무지시서 흰색 칸 = 고정)
+ *   1000 28 · 1400 30 · 1500 30 · 9500 26 (2명 × 차량수와 일치)
+ * - SP 칩: 고정 명부 114명에 없는 profiles 기사 = 진짜 SP(연초록 칸) 36명만 나온다.
+ *   (이름 중복 없음 · 퇴사 제외 · 노선에 묶이지 않은 퇴사자는 SP 칩에서 퇴사 표시로 확인·복원 가능)
  * - 정렬: 휴무조 조0 → 조1 → 조2 → 조3 → 휴무조 없음, 그 안에서 차량번호 오름차순 →
  *   오전 먼저(오후 다음) → 이름 가나다순.
  */
@@ -14,7 +16,8 @@ export const ROSTER_SP_FILTER = 'SP';
 export const ROSTER_FILTERS: readonly string[] = [...ROSTER_ROUTES, ROSTER_SP_FILTER];
 export const DEFAULT_ROSTER_FILTER = ROSTER_ROUTES[0];
 
-/** 프로필(기사) 이름들을 편성 목록에 합친다. 이미 편성에 있는 이름은 그대로 둔다(중복 없음). */
+/** 프로필(기사) 이름들을 편성 목록에 합친다. 이미 고정 명부·편성에 있는 이름은 그대로 둔다(중복 없음).
+ *  고정 명부(114명)에 없는 profiles 기사 = SP(예비) 풀 36명. */
 export function buildRosterView(
   roster: readonly EffectiveRosterEntry[],
   profileNames: readonly string[],

@@ -76,6 +76,8 @@ const {
   detectRosterChanges,
   resolveEffectiveRoster,
   listEffectiveRoster,
+  listFixedRosterMembers,
+  ROSTER_ONLY_FIXED_DRIVERS,
   getDispatchForecast,
   getActiveForecast,
   forecastRouteForDriver,
@@ -157,7 +159,7 @@ check('1-10 노선 오버라이드(9500→1000): 오버라이드 노선이 우�
 const oddCar = getDispatchForecast('김철', '2027-01-05', undefined, ovMap([{ driverName: '김철', status: '고정', route: '9500번', car: '9999', groupIdx: 2, firstShift: '오후' }]));
 check('1-11 기본 순환링에 없는 차량으로 바뀌어도 null 아님(마지막 순번 뒤에 붙임)', oddCar && oddCar.off === false && oddCar.car === '9999' && oddCar.order === 14, oddCar ? `${oddCar.order}` : 'null');
 const listBase = listEffectiveRoster();
-check('1-12 기본 편성 목록 = 4개 노선 102명 전부 고정 · 오버라이드 없음 표시 (노선 순 1000번 먼저)', listBase.length === 102 && listBase.every((e) => e.status === '고정' && e.overridden === false && e.isNew === false) && listBase[0].route === '1000번', `len=${listBase.length}`);
+check('1-12 고정 편성 목록 = 4개 노선 114명(예상 102 + 명부 전용 12) 전부 고정 · 오버라이드 없음 표시 (노선 순 1000번 먼저 · 1000 28·1400 30·1500 30·9500 26)', listBase.length === 114 && listBase.every((e) => e.status === '고정' && e.overridden === false && e.isNew === false) && listBase[0].route === '1000번' && ['1000번', '1400번', '1500번', '9500번'].map((r) => listBase.filter((e) => e.route === r).length).join('/') === '28/30/30/26', `len=${listBase.length}`);
 const combined = ovMap([
   { driverName: '김철', status: '고정', route: '9500번', car: '4574', groupIdx: 2, firstShift: '오후' },
   { driverName: '강신규', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' },
@@ -166,7 +168,7 @@ const combined = ovMap([
 ]);
 const listOv = listEffectiveRoster(combined);
 const byName = Object.fromEntries(listOv.map((e) => [e.name, e]));
-check('1-13 listEffectiveRoster: 오버라이드 반영 + 새 이름 추가(102→103명) · 퇴사·예비도 목록에 남음', listOv.length === 103 && byName['김철'].car === '4574' && byName['김철'].overridden === true && byName['강신규'].isNew === true && byName['강신규'].route === '1000번' && byName['박국관'].status === '예비' && byName['송준석'].status === '퇴사' && byName['송준석'].overridden === true, `len=${listOv.length}`);
+check('1-13 listEffectiveRoster: 오버라이드 반영 + 새 이름 추가(114→115명) · 퇴사·예비도 목록에 남음', listOv.length === 115 && byName['김철'].car === '4574' && byName['김철'].overridden === true && byName['강신규'].isNew === true && byName['강신규'].route === '1000번' && byName['박국관'].status === '예비' && byName['송준석'].status === '퇴사' && byName['송준석'].overridden === true, `len=${listOv.length}`);
 check('1-14 resolveEffectiveRoster: 퇴사·예비는 null, 고정은 유효 편성 반환', resolveEffectiveRoster('송준석', undefined, combined) === null && resolveEffectiveRoster('박국관', undefined, combined) === null && resolveEffectiveRoster('김철', undefined, combined)?.car === '4574' && resolveEffectiveRoster('강신규', '1000번', combined)?.group === 2);
 check('1-15 getActiveForecast 오버라이드: 새 이름은 미래 날짜 예상 표시, 퇴사는 null', getActiveForecast('강신규', '2027-01-05', seed.dates, '2027-01-02', '1000번', combined) !== null && getActiveForecast('송준석', '2027-01-05', seed.dates, '2027-01-02', '9500번', combined) === null);
 check('1-16 detail 문구는 그대로 (예상 · 오후 5번 (평일 확정))', formatForecastDetail(baseSong) === '예상 · 오후 5번 (평일 확정)');
@@ -447,7 +449,7 @@ const tabChangeBlocks = [driverAppSrc, adminAppSrc].map((s) => s.match(/const ch
 check('8-25 기사·관리자 하단 탭 전환(같은 탭 재탭 포함) 시 scrollAppToTop 호출', tabChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.indexOf('setTab(id);') < b.indexOf('scrollAppToTop();')) && driverAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';") && adminAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';"), tabChangeBlocks.map((b) => b.length).join(','));
 const subChangeBlocks = [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].map((s) => s.match(/const changeSub = \(next: [^)]*\) => \{[\s\S]{0,260}?\};/)?.[0] ?? '');
 check('8-26 서브탭 4곳(신청 3칸·관리자 배차 3칸·정비 2칸·공지 2칸) 전환 시 scrollAppToTop 호출', subChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.includes('sessionStorage.setItem(')) && [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].every((s) => s.includes("from '../../lib/scrollTop'")), subChangeBlocks.map((b) => b.length).join(','));
-check('8-6 sw.js 캐시 manibus-shell-v47', swSrc.includes("const CACHE_NAME = 'manibus-shell-v47'"));
+check('8-6 sw.js 캐시 manibus-shell-v48', swSrc.includes("const CACHE_NAME = 'manibus-shell-v48'"));
 // ── 8d. 하단 탭 전환 시 상단 서브탭도 첫 칸으로 (sw v47) · 상단 서브탭 컬러 진하게 ──
 const approvalsSrc = readFileSync(path.join(root, 'src/pages/admin/ApprovalsPage.tsx'), 'utf8');
 const subTabResetSrc = readFileSync(path.join(root, 'src/lib/subTabReset.ts'), 'utf8');
@@ -516,7 +518,79 @@ const seedStoreSrc = readFileSync(path.join(root, 'src/data/seedStore.ts'), 'utf
 const allDispatchSrc = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
 check('8-44 공용 노선 순서 전면 통일 = 1000 → 1400 → 1500 → 9500 (ROUTE_NAMES · ROUTE_DISPLAY_ORDER · DAY_ROUTES · FORECAST_ROUTES · 시드 routeOrder · seedStore fallback · 전체 배차 칩)', JSON.stringify(ROUTE_NAMES) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && JSON.stringify(ROUTE_DISPLAY_ORDER) === JSON.stringify(ROUTE_NAMES) && dispatchDaySrc.includes("export const DAY_ROUTES = ['1000번', '1400번', '1500번', '9500번'] as const;") && forecastSrc.includes("export const FORECAST_ROUTES: readonly ForecastRoute[] = ['1000번', '1400번', '1500번', '9500번'];") && JSON.stringify(SEED_DISPATCH.routeOrder) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && seedStoreSrc.includes("['1000번', '1400번', '1500번', '9500번']") && !allDispatchSrc.includes('driverRouteOrder') && allDispatchSrc.includes('{routeOrder.map((name) => (') && allDispatchSrc.includes('routeOrder={routeOrder}'));
 check('8-45 전체 노선 배차표 제목 뒤 괄호 날짜 문구 제거 (기사 전체 배차 · 관리자 전 노선 배차 현황)', allDispatchSrc.includes('<h2>전체 노선 배차표</h2>') && !allDispatchSrc.includes('전체 노선 배차표{') && adminSrc.includes('<h2>전 노선 배차 현황</h2>'));
+// ── 8f. 고정↔SP 정확 분류 (2027-01-01~04 밴드 승무지시서 셀 배경색 RGB 판독 · sw v48) ──
+// 흰색 칸 = 고정 114명(1000 28 · 1400 30 · 1500 30 · 9500 26) / 연초록 칸 = SP 36명 / profiles 기사 150명 = 114 + 36 (겹침 0)
+const VERIFIED_FIXED_114 = ['강대철', '강부근', '강신천', '고지한', '고해창', '구재훈', '권오화', '권현태', '김교일', '김기원', '김남수', '김대행', '김대환', '김덕권', '김병두', '김석봉', '김석주', '김성화', '김수원', '김승범', '김영기', '김영석', '김우섭', '김재우', '김준영', '김지현', '김철', '김필균', '김현태', '김형수', '김희화', '나경채', '문건우', '문명열', '박국관', '박기현', '박세영', '박수성', '박은영', '박준혁', '박철성', '박철희', '박희철', '박희형', '배정민', '백승련', '석성근', '손혜연', '송준석', '신대환', '신원호', '신윤환', '심서준', '오경화', '오현준', '옥현우', '우근제', '우기종', '유선태', '유송현', '유영옥', '유정호', '유희도', '윤경상', '윤병우', '이건희', '이광헌', '이광희', '이상호', '이성은', '이세훈', '이수용', '이시행', '이영인', '이용석', '이우관', '이정제', '이종운', '이준표', '이지윤', '이창근', '이창수', '이창원', '이현우', '이후기', '이흥희', '임병수', '임성호', '전진호', '정기만', '정상오', '정선우', '정연수', '정영석', '정진승', '정진용', '조병배', '조용길', '조큰빛', '조한규', '차익민', '최남규', '최명배', '최민혁', '최석호', '최영현', '최요셉', '최재의', '최준영', '추교안', '한상천', '한승연', '한영익', '홍순헌'];
+const VERIFIED_SP_36 = ['강신원', '고효식', '구태준', '김기세', '김병훈', '김봉석', '김성태', '김운', '김제학', '김종식', '김태훈', '김현', '김효철', '박동환', '박영하', '박태민', '배주영', '신범준', '신채완', '이남희', '이세주', '이수동', '이영호', '이일석', '이철범', '임경환', '정원영', '정재현', '조현수', '주득균', '주정호', '최현호', '추성호', '한수홍', '한흥석', '허원'];
+const VERIFIED_PROFILES_150 = ['강대철', '강부근', '강신원', '강신천', '고지한', '고해창', '고효식', '구재훈', '구태준', '권오화', '권현태', '김교일', '김기세', '김기원', '김남수', '김대행', '김대환', '김덕권', '김병두', '김병훈', '김봉석', '김석봉', '김석주', '김성태', '김성화', '김수원', '김승범', '김영기', '김영석', '김우섭', '김운', '김재우', '김제학', '김종식', '김준영', '김지현', '김철', '김태훈', '김필균', '김현', '김현태', '김형수', '김효철', '김희화', '나경채', '문건우', '문명열', '박국관', '박기현', '박동환', '박세영', '박수성', '박영하', '박은영', '박준혁', '박철성', '박철희', '박태민', '박희철', '박희형', '배정민', '배주영', '백승련', '석성근', '손혜연', '송준석', '신대환', '신범준', '신원호', '신윤환', '신채완', '심서준', '오경화', '오현준', '옥현우', '우근제', '우기종', '유선태', '유송현', '유영옥', '유정호', '유희도', '윤경상', '윤병우', '이건희', '이광헌', '이광희', '이남희', '이상호', '이성은', '이세주', '이세훈', '이수동', '이수용', '이시행', '이영인', '이영호', '이용석', '이우관', '이일석', '이정제', '이종운', '이준표', '이지윤', '이창근', '이창수', '이창원', '이철범', '이현우', '이후기', '이흥희', '임경환', '임병수', '임성호', '전진호', '정기만', '정상오', '정선우', '정연수', '정영석', '정원영', '정재현', '정진승', '정진용', '조병배', '조용길', '조큰빛', '조한규', '조현수', '주득균', '주정호', '차익민', '최남규', '최명배', '최민혁', '최석호', '최영현', '최요셉', '최재의', '최준영', '최현호', '추교안', '추성호', '한상천', '한수홍', '한승연', '한영익', '한흥석', '허원', '홍순헌'];
+const realRoster = listEffectiveRoster();
+const realMembers = listFixedRosterMembers();
+const realByName = Object.fromEntries(realRoster.map((e) => [e.name, e]));
+check(
+  '8-46 고정 명부 114명 = 승무지시서 흰색 칸(고정) 114명과 정확히 일치 · 1000 28 / 1400 30 / 1500 30 / 9500 26',
+  realRoster.length === 114 && JSON.stringify(realRoster.map((e) => e.name).sort()) === JSON.stringify([...VERIFIED_FIXED_114].sort()) &&
+    ['1000번', '1400번', '1500번', '9500번'].map((r) => realRoster.filter((e) => e.route === r).length).join('/') === '28/30/30/26' &&
+    realRoster.every((e) => e.status === '고정'),
+  `len=${realRoster.length} routes=${['1000번', '1400번', '1500번', '9500번'].map((r) => realRoster.filter((e) => e.route === r).length).join('/')}`,
+);
+check(
+  '8-47 listFixedRosterMembers: 예상 계산 대상 102명(forecast true) + 명부 전용 12명(forecast false) 분리',
+  realMembers.length === 114 && realMembers.filter((m) => m.forecast).length === 102 && realMembers.filter((m) => !m.forecast).length === 12 &&
+    realMembers.filter((m) => !m.forecast).every((m) => m.route === '1400번' || m.name === '박세영') &&
+    Object.keys(ROSTER_ONLY_FIXED_DRIVERS).length === 12,
+  `forecast=${realMembers.filter((m) => m.forecast).length} only=${realMembers.filter((m) => !m.forecast).length}`,
+);
+const only12 = {
+  이용석: ['1400번', '1694', 1, '오전'],
+  손혜연: ['1400번', '4718', 2, '오전'],
+  김병두: ['1400번', '4718', 2, '오후'],
+  최민혁: ['1400번', '4726', 2, '오후'],
+  이우관: ['1400번', '4732', 0, '오후'],
+  이건희: ['1400번', '4732', 0, '오전'],
+  박수성: ['1400번', '4738', 1, '오전'],
+  유송현: ['1400번', '4740', 0, '오전'],
+  조용길: ['1400번', '4743', 1, '오후'],
+  강부근: ['1400번', '4744', 3, '오후'],
+  이준표: ['1400번', '4759', 0, '오후'],
+  박세영: ['1500번', '4599', 2, '오전'],
+};
+check(
+  '8-48 명부 전용 12명(1400번 11명 + 1500번 박세영): 노선·차량·휴무조·첫 근무 = 1/1~1/4 배차 + 1월 고정승무원 명부와 일치',
+  Object.entries(only12).every(([name, [route, car, group, firstShift]]) => {
+    const e = realByName[name];
+    const m = ROSTER_ONLY_FIXED_DRIVERS[name];
+    return e && e.route === route && e.car === car && e.group === group && e.firstShift === firstShift && e.status === '고정' && e.isNew === false && m && m.route === route && m.car === car && m.group === group && m.firstShift === firstShift;
+  }),
+  Object.entries(only12).filter(([name, [route, car, group, firstShift]]) => { const e = realByName[name]; return !e || e.route !== route || e.car !== car || e.group !== group || e.firstShift !== firstShift; }).map(([n]) => n).join(','),
+);
+const realView = (filter) => visibleRosterEntries(realRoster, VERIFIED_PROFILES_150, filter);
+const realSp = realView(ROSTER_SP_FILTER);
+check(
+  '8-49 실제 profiles 기사 150명으로 편성 관리 칩별 인원 = 1000 28 · 1400 30 · 1500 30 · 9500 26 · SP 36',
+  ['1000번', '1400번', '1500번', '9500번'].map((r) => realView(r).length).join('/') === '28/30/30/26' && realSp.length === 36 && 28 + 30 + 30 + 26 + 36 === 150,
+  `1000 ${realView('1000번').length} · 1400 ${realView('1400번').length} · 1500 ${realView('1500번').length} · 9500 ${realView('9500번').length} · SP ${realSp.length}`,
+);
+check(
+  '8-50 SP 36명 = 승무지시서 연초록 칸(SP) 36명과 정확히 일치 · 고정 114명과 겹침 0',
+  JSON.stringify(realSp.map((e) => e.name).sort()) === JSON.stringify([...VERIFIED_SP_36].sort()) &&
+    realSp.every((e) => e.status === '예비' && e.route === null) && realSp.filter((e) => realByName[e.name]).length === 0,
+  realSp.map((e) => e.name).filter((n) => !VERIFIED_SP_36.includes(n)).join(','),
+);
+check(
+  '8-51 고정 기사가 SP 탭에 없고(0명) SP 기사가 노선 탭에 없음(0명) · 이전에 SP로 샜던 1400번 11명·박세영은 제 노선 고정으로 표시',
+  ['1000번', '1400번', '1500번', '9500번'].every((r) => realView(r).every((e) => VERIFIED_FIXED_114.includes(e.name))) &&
+    realSp.every((e) => VERIFIED_SP_36.includes(e.name)) &&
+    Object.keys(only12).every((name) => !realSp.some((e) => e.name === name)) &&
+    realView('1400번').filter((e) => only12[e.name]).length === 11 && realView('1500번').some((e) => e.name === '박세영'),
+  `SP에 남은 고정=${realSp.filter((e) => VERIFIED_FIXED_114.includes(e.name)).length}`,
+);
+check(
+  '8-52 예상 캘린더 분리: 명부 전용 12명은 예상 null(노선 지정/미지정 모두) · 예상 대상 102명은 그대로 계산',
+  Object.keys(only12).every((name) => getDispatchForecast(name, '2027-01-05') === null && getDispatchForecast(name, '2027-01-05', only12[name][0]) === null && forecastRouteForDriver(name, only12[name][0]) === null && forecastRouteForDriver(name) === null) &&
+    getDispatchForecast('송준석', '2027-01-05') !== null && getDispatchForecast('추교안', '2027-01-05', '1400번') !== null && getDispatchForecast('이창수', '2027-01-05', '1000번') !== null && getDispatchForecast('박희철', '2027-01-05', '1500번') !== null,
+);
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+
 check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
 
 rmSync(tempDir, { recursive: true, force: true });

@@ -46,8 +46,9 @@ function draftOfEntry(entry: EffectiveRosterEntry): RosterEditDraft {
 }
 
 /**
- * 관리자 · 기사별 편성 관리 카드 (2027-01-02 · sw v44 · `배차` 탭 안)
- * - 기본 편성(4개 노선 102명) + 관리자 오버라이드를 한 목록으로 보여 준다.
+ * 관리자 · 기사별 편성 관리 카드 (2027-01-02 · sw v44 → v48 · `배차` 탭 안)
+ * - 고정 명부(4개 노선 114명 = 예상 102 + 명부 전용 12 · 승무지시서 흰색 칸 기준) + 관리자 오버라이드를 한 목록으로 보여 준다.
+ * - SP 칩은 고정 명부에 없는 profiles 기사 = 진짜 SP(연초록 칸) 36명만 보인다. (v48)
  * - 행을 누르면 편집 시트: 상태(고정/예비/퇴사) · 노선 · 고정 차번호 · 휴무조 · 첫 근무
  * - `변동 감지`: 선택한 날짜의 저장된 배차표와 현재 편성을 비교해 도미노 변동 후보를 띄운다.
  * - DB 원본 dispatches·정비·연차 기록은 건드리지 않는다(편성 오버라이드 표만 저장).
@@ -77,7 +78,7 @@ export function RosterAdminCard({
     [snapshot?.rosterOverrides],
   );
 
-  // SP 칩: profiles 기준 기사(role === 'driver') 명단을 합쳐 고정 편성에 없는 예비·SP 기사도 보여 준다
+  // SP 칩: profiles 기준 기사(role === 'driver') 150명 중 고정 명부 114명에 없는 36명만 SP(예비)로 보인다 (v48)
   useEffect(() => {
     let alive = true;
     store
