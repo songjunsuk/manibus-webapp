@@ -5,6 +5,8 @@ export type NotificationPermissionState = 'granted' | 'denied' | 'default' | 'un
 /** 배포 경로(예: GitHub Pages `/manibus-webapp/`)를 반영한 정적 자산 URL */
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const assetUrl = (path: string) => `${BASE_URL}${path.replace(/^\//, '')}`;
+/** 아이콘 캐시 무효화용 버전 쿼리 (sw.js CACHE_NAME v51과 동일) */
+const ICON_URL = assetUrl('icons/icon-192.png?v=51');
 
 /** 출발 시각 - leadMinutes 를 실제 Date 로 계산 (자정 넘김 포함) */
 export function computeAlarmTime(
@@ -80,8 +82,8 @@ export async function showLocalNotification(
       await reg.showNotification(title, {
         body,
         tag,
-        icon: assetUrl('icons/icon-192.png'),
-        badge: assetUrl('icons/icon-192.png'),
+        icon: ICON_URL,
+        badge: ICON_URL,
         data: { url: BASE_URL },
       });
       return true;
@@ -90,7 +92,7 @@ export async function showLocalNotification(
     }
   }
   try {
-    new Notification(title, { body, tag, icon: assetUrl('icons/icon-192.png') });
+    new Notification(title, { body, tag, icon: ICON_URL });
     return true;
   } catch {
     return false;

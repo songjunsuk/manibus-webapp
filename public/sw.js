@@ -18,17 +18,18 @@ const asset = (path) => `${BASE}${path}`;
 const ROOT_URL = BASE;
 const INDEX_URL = asset('index.html');
 
-const CACHE_NAME = 'manibus-shell-v50';
+const CACHE_NAME = 'manibus-shell-v51';
+const ICON_VER = '?v=51';
 const SHELL_ASSETS = [
   ROOT_URL,
   INDEX_URL,
   asset('manifest.webmanifest'),
-  asset('favicon.svg'),
-  asset('favicon-32.png'),
-  asset('icons/icon-192.png'),
-  asset('icons/icon-512.png'),
-  asset('icons/icon-maskable-512.png'),
-  asset('icons/apple-touch-icon.png'),
+  asset(`favicon.svg${ICON_VER}`),
+  asset(`favicon-32.png${ICON_VER}`),
+  asset(`icons/icon-192.png${ICON_VER}`),
+  asset(`icons/icon-512.png${ICON_VER}`),
+  asset(`icons/icon-maskable-512.png${ICON_VER}`),
+  asset(`icons/apple-touch-icon.png${ICON_VER}`),
 ];
 
 self.addEventListener('install', (event) => {
@@ -120,8 +121,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: asset('icons/icon-192.png'),
-      badge: asset('icons/icon-192.png'),
+      icon: asset(`icons/icon-192.png${ICON_VER}`),
+      badge: asset(`icons/icon-192.png${ICON_VER}`),
       tag: payload.tag || 'manibus-push',
       data: { url: resolveNotifyUrl(payload.url) },
     }),
@@ -153,8 +154,8 @@ self.addEventListener('message', (event) => {
     event.waitUntil(
       self.registration.showNotification(data.title || '마니버스', {
         body: data.body || '',
-        icon: asset('icons/icon-192.png'),
-        badge: asset('icons/icon-192.png'),
+        icon: asset(`icons/icon-192.png${ICON_VER}`),
+        badge: asset(`icons/icon-192.png${ICON_VER}`),
         tag: data.tag || 'manibus-local',
         data: { url: resolveNotifyUrl(data.url) },
       }),

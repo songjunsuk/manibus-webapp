@@ -560,8 +560,8 @@ const snapshotOf = (over = {}) => ({
       /html\[data-theme='dark'\]\s+\.weather-chip\s*\{[^}]*border-color:\s*rgb\(255 255 255 \/ 0\.18\);[^}]*color:\s*var\(--text\);/.test(cssSrc),
   );
   check(
-    '9-5 public/sw.js 캐시 manibus-shell-v50 · 이전 v49 잔존 없음',
-    swSrc.includes("const CACHE_NAME = 'manibus-shell-v50'") && !swSrc.includes('manibus-shell-v49'),
+    '9-5 public/sw.js 캐시 manibus-shell-v51 · 이전 v50 잔존 없음',
+    swSrc.includes("const CACHE_NAME = 'manibus-shell-v51'") && !swSrc.includes('manibus-shell-v50'),
   );
   check(
     '9-6 package.json test:weather 스크립트 등록',
