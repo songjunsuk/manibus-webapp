@@ -116,12 +116,14 @@ function ShiftBlock({
   detail,
   q,
   highlightName,
+  isSpareName,
 }: {
   route: string;
   shift: '오전' | '오후';
   detail: { tripLabels: string[]; rows: DispatchDetailRow[] };
   q: string;
   highlightName?: string;
+  isSpareName?: (name: string) => boolean;
 }) {
   const rows = detail.rows.filter((row) => rowMatches(row, shift, route, q));
   if (rows.length === 0) return null;
@@ -150,6 +152,7 @@ function ShiftBlock({
         </div>
         {rows.map((row) => {
           const isMe = Boolean(highlightName && row.driver === highlightName);
+          const isSpare = Boolean(isSpareName && isSpareName(row.driver));
           return (
             <div
               className={`dt-row${isMe ? ' is-me' : ''}`}
@@ -163,7 +166,7 @@ function ShiftBlock({
               <span className="dt-car" role="cell">
                 {formatCar(row.car)}
               </span>
-              <span className="dt-name" role="cell">
+              <span className={`dt-name${isSpare ? ' is-spare' : ''}`} role="cell">
                 {row.driver}
                 {isMe && <span className="me-badge">나</span>}
               </span>
@@ -182,11 +185,13 @@ function RouteBoard({
   rd,
   q,
   highlightName,
+  isSpareName,
   onOpenOfficial,
 }: {
   rd: DispatchRouteDay;
   q: string;
   highlightName?: string;
+  isSpareName?: (name: string) => boolean;
   onOpenOfficial?: () => void;
 }) {
   const am = rd.shifts['오전'];
@@ -241,8 +246,8 @@ function RouteBoard({
       )}
 
       <div className="rb-shifts">
-        {am && <ShiftBlock route={rd.route} shift="오전" detail={am} q={q} highlightName={highlightName} />}
-        {pm && <ShiftBlock route={rd.route} shift="오후" detail={pm} q={q} highlightName={highlightName} />}
+        {am && <ShiftBlock route={rd.route} shift="오전" detail={am} q={q} highlightName={highlightName} isSpareName={isSpareName} />}
+        {pm && <ShiftBlock route={rd.route} shift="오후" detail={pm} q={q} highlightName={highlightName} isSpareName={isSpareName} />}
       </div>
 
       <div className="rb-block">
@@ -285,6 +290,8 @@ export interface DispatchBoardProps {
   query: string;
   /** 로그인한 사용자 이름 — 일치하는 운행 행과 휴무자 칩을 진하게 강조합니다. */
   highlightName?: string;
+  /** SP(예비) 기사 판정 — true 인 기사의 이름 칸을 연초록으로 강조합니다 (2027-01-02 · sw v49) */
+  isSpareName?: (name: string) => boolean;
 }
 
 /**
@@ -293,7 +300,7 @@ export interface DispatchBoardProps {
  * - 각 카드 안: 오전 근무 · 오후 근무 · 고정 근무자 휴무
  * - 로그인 사용자 이름은 굵게·진한 색·연한 빨간 배경·좌측 빨간 강조선·`나` 배지로 표시
  */
-export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightName }: DispatchBoardProps) {
+export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightName, isSpareName }: DispatchBoardProps) {
   const [officialOpen, setOfficialOpen] = useState(false);
   const q = query.trim().toLowerCase();
   const routes = routeOrder
@@ -309,6 +316,7 @@ export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightNa
           rd={rd}
           q={q}
           highlightName={highlightName}
+          isSpareName={isSpareName}
           onOpenOfficial={() => setOfficialOpen(true)}
         />
       ))}
@@ -323,7 +331,7 @@ export function DispatchBoard({ day, routeOrder, routeFilter, query, highlightNa
             {day.spOffDuty.map((name) => {
               const isMe = Boolean(highlightName && name === highlightName);
               return (
-                <span className={`off-chip${isMe ? ' is-me' : ''}`} key={name}>
+                <span className={`off-chip is-spare${isMe ? ' is-me' : ''}`} key={name}>
                   {name}
                   {isMe && <span className="me-badge">나</span>}
                 </span>

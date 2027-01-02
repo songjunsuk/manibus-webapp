@@ -50,7 +50,7 @@ export const SEED_DISPATCH: DispatchData = {
    "spOffDuty": [
     "이철범",
     "이영호",
-    "정원영",
+    "정완용",
     "최현호"
    ],
    "routes": {
@@ -2883,7 +2883,7 @@ export const SEED_DISPATCH: DispatchData = {
     "김기세",
     "고효식",
     "이일석",
-    "정원영",
+    "정완용",
     "한수홍"
    ],
    "routes": {
@@ -5713,7 +5713,7 @@ export const SEED_DISPATCH: DispatchData = {
    },
    "spOffDuty": [
     "박동환",
-    "정원영"
+    "정완용"
    ],
    "routes": {
     "9500번": {
@@ -8551,7 +8551,7 @@ export const SEED_DISPATCH: DispatchData = {
     "김병훈",
     "김종식",
     "박태민",
-    "정원영",
+    "정완용",
     "이영호",
     "한흥석",
     "김성태",
@@ -10720,7 +10720,7 @@ export const SEED_DISPATCH: DispatchData = {
     "김병훈",
     "김종식",
     "박태민",
-    "정원영",
+    "정완용",
     "한수홍",
     "임경환",
     "김현"
@@ -12870,7 +12870,7 @@ export const SEED_DISPATCH: DispatchData = {
     "조현수",
     "이일석",
     "김종식",
-    "정원영",
+    "정완용",
     "최현호",
     "임경환"
    ],
@@ -15006,7 +15006,7 @@ export const SEED_DISPATCH: DispatchData = {
    },
    "spOffDuty": [
     "배주영",
-    "정원영"
+    "정완용"
    ],
    "routes": {
     "9500번": {

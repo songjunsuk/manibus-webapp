@@ -9,8 +9,8 @@
  * - 정렬: 휴무조 조0 → 조1 → 조2 → 조3 → 휴무조 없음, 그 안에서 차량번호 오름차순 →
  *   오전 먼저(오후 다음) → 이름 가나다순.
  */
-import type { EffectiveRosterEntry } from './dispatchForecast';
-import { normalizeDriverName, ROSTER_ROUTES } from './rosterOverrides';
+import { listEffectiveRoster, type EffectiveRosterEntry } from './dispatchForecast';
+import { normalizeDriverName, ROSTER_ROUTES, type RosterOverrideMap } from './rosterOverrides';
 
 export const ROSTER_SP_FILTER = 'SP';
 export const ROSTER_FILTERS: readonly string[] = [...ROSTER_ROUTES, ROSTER_SP_FILTER];
@@ -88,4 +88,24 @@ export function visibleRosterEntries(
   filter: string,
 ): EffectiveRosterEntry[] {
   return sortRosterEntries(filterRosterEntries(buildRosterView(roster, profileNames), filter));
+}
+
+/**
+ * 배차표 기사 이름 칸의 SP(예비) 강조 판정 — 유효 편성(고정 114명 + driver_roster_overrides) 기준 (2027-01-02 · sw v49)
+ * - 고정 명부에 있고 상태가 '고정' → false (흰색)
+ * - 고정 명부에 없음(SP 36명 예: 정완용) 또는 오버라이드 상태가 '예비' → true (연초록)
+ * - 오버라이드로 '고정'이 되면 false(흰색), '퇴사'는 SP 아님(false)
+ */
+export function buildSpareDriverChecker(
+  overrides?: RosterOverrideMap,
+): (rawName: string) => boolean {
+  const statusByName = new Map(
+    listEffectiveRoster(overrides).map((entry) => [entry.name, entry.status] as const),
+  );
+  return (rawName: string) => {
+    const name = normalizeDriverName(rawName);
+    if (!name) return false;
+    const status = statusByName.get(name);
+    return status === undefined || status === '예비';
+  };
 }

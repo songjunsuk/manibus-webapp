@@ -4,6 +4,7 @@ import { useApp } from '../../context/AppContext';
 import { dateKeyToDow, shortLabel, toDateKey } from '../../lib/date';
 import { estimateDayNote, findMyDayForDate, summarizeMyDay } from '../../lib/dayLookup';
 import { readStoredOffAnchor, resolveOffAnchor } from '../../lib/offCycle';
+import { buildSpareDriverChecker } from '../../lib/rosterView';
 import { ROUTE_NAMES } from '../../types';
 
 const DATE_KEY = 'manibus.allDispatch.date';
@@ -56,6 +57,8 @@ export function AllDispatchPage() {
     snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
       ? snapshot.dispatch.routeOrder
       : [...ROUTE_NAMES];
+  // SP(예비) 기사 이름 칸 연초록 강조 — 유효 편성(고정 114명 + driver_roster_overrides) 기준 (sw v49)
+  const isSpareName = buildSpareDriverChecker(snapshot.rosterOverrides);
 
   const selectDate = (key: string) => {
     setManualDate(key);
@@ -175,6 +178,7 @@ export function AllDispatchPage() {
           routeFilter={routeFilter}
           query=""
           highlightName={profile.name}
+          isSpareName={isSpareName}
         />
       )}
     </section>

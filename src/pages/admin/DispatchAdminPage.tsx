@@ -11,6 +11,7 @@ import { dateKeyToDow, formatShortDateTime, shortLabel, toDateKey, todayKey } fr
 import { searchDispatchHistory } from '../../lib/dispatchSearch';
 import { compressImageFile, compressImageForParse } from '../../lib/image';
 import { scrollAppToTop } from '../../lib/scrollTop';
+import { buildSpareDriverChecker } from '../../lib/rosterView';
 import {
   buildDispatchDay,
   carWithUnit,
@@ -390,6 +391,8 @@ export function DispatchAdminPage() {
       : [...ROUTE_NAMES];
   const isSingleDay = rangeFrom === rangeTo;
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === rangeFrom);
+  // SP(예비) 기사 이름 칸 연초록 강조 — 유효 편성(고정 114명 + driver_roster_overrides) 기준 (sw v49)
+  const isSpareName = buildSpareDriverChecker(snapshot.rosterOverrides);
   const matchedRows = countMatchedRows(dayBoard, routeOrder, '전체', query);
   const previewGroups = preview && preview.date === sheetDate ? groupPreviewItems(preview.items) : [];
   const trimmedQuery = query.trim();
@@ -486,6 +489,7 @@ export function DispatchAdminPage() {
               routeFilter="전체"
               query={query}
               highlightName={profile?.name}
+              isSpareName={isSpareName}
             />
           )
         ) : rangeHits.length === 0 ? (

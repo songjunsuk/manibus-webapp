@@ -1,4 +1,4 @@
-// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v47 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥)
+// 관리자 기사별 편성 관리 · 도미노 변동 자동 감지 단위 테스트 (sw v47 · driver_roster_overrides · dispatch-alarm v8 · 시드 오타 정정 이흥희·유영옥·정완용)
 // 실행: npm run test:roster  (node scripts/test-roster-management.mjs)
 import { build, transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -97,6 +97,7 @@ const {
   filterRosterEntries,
   sortRosterEntries,
   visibleRosterEntries,
+  buildSpareDriverChecker,
   ROUTE_DISPLAY_ORDER,
   ROUTE_NAMES,
 } = mod;
@@ -372,6 +373,9 @@ check('7-18 원본 dispatches 삭제·수정 코드는 기존 replaceDispatchDay
 const dispatchPageSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
 const routePageSrc = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
 const driverAppSrc = readFileSync(path.join(root, 'src/pages/driver/DriverApp.tsx'), 'utf8');
+const dispatchBoardSrc = readFileSync(path.join(root, 'src/components/DispatchBoard.tsx'), 'utf8');
+const seedDispatchSrc = readFileSync(path.join(root, 'src/data/seedDispatch.ts'), 'utf8');
+const appCssSrc = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
 check('8-1 배차 탭: 서울 돌발·고속도로 사고 배너 제거 (seoul-banner/ex-banner/폴링 없음)', !dispatchPageSrc.includes('seoul-banner') && !dispatchPageSrc.includes('seoulIncidentsClient') && !dispatchPageSrc.includes('exIncidents') && !dispatchPageSrc.includes('fetchSeoulIncidents') && !dispatchPageSrc.includes('fetchExIncidents'));
 const navIdx = routePageSrc.indexOf('<section className="card card-nav">');
 const seoulBannerIdx = routePageSrc.indexOf('className={`seoul-banner${seoulIncidentsOpen');
@@ -449,7 +453,7 @@ const tabChangeBlocks = [driverAppSrc, adminAppSrc].map((s) => s.match(/const ch
 check('8-25 기사·관리자 하단 탭 전환(같은 탭 재탭 포함) 시 scrollAppToTop 호출', tabChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.indexOf('setTab(id);') < b.indexOf('scrollAppToTop();')) && driverAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';") && adminAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';"), tabChangeBlocks.map((b) => b.length).join(','));
 const subChangeBlocks = [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].map((s) => s.match(/const changeSub = \(next: [^)]*\) => \{[\s\S]{0,260}?\};/)?.[0] ?? '');
 check('8-26 서브탭 4곳(신청 3칸·관리자 배차 3칸·정비 2칸·공지 2칸) 전환 시 scrollAppToTop 호출', subChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.includes('sessionStorage.setItem(')) && [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].every((s) => s.includes("from '../../lib/scrollTop'")), subChangeBlocks.map((b) => b.length).join(','));
-check('8-6 sw.js 캐시 manibus-shell-v48', swSrc.includes("const CACHE_NAME = 'manibus-shell-v48'"));
+check('8-6 sw.js 캐시 manibus-shell-v49', swSrc.includes("const CACHE_NAME = 'manibus-shell-v49'"));
 // ── 8d. 하단 탭 전환 시 상단 서브탭도 첫 칸으로 (sw v47) · 상단 서브탭 컬러 진하게 ──
 const approvalsSrc = readFileSync(path.join(root, 'src/pages/admin/ApprovalsPage.tsx'), 'utf8');
 const subTabResetSrc = readFileSync(path.join(root, 'src/lib/subTabReset.ts'), 'utf8');
@@ -521,8 +525,8 @@ check('8-45 전체 노선 배차표 제목 뒤 괄호 날짜 문구 제거 (기�
 // ── 8f. 고정↔SP 정확 분류 (2027-01-01~04 밴드 승무지시서 셀 배경색 RGB 판독 · sw v48) ──
 // 흰색 칸 = 고정 114명(1000 28 · 1400 30 · 1500 30 · 9500 26) / 연초록 칸 = SP 36명 / profiles 기사 150명 = 114 + 36 (겹침 0)
 const VERIFIED_FIXED_114 = ['강대철', '강부근', '강신천', '고지한', '고해창', '구재훈', '권오화', '권현태', '김교일', '김기원', '김남수', '김대행', '김대환', '김덕권', '김병두', '김석봉', '김석주', '김성화', '김수원', '김승범', '김영기', '김영석', '김우섭', '김재우', '김준영', '김지현', '김철', '김필균', '김현태', '김형수', '김희화', '나경채', '문건우', '문명열', '박국관', '박기현', '박세영', '박수성', '박은영', '박준혁', '박철성', '박철희', '박희철', '박희형', '배정민', '백승련', '석성근', '손혜연', '송준석', '신대환', '신원호', '신윤환', '심서준', '오경화', '오현준', '옥현우', '우근제', '우기종', '유선태', '유송현', '유영옥', '유정호', '유희도', '윤경상', '윤병우', '이건희', '이광헌', '이광희', '이상호', '이성은', '이세훈', '이수용', '이시행', '이영인', '이용석', '이우관', '이정제', '이종운', '이준표', '이지윤', '이창근', '이창수', '이창원', '이현우', '이후기', '이흥희', '임병수', '임성호', '전진호', '정기만', '정상오', '정선우', '정연수', '정영석', '정진승', '정진용', '조병배', '조용길', '조큰빛', '조한규', '차익민', '최남규', '최명배', '최민혁', '최석호', '최영현', '최요셉', '최재의', '최준영', '추교안', '한상천', '한승연', '한영익', '홍순헌'];
-const VERIFIED_SP_36 = ['강신원', '고효식', '구태준', '김기세', '김병훈', '김봉석', '김성태', '김운', '김제학', '김종식', '김태훈', '김현', '김효철', '박동환', '박영하', '박태민', '배주영', '신범준', '신채완', '이남희', '이세주', '이수동', '이영호', '이일석', '이철범', '임경환', '정원영', '정재현', '조현수', '주득균', '주정호', '최현호', '추성호', '한수홍', '한흥석', '허원'];
-const VERIFIED_PROFILES_150 = ['강대철', '강부근', '강신원', '강신천', '고지한', '고해창', '고효식', '구재훈', '구태준', '권오화', '권현태', '김교일', '김기세', '김기원', '김남수', '김대행', '김대환', '김덕권', '김병두', '김병훈', '김봉석', '김석봉', '김석주', '김성태', '김성화', '김수원', '김승범', '김영기', '김영석', '김우섭', '김운', '김재우', '김제학', '김종식', '김준영', '김지현', '김철', '김태훈', '김필균', '김현', '김현태', '김형수', '김효철', '김희화', '나경채', '문건우', '문명열', '박국관', '박기현', '박동환', '박세영', '박수성', '박영하', '박은영', '박준혁', '박철성', '박철희', '박태민', '박희철', '박희형', '배정민', '배주영', '백승련', '석성근', '손혜연', '송준석', '신대환', '신범준', '신원호', '신윤환', '신채완', '심서준', '오경화', '오현준', '옥현우', '우근제', '우기종', '유선태', '유송현', '유영옥', '유정호', '유희도', '윤경상', '윤병우', '이건희', '이광헌', '이광희', '이남희', '이상호', '이성은', '이세주', '이세훈', '이수동', '이수용', '이시행', '이영인', '이영호', '이용석', '이우관', '이일석', '이정제', '이종운', '이준표', '이지윤', '이창근', '이창수', '이창원', '이철범', '이현우', '이후기', '이흥희', '임경환', '임병수', '임성호', '전진호', '정기만', '정상오', '정선우', '정연수', '정영석', '정원영', '정재현', '정진승', '정진용', '조병배', '조용길', '조큰빛', '조한규', '조현수', '주득균', '주정호', '차익민', '최남규', '최명배', '최민혁', '최석호', '최영현', '최요셉', '최재의', '최준영', '최현호', '추교안', '추성호', '한상천', '한수홍', '한승연', '한영익', '한흥석', '허원', '홍순헌'];
+const VERIFIED_SP_36 = ['강신원', '고효식', '구태준', '김기세', '김병훈', '김봉석', '김성태', '김운', '김제학', '김종식', '김태훈', '김현', '김효철', '박동환', '박영하', '박태민', '배주영', '신범준', '신채완', '이남희', '이세주', '이수동', '이영호', '이일석', '이철범', '임경환', '정완용', '정재현', '조현수', '주득균', '주정호', '최현호', '추성호', '한수홍', '한흥석', '허원'];
+const VERIFIED_PROFILES_150 = ['강대철', '강부근', '강신원', '강신천', '고지한', '고해창', '고효식', '구재훈', '구태준', '권오화', '권현태', '김교일', '김기세', '김기원', '김남수', '김대행', '김대환', '김덕권', '김병두', '김병훈', '김봉석', '김석봉', '김석주', '김성태', '김성화', '김수원', '김승범', '김영기', '김영석', '김우섭', '김운', '김재우', '김제학', '김종식', '김준영', '김지현', '김철', '김태훈', '김필균', '김현', '김현태', '김형수', '김효철', '김희화', '나경채', '문건우', '문명열', '박국관', '박기현', '박동환', '박세영', '박수성', '박영하', '박은영', '박준혁', '박철성', '박철희', '박태민', '박희철', '박희형', '배정민', '배주영', '백승련', '석성근', '손혜연', '송준석', '신대환', '신범준', '신원호', '신윤환', '신채완', '심서준', '오경화', '오현준', '옥현우', '우근제', '우기종', '유선태', '유송현', '유영옥', '유정호', '유희도', '윤경상', '윤병우', '이건희', '이광헌', '이광희', '이남희', '이상호', '이성은', '이세주', '이세훈', '이수동', '이수용', '이시행', '이영인', '이영호', '이용석', '이우관', '이일석', '이정제', '이종운', '이준표', '이지윤', '이창근', '이창수', '이창원', '이철범', '이현우', '이후기', '이흥희', '임경환', '임병수', '임성호', '전진호', '정기만', '정상오', '정선우', '정연수', '정영석', '정완용', '정재현', '정진승', '정진용', '조병배', '조용길', '조큰빛', '조한규', '조현수', '주득균', '주정호', '차익민', '최남규', '최명배', '최민혁', '최석호', '최영현', '최요셉', '최재의', '최준영', '최현호', '추교안', '추성호', '한상천', '한수홍', '한승연', '한영익', '한흥석', '허원', '홍순헌'];
 const realRoster = listEffectiveRoster();
 const realMembers = listFixedRosterMembers();
 const realByName = Object.fromEntries(realRoster.map((e) => [e.name, e]));
@@ -588,6 +592,48 @@ check(
   '8-52 예상 캘린더 분리: 명부 전용 12명은 예상 null(노선 지정/미지정 모두) · 예상 대상 102명은 그대로 계산',
   Object.keys(only12).every((name) => getDispatchForecast(name, '2027-01-05') === null && getDispatchForecast(name, '2027-01-05', only12[name][0]) === null && forecastRouteForDriver(name, only12[name][0]) === null && forecastRouteForDriver(name) === null) &&
     getDispatchForecast('송준석', '2027-01-05') !== null && getDispatchForecast('추교안', '2027-01-05', '1400번') !== null && getDispatchForecast('이창수', '2027-01-05', '1000번') !== null && getDispatchForecast('박희철', '2027-01-05', '1500번') !== null,
+);
+// ── 8g. SP(예비) 기사 배차표 연초록 강조 (2027-01-02 · sw v49) ──
+const spareDefault = buildSpareDriverChecker();
+check(
+  '8-53 SP 판정 기본(오버라이드 없음): SP 36명(정완용·조현수·김기세·강신원)=SP · 고정 114명(송준석·이흥희·박세영)=고정',
+  spareDefault('정완용') === true && spareDefault('조현수') === true && spareDefault('김기세') === true && spareDefault('강신원') === true && spareDefault('송준석') === false && spareDefault('이흥희') === false && spareDefault('박세영') === false && spareDefault('') === false,
+  ['정완용', '조현수', '송준석', '이흥희', '박세영'].map((n) => `${n}:${spareDefault(n)}`).join(','),
+);
+const spareOverrides = {
+  정완용: { driverName: '정완용', status: '고정', route: '9500번', car: '4591', groupIdx: 0, firstShift: '오전', refDate: null },
+  이흥희: { driverName: '이흥희', status: '예비', route: null, car: null, groupIdx: null, firstShift: null, refDate: null },
+  조현수: { driverName: '조현수', status: '퇴사', route: null, car: null, groupIdx: null, firstShift: null, refDate: null },
+};
+const spareOverride = buildSpareDriverChecker(spareOverrides);
+check(
+  '8-54 SP 판정 오버라이드 반영: 정완용 고정 전환→흰색 · 이흥희 예비 전환→연초록 · 퇴사(조현수)는 SP 아님 · 무명령 SP(박동환)=연초록',
+  spareOverride('정완용') === false && spareOverride('이흥희') === true && spareOverride('조현수') === false && spareOverride('박동환') === true && spareOverride('송준석') === false,
+  ['정완용', '이흥희', '조현수', '박동환', '송준석'].map((n) => `${n}:${spareOverride(n)}`).join(','),
+);
+check(
+  '8-55 DispatchBoard: SP 이름 칸 is-spare · SP 근무자 휴무 칩 is-spare · 기사 전체 배차·관리자 전 노선 배차 모두 isSpareName 전달',
+  dispatchBoardSrc.includes("dt-name${isSpare ? ' is-spare' : ''}") &&
+    dispatchBoardSrc.includes("off-chip is-spare${isMe ? ' is-me' : ''}") &&
+    allDispatchSrc.includes('isSpareName={isSpareName}') &&
+    adminSrc.includes('isSpareName={isSpareName}') &&
+    allDispatchSrc.includes('buildSpareDriverChecker(snapshot.rosterOverrides)') &&
+    adminSrc.includes('buildSpareDriverChecker(snapshot.rosterOverrides)'),
+  `board=${dispatchBoardSrc.includes('is-spare')} driver=${allDispatchSrc.includes('isSpareName={isSpareName}')} admin=${adminSrc.includes('isSpareName={isSpareName}')}`,
+);
+check(
+  '8-56 SP 색 대비: 주간 #e3eede / #1e3a1e · 야간 rgb(74 163 92 / 0.22) / #c8ecc8 (이름 칸·휴무 칩)',
+  /\.dt-name\.is-spare\s*\{[^}]*background:\s*#e3eede;[^}]*color:\s*#1e3a1e;/.test(appCssSrc) &&
+    /html\[data-theme='dark'\]\s+\.dt-name\.is-spare\s*\{[^}]*background:\s*rgb\(74 163 92 \/ 0\.22\);[^}]*color:\s*#c8ecc8;/.test(appCssSrc) &&
+    /\.off-chip\.is-spare\s*\{[^}]*background:\s*#e3eede;[^}]*color:\s*#1e3a1e;/.test(appCssSrc) &&
+    /html\[data-theme='dark'\]\s+\.off-chip\.is-spare\s*\{[^}]*background:\s*rgb\(74 163 92 \/ 0\.22\);[^}]*color:\s*#c8ecc8;/.test(appCssSrc),
+);
+check(
+  '8-57 시드 배차표 기사명 오타 정정: 정원영·정완영 0건 · 정완용 7곳(SP 휴무 명단)',
+  !seedDispatchSrc.includes('정원영') && !seedDispatchSrc.includes('정완영') &&
+    (seedDispatchSrc.match(/정완용/g) || []).length === 7 &&
+    SEED_DISPATCH.dates.some((d) => (d.spOffDuty ?? []).includes('정완용')),
+  `정원영=${seedDispatchSrc.includes('정원영')} 정완영=${seedDispatchSrc.includes('정완영')} 정완용=${(seedDispatchSrc.match(/정완용/g) || []).length}`,
 );
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 

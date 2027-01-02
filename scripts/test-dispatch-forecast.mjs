@@ -367,7 +367,7 @@ check('9-6 캘린더 카드: 확정 휴무(3근1휴 정기)는 예상 날짜에 
 const cssSrc = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
 check('9-7 CSS: 예상 배지 점선 테두리 + 오전·오후·휴 색 + 범례 점선', cssSrc.includes('.off-badge.forecast {') && cssSrc.includes('border: 1px dashed currentColor') && cssSrc.includes('.off-badge.forecast.am') && cssSrc.includes('.off-badge.forecast.pm') && cssSrc.includes('.off-badge.forecast.off') && cssSrc.includes('.legend-dot.forecast-dot'));
 const swSrc = readFileSync(path.join(root, 'public/sw.js'), 'utf8');
-check('9-8 sw.js 캐시 manibus-shell-v48', swSrc.includes("const CACHE_NAME = 'manibus-shell-v48'"));
+check('9-8 sw.js 캐시 manibus-shell-v49', swSrc.includes("const CACHE_NAME = 'manibus-shell-v49'"));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('9-9 package.json test:forecast 스크립트', pkg.scripts && pkg.scripts['test:forecast'] === 'node scripts/test-dispatch-forecast.mjs');
 

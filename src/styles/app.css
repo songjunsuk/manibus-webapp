@@ -2180,6 +2180,26 @@ html[data-theme='dark'] .rb-reserve-car {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* SP(예비) 기사 이름 칸: 원본 승무지시서 연초록(#e3eede)과 같은 감각 (2027-01-02 · sw v49) */
+.dt-name.is-spare {
+  background: #e3eede;
+  color: #1e3a1e;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 2px 5px;
+}
+html[data-theme='dark'] .dt-name.is-spare {
+  background: rgb(74 163 92 / 0.22);
+  color: #c8ecc8;
+}
+/* 내 이름 강조(is-me)가 SP 연초록보다 우선 */
+.dt-row.is-me .dt-name.is-spare {
+  background: var(--bus-red-bg);
+  color: var(--bus-red-dark);
+}
+html[data-theme='dark'] .dt-row.is-me .dt-name.is-spare {
+  color: #fecaca;
+}
 .dt-trip {
   display: flex;
   flex-direction: column;
@@ -2277,6 +2297,26 @@ html[data-theme='dark'] .dt-row.is-me .dt-name {
   padding-left: 10px;
 }
 html[data-theme='dark'] .off-chip.is-me {
+  color: #fecaca;
+}
+/* SP 근무자 휴무 칩: SP 기사 전원 연초록 (sw v49) */
+.off-chip.is-spare {
+  background: #e3eede;
+  color: #1e3a1e;
+  font-weight: 700;
+}
+html[data-theme='dark'] .off-chip.is-spare {
+  background: rgb(74 163 92 / 0.22);
+  color: #c8ecc8;
+}
+.off-chip.is-spare.is-me {
+  background: var(--bus-red-bg);
+  color: var(--bus-red-dark);
+  font-weight: 800;
+  box-shadow: inset 3px 0 0 var(--bus-red);
+  padding-left: 10px;
+}
+html[data-theme='dark'] .off-chip.is-spare.is-me {
   color: #fecaca;
 }
 .off-empty {
