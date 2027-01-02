@@ -453,7 +453,7 @@ const tabChangeBlocks = [driverAppSrc, adminAppSrc].map((s) => s.match(/const ch
 check('8-25 기사·관리자 하단 탭 전환(같은 탭 재탭 포함) 시 scrollAppToTop 호출', tabChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.indexOf('setTab(id);') < b.indexOf('scrollAppToTop();')) && driverAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';") && adminAppSrc.includes("import { scrollAppToTop } from '../../lib/scrollTop';"), tabChangeBlocks.map((b) => b.length).join(','));
 const subChangeBlocks = [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].map((s) => s.match(/const changeSub = \(next: [^)]*\) => \{[\s\S]{0,260}?\};/)?.[0] ?? '');
 check('8-26 서브탭 4곳(신청 3칸·관리자 배차 3칸·정비 2칸·공지 2칸) 전환 시 scrollAppToTop 호출', subChangeBlocks.every((b) => b.includes('scrollAppToTop();') && b.includes('sessionStorage.setItem(')) && [requestsSrc, adminSrc, maintPageSrc, noticesPageSrc].every((s) => s.includes("from '../../lib/scrollTop'")), subChangeBlocks.map((b) => b.length).join(','));
-check('8-6 sw.js 캐시 manibus-shell-v52', swSrc.includes("const CACHE_NAME = 'manibus-shell-v52'"));
+check('8-6 sw.js 캐시 manibus-shell-v53', swSrc.includes("const CACHE_NAME = 'manibus-shell-v53'"));
 // ── 8d. 하단 탭 전환 시 상단 서브탭도 첫 칸으로 (sw v47) · 상단 서브탭 컬러 진하게 ──
 const approvalsSrc = readFileSync(path.join(root, 'src/pages/admin/ApprovalsPage.tsx'), 'utf8');
 const subTabResetSrc = readFileSync(path.join(root, 'src/lib/subTabReset.ts'), 'utf8');

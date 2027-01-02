@@ -561,9 +561,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
             <div className="hero-alarm-info">
               <Icon name="bell" size={18} />
               <span>
-                {alarmTimes.length > 0
-                  ? `${alarmTitle} (${alarmTimes.join(' · ')})`
-                  : `${alarmTitle} 자동 알람`}
+                {alarmTimes.length > 0 ? alarmTitle : `${alarmTitle} 자동 알람`}
               </span>
             </div>
             <button

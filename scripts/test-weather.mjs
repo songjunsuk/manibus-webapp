@@ -3,7 +3,7 @@
 // - src/lib/weather.ts: WMO 코드 매핑 · 요청 URL · 응답 파싱 · 한 줄 배지 문구 · 캐시 키 ·
 //   10분 메모리/sessionStorage 캐시 · 위치 권한/타임아웃 폴백 · 실패 시 null(조용히 숨김)
 // - src/pages/driver/DispatchPage.tsx · src/styles/app.css: 상단 작은 한 줄 칩 배치·주간/야간 스타일
-// - public/sw.js v52 · package.json test:weather 등록
+// - public/sw.js v53 · package.json test:weather 등록
 import { build } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -525,7 +525,7 @@ const snapshotOf = (over = {}) => ({
 }
 
 /* ─────────────────────────────────────────────────────────────
- * 9. 화면 반영 · 스타일 · 서비스워커 v52
+ * 9. 화면 반영 · 스타일 · 서비스워커 v53
  * ───────────────────────────────────────────────────────────── */
 {
   const dispatchSrc = readFileSync(path.join(root, 'src/pages/driver/DispatchPage.tsx'), 'utf8');
@@ -560,8 +560,8 @@ const snapshotOf = (over = {}) => ({
       /html\[data-theme='dark'\]\s+\.weather-chip\s*\{[^}]*border-color:\s*rgb\(255 255 255 \/ 0\.18\);[^}]*color:\s*var\(--text\);/.test(cssSrc),
   );
   check(
-    '9-5 public/sw.js 캐시 manibus-shell-v52 · 이전 v51 잔존 없음',
-    swSrc.includes("const CACHE_NAME = 'manibus-shell-v52'") && !swSrc.includes('manibus-shell-v51'),
+    '9-5 public/sw.js 캐시 manibus-shell-v53 · 이전 v52 잔존 없음',
+    swSrc.includes("const CACHE_NAME = 'manibus-shell-v53'") && !swSrc.includes('manibus-shell-v52'),
   );
   check(
     '9-6 package.json test:weather 스크립트 등록',
