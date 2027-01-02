@@ -194,7 +194,7 @@ export function buildMyDatesForDriver(name: string, datesOverride?: DispatchDay[
   const routeOrder =
     SEED_DISPATCH.routeOrder && SEED_DISPATCH.routeOrder.length > 0
       ? SEED_DISPATCH.routeOrder
-      : ['9500번', '1000번', '1400번', '1500번'];
+      : ['1000번', '1400번', '1500번', '9500번'];
   (datesOverride ?? SEED_DISPATCH.dates ?? []).forEach((day) => {
     let found: { route: string; shift: ShiftType; row: DispatchDetailRow } | null = null;
     let offRoute = '';

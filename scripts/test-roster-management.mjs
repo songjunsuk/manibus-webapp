@@ -23,6 +23,8 @@ writeFileSync(
     `export { createLocalStore } from '${join('src/lib/store/localStore.ts')}';`,
     `export { scrollAppToTop } from '${join('src/lib/scrollTop.ts')}';`,
     `export { clearSubTabKeys, DRIVER_SUB_TAB_KEYS, ADMIN_SUB_TAB_KEYS } from '${join('src/lib/subTabReset.ts')}';`,
+    `export * from '${join('src/lib/rosterView.ts')}';`,
+    `export { ROUTE_DISPLAY_ORDER, ROUTE_NAMES } from '${join('src/types/index.ts')}';`,
   ].join('\n'),
 );
 
@@ -86,6 +88,15 @@ const {
   clearSubTabKeys,
   DRIVER_SUB_TAB_KEYS,
   ADMIN_SUB_TAB_KEYS,
+  ROSTER_SP_FILTER,
+  ROSTER_FILTERS,
+  DEFAULT_ROSTER_FILTER,
+  buildRosterView,
+  filterRosterEntries,
+  sortRosterEntries,
+  visibleRosterEntries,
+  ROUTE_DISPLAY_ORDER,
+  ROUTE_NAMES,
 } = mod;
 
 const results = [];
@@ -106,7 +117,7 @@ check('0-1 상태 상수·정규화: 고정/예비/퇴사, 알 수 없는 값은
 check('0-2 차량번호 정규화: 4559호/45-59 → 4559, 빈 값 → null', normalizeRosterCar('4559호') === '4559' && normalizeRosterCar('45-59') === '4559' && normalizeRosterCar('') === null && normalizeRosterCar('-') === null);
 check('0-3 노선 정규화: 9500/9500번/1500 번 → 9500번·1500번, 미지원 노선 → null', normalizeRosterRoute('9500') === '9500번' && normalizeRosterRoute('9500번') === '9500번' && normalizeRosterRoute('1500 번') === '1500번' && normalizeRosterRoute('9999번') === null);
 check('0-4 첫 근무·휴무조 정규화: 오전/오후만, 조 0~3만', JSON.stringify(ROSTER_SHIFTS) === JSON.stringify(['오전', '오후']) && JSON.stringify(ROSTER_GROUPS) === JSON.stringify([0, 1, 2, 3]) && normalizeRosterShift('오전') === '오전' && normalizeRosterShift('야간') === null && normalizeRosterGroup(3) === 3 && normalizeRosterGroup('2') === 2 && normalizeRosterGroup(4) === null && normalizeRosterGroup(-1) === null && normalizeRosterGroup('') === null);
-check('0-5 노선 목록 상수 = 9500·1000·1400·1500', JSON.stringify(ROSTER_ROUTES) === JSON.stringify(['9500번', '1000번', '1400번', '1500번']));
+check('0-5 노선 목록 상수 = 1000·1400·1500·9500 (숫자 오름차순 · 2027-01-02 sw v47)', JSON.stringify(ROSTER_ROUTES) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']));
 const rowSample = buildRosterOverrideRow({ driverName: ' 김철 ', status: '고정', route: '9500', car: '4574호', groupIdx: 2, firstShift: '오후' }, '관리자', FIXED_DATE);
 check('0-6 buildRosterOverrideRow: snake_case 컬럼 · 숫자 차량 · ref_date · updated_by · updated_at', rowSample.driver_name === '김철' && rowSample.status === '고정' && rowSample.route === '9500번' && rowSample.car === '4574' && rowSample.group_idx === 2 && rowSample.first_shift === '오후' && rowSample.ref_date === FIXED_DATE && rowSample.updated_by === '관리자' && typeof rowSample.updated_at === 'string' && rowSample.updated_at.includes('T'), JSON.stringify(rowSample));
 const back = rosterOverrideFromRow(rowSample);
@@ -146,7 +157,7 @@ check('1-10 노선 오버라이드(9500→1000): 오버라이드 노선이 우�
 const oddCar = getDispatchForecast('김철', '2027-01-05', undefined, ovMap([{ driverName: '김철', status: '고정', route: '9500번', car: '9999', groupIdx: 2, firstShift: '오후' }]));
 check('1-11 기본 순환링에 없는 차량으로 바뀌어도 null 아님(마지막 순번 뒤에 붙임)', oddCar && oddCar.off === false && oddCar.car === '9999' && oddCar.order === 14, oddCar ? `${oddCar.order}` : 'null');
 const listBase = listEffectiveRoster();
-check('1-12 기본 편성 목록 = 4개 노선 102명 전부 고정 · 오버라이드 없음 표시', listBase.length === 102 && listBase.every((e) => e.status === '고정' && e.overridden === false && e.isNew === false) && listBase[0].route === '9500번', `len=${listBase.length}`);
+check('1-12 기본 편성 목록 = 4개 노선 102명 전부 고정 · 오버라이드 없음 표시 (노선 순 1000번 먼저)', listBase.length === 102 && listBase.every((e) => e.status === '고정' && e.overridden === false && e.isNew === false) && listBase[0].route === '1000번', `len=${listBase.length}`);
 const combined = ovMap([
   { driverName: '김철', status: '고정', route: '9500번', car: '4574', groupIdx: 2, firstShift: '오후' },
   { driverName: '강신규', status: '고정', route: '1000번', car: '4587', groupIdx: 2, firstShift: '오전' },
@@ -471,6 +482,39 @@ check('8-32 기사 DriverApp: 하단 탭 클릭 시 서브탭 키 삭제 + reset
 check('8-33 관리자 AdminApp: 하단 탭 클릭 시 서브탭 키 삭제 + resetSeq 증가 + 4개 화면 key 재마운트(재탭 포함)', adminAppSrc.includes("import { ADMIN_SUB_TAB_KEYS, clearSubTabKeys } from '../../lib/subTabReset';") && adminAppSrc.includes('const [resetSeq, setResetSeq] = useState(0);') && /const changeTab = \(id: string\) => \{[\s\S]{0,900}?clearSubTabKeys\(ADMIN_SUB_TAB_KEYS\);\s*setResetSeq\(\(n\) => n \+ 1\);/.test(adminAppSrc) && adminAppSrc.includes('<DispatchAdminPage key={`dispatch-${resetSeq}`} />') && adminAppSrc.includes('<ApprovalsPage key={`approvals-${resetSeq}`} />') && adminAppSrc.includes('<MaintenancePage key={`maintenance-${resetSeq}`} />') && adminAppSrc.includes('<AdminNoticesPage key={`notices-${resetSeq}`} />'));
 globalThis.sessionStorage = savedSessionStorage;
 check('8-34 CSS: 상단 서브탭 컬러 진하게 (주간 선택=진한 빨강+흰 글자, 미선택=흰 바탕+진한 글자·테두리, 야간 선택·미선택 대비)', /\.sub-tabs \.chip\.active \{[\s\S]{0,200}background: #a01818;[\s\S]{0,80}color: #ffffff;/.test(cssSrc) && /\.sub-tabs \.chip \{[\s\S]{0,260}color: #23272e;[\s\S]{0,80}border: 1\.5px solid #b4bcc7;/.test(cssSrc) && /\.chip-row\.sub-tabs \{[\s\S]{0,220}background: #e7eaef;/.test(cssSrc) && /html\[data-theme='dark'\] \.chip-row\.sub-tabs \{[\s\S]{0,160}background: rgb\(255 255 255 \/ 0\.08\);/.test(cssSrc) && /html\[data-theme='dark'\] \.sub-tabs \.chip \{[\s\S]{0,160}background: #23262d;[\s\S]{0,80}color: #e6e8ec;/.test(cssSrc) && /html\[data-theme='dark'\] \.sub-tabs \.chip\.active \{[\s\S]{0,160}background: #dc2626;[\s\S]{0,80}color: #ffffff;/.test(cssSrc));
+// ── 8e. 관리자 편성 관리: 전체 제거 · SP 칩 · 휴무조 순 정렬 · 노선 순서 1000→1400→1500→9500 (sw v47) ──
+check('8-35 노선 필터 칩 = 1000 | 1400 | 1500 | 9500 | SP (전체 없음 · 기본 1000 · SP 맨 끝)', JSON.stringify(ROSTER_FILTERS) === JSON.stringify(['1000번', '1400번', '1500번', '9500번', 'SP']) && DEFAULT_ROSTER_FILTER === '1000번' && ROSTER_SP_FILTER === 'SP' && !ROSTER_FILTERS.includes('전체') && rosterCardSrc.includes('ROSTER_FILTERS.map((option) => (') && rosterCardSrc.includes("option === ROSTER_SP_FILTER ? ROSTER_SP_FILTER : option.replace('번', '')") && !rosterCardSrc.includes("['전체', ...ROSTER_ROUTES]"));
+const rvBase = [
+  { name: '박다', status: '고정', route: '9500번', car: '4559', group: 1, firstShift: '오후', overridden: false, isNew: false },
+  { name: '김가', status: '고정', route: '9500번', car: '4559', group: 1, firstShift: '오전', overridden: false, isNew: false },
+  { name: '이나', status: '고정', route: '9500번', car: '4550', group: 1, firstShift: '오후', overridden: false, isNew: false },
+  { name: '조라', status: '고정', route: '9500번', car: '4501', group: 3, firstShift: '오전', overridden: false, isNew: false },
+  { name: '최마', status: '고정', route: '9500번', car: '4530', group: 0, firstShift: '오후', overridden: false, isNew: false },
+  { name: '한바', status: '예비', route: '9500번', car: '4600', group: 2, firstShift: '오전', overridden: true, isNew: false },
+  { name: '서사', status: '퇴사', route: '9500번', car: '4610', group: 1, firstShift: '오전', overridden: true, isNew: false },
+  { name: '강아', status: '예비', route: null, car: null, group: null, firstShift: null, overridden: false, isNew: false },
+];
+const rvMerged = buildRosterView(rvBase, ['한바', '강아', '새봄', '김가', '  ', '한바']);
+check('8-36 buildRosterView: profiles 기준 SP 기사 합치기 · 이름 중복 없음 · 기존 퇴사·고정 상태 유지', rvMerged.length === rvBase.length + 1 && rvMerged.filter((e) => e.name === '한바').length === 1 && rvMerged.find((e) => e.name === '새봄')?.status === '예비' && rvMerged.find((e) => e.name === '새봄')?.route === null && rvMerged.find((e) => e.name === '김가')?.status === '고정' && rvMerged.find((e) => e.name === '서사')?.status === '퇴사', JSON.stringify(rvMerged.map((e) => e.name)));
+check('8-37 filterRosterEntries: 9500 = 고정+퇴사(예비 제외) · SP = 예비+노선 없는 퇴사 (노선 있는 퇴사는 SP에서 제외) · 1000 없음', JSON.stringify(filterRosterEntries(rvMerged, '9500번').map((e) => e.name).sort()) === JSON.stringify(['이나', '김가', '박다', '서사', '조라', '최마'].sort()) && JSON.stringify(filterRosterEntries(rvMerged, 'SP').map((e) => e.name).sort()) === JSON.stringify(['강아', '새봄', '한바'].sort()) && filterRosterEntries(rvMerged, '1000번').length === 0, JSON.stringify(filterRosterEntries(rvMerged, 'SP').map((e) => e.name)));
+const rvResignedSp = [...rvMerged, { name: '퇴사엠', status: '퇴사', route: null, car: null, group: null, firstShift: null, overridden: true, isNew: false }];
+check('8-38 퇴사자 표시: 노선 있는 퇴사는 그 노선 칩에, 노선 없는 퇴사는 SP 칩에 퇴사 표시로 남아 확인·복원 가능', filterRosterEntries(rvResignedSp, '9500번').some((e) => e.name === '서사' && e.status === '퇴사') && !filterRosterEntries(rvResignedSp, 'SP').some((e) => e.name === '서사') && filterRosterEntries(rvResignedSp, 'SP').some((e) => e.name === '퇴사엠' && e.status === '퇴사'));
+const sorted9500 = visibleRosterEntries(rvBase, ['새봄'], '9500번');
+check('8-39 정렬: 휴무조 0→3(없으면 맨 뒤) → 같은 조 차량번호 오름차순 → 오전 먼저 → 이름 가나다', JSON.stringify(sorted9500.map((e) => e.name)) === JSON.stringify(['최마', '이나', '김가', '박다', '서사', '조라']), sorted9500.map((e) => e.name).join(','));
+const sortedSp = visibleRosterEntries(rvBase, ['새봄'], 'SP');
+check('8-40 SP 칩 정렬: 휴무조 있는 기사 먼저, 휴무조 없는 SP 기사는 맨 뒤(이름 가나다)', JSON.stringify(sortedSp.map((e) => e.name)) === JSON.stringify(['한바', '강아', '새봄']), sortedSp.map((e) => e.name).join(','));
+const tieSort = sortRosterEntries([
+  { name: '하나', status: '고정', route: '9500번', car: '4559', group: 1, firstShift: '오전', overridden: false, isNew: false },
+  { name: '가나', status: '고정', route: '9500번', car: '4559', group: 1, firstShift: '오전', overridden: false, isNew: false },
+]);
+check('8-41 정렬 동률: 같은 조·차량·첫 근무면 이름 가나다순', tieSort[0].name === '가나' && tieSort[1].name === '하나');
+check('8-42 RosterAdminCard: profiles 기사 명단(listDriverProfiles · role driver) 합쳐 SP 표시 · 필터·정렬은 rosterView · 기본 필터 1000', rosterCardSrc.includes('listDriverProfiles()') && rosterCardSrc.includes("item.role === 'driver'") && rosterCardSrc.includes('visibleRosterEntries(roster, profileNames, routeFilter)') && rosterCardSrc.includes('useState<string>(DEFAULT_ROSTER_FILTER)') && rosterCardSrc.includes('filtered.length}명') && rosterCardSrc.includes("status: isSp ? '예비' : '고정'"));
+check('8-43 노선 표시 순서 = 1000 → 1400 → 1500 → 9500 (노선·내비 칩 · 편성 시트 · 시드 배차표 순서)', JSON.stringify(ROUTE_DISPLAY_ORDER) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && routePageSrc.includes('ROUTE_DISPLAY_ORDER.map((name) => (') && JSON.stringify(SEED_DISPATCH.routeOrder) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && editSrc.includes('ROSTER_ROUTES.map'));
+const forecastSrc = readFileSync(path.join(root, 'src/lib/dispatchForecast.ts'), 'utf8');
+const dispatchDaySrc = readFileSync(path.join(root, 'src/lib/dispatchDay.ts'), 'utf8');
+const seedStoreSrc = readFileSync(path.join(root, 'src/data/seedStore.ts'), 'utf8');
+const allDispatchSrc = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
+check('8-44 공용 노선 순서 전면 통일 = 1000 → 1400 → 1500 → 9500 (ROUTE_NAMES · ROUTE_DISPLAY_ORDER · DAY_ROUTES · FORECAST_ROUTES · 시드 routeOrder · seedStore fallback · 전체 배차 칩)', JSON.stringify(ROUTE_NAMES) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && JSON.stringify(ROUTE_DISPLAY_ORDER) === JSON.stringify(ROUTE_NAMES) && dispatchDaySrc.includes("export const DAY_ROUTES = ['1000번', '1400번', '1500번', '9500번'] as const;") && forecastSrc.includes("export const FORECAST_ROUTES: readonly ForecastRoute[] = ['1000번', '1400번', '1500번', '9500번'];") && JSON.stringify(SEED_DISPATCH.routeOrder) === JSON.stringify(['1000번', '1400번', '1500번', '9500번']) && seedStoreSrc.includes("['1000번', '1400번', '1500번', '9500번']") && !allDispatchSrc.includes('driverRouteOrder') && allDispatchSrc.includes('{routeOrder.map((name) => (') && allDispatchSrc.includes('routeOrder={routeOrder}'));
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 check('8-7 package.json test:roster 스크립트', pkg.scripts && pkg.scripts['test:roster'] === 'node scripts/test-roster-management.mjs');
 

@@ -12,7 +12,7 @@ import {
   collectRouteTrips,
   type ActiveBus,
 } from '../../lib/activeBuses';
-import { buildNaverRouteCctvUrl, buildNaverRouteUrl, buildNaverStopUrl } from '../../lib/busApi';
+import { buildNaverRouteCctvUrl, buildNaverStopUrl } from '../../lib/busApi';
 import {
   BIS_LIVE_SOURCE_NOTICE,
   BIS_POLL_INTERVAL_MS,
@@ -124,7 +124,7 @@ import {
   type CameraData,
   type NavRouteData,
 } from '../../lib/turnGuidance';
-import { ROUTE_NAMES, type RouteName, type RouteStop, type StopLane } from '../../types';
+import { ROUTE_DISPLAY_ORDER, ROUTE_NAMES, type RouteName, type RouteStop, type StopLane } from '../../types';
 
 const ROUTE_SESSION_KEY = 'manibus.route';
 /** 앱이 열려 있는 동안(탭 전환·새로고침 포함) GPS 내비를 이어서 할 수 있도록 sessionStorage 에 보관 */
@@ -697,7 +697,6 @@ export function RoutePage() {
       window.open(freshUrl, '_blank', 'noopener,noreferrer');
     }
   };
-  const naverRouteUrl = buildNaverRouteUrl(route);
   // 서울 돌발 배지 — 현재 노선의 상행·하행 경로 폴리라인 300m 이내 돌발만 (0건이면 배지 숨김 · 종료되면 다음 갱신에 사라짐)
   const seoulRouteLines = useMemo(
     () =>
@@ -1178,7 +1177,7 @@ export function RoutePage() {
   return (
     <>
       <div className="chip-row">
-        {ROUTE_NAMES.map((name) => (
+        {ROUTE_DISPLAY_ORDER.map((name) => (
           <button
             key={name}
             type="button"
@@ -1190,7 +1189,7 @@ export function RoutePage() {
         ))}
       </div>
 
-      {/* 노선·내비: 사고·공사 배너(위) → 인앱 GPS 내비 → 네이버 실제 노선도 버튼(아래) */}
+      {/* 노선·내비: 사고·공사 배너(위) → 인앱 GPS 내비 (외부 노선도 지도 열기 버튼은 2027-01-02 v47 제거) */}
       {seoulIncidentList.length > 0 && (
         <div className="seoul-banner-wrap">
           <button
@@ -1469,22 +1468,6 @@ export function RoutePage() {
             {navDataError}
           </p>
         )}
-
-        <a
-          className="btn btn-naver btn-block"
-          style={{ marginTop: 10 }}
-          href={naverRouteUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => {
-            openNaverLink(e, buildNaverRouteUrl(route));
-            notify(`네이버 지도에서 ${route} 버스 노선도를 엽니다.`);
-          }}
-        >
-          <Icon name="map-pin" size={18} />
-          네이버 노선표·지도 열기
-          <Icon name="external" size={15} />
-        </a>
       </section>
 
       {/* 실제 정류장 목록 (상행/하행) */}

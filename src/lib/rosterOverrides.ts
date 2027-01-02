@@ -14,7 +14,8 @@ export type RosterShift = '오전' | '오후';
 export const ROSTER_STATUSES: readonly RosterStatus[] = ['고정', '예비', '퇴사'];
 export const ROSTER_SHIFTS: readonly RosterShift[] = ['오전', '오후'];
 export const ROSTER_GROUPS: readonly number[] = [0, 1, 2, 3];
-export const ROSTER_ROUTES: readonly string[] = ['9500번', '1000번', '1400번', '1500번'];
+/** 표시·선택 순서는 숫자 오름차순 + 9500번 마지막 (1000 → 1400 → 1500 → 9500 · 2027-01-02 sw v47) */
+export const ROSTER_ROUTES: readonly string[] = ['1000번', '1400번', '1500번', '9500번'];
 
 /** 퇴사 처리된 계정으로 로그인했을 때의 안내 문구 */
 export const RESIGNED_LOGIN_MESSAGE = '퇴사 처리된 계정이에요.';

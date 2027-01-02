@@ -43,7 +43,7 @@ export function RosterEditSheet({
 }) {
   const [name, setName] = useState(draft.driverName);
   const [status, setStatus] = useState<RosterStatus>(draft.status);
-  const [route, setRoute] = useState<string | null>(draft.route ?? '9500번');
+  const [route, setRoute] = useState<string | null>(draft.route);
   const [car, setCar] = useState(draft.car ?? '');
   const [group, setGroup] = useState<number | null>(draft.groupIdx);
   const [shift, setShift] = useState<RosterShift | null>(draft.firstShift);

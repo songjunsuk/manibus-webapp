@@ -52,12 +52,11 @@ export function AllDispatchPage() {
   const curKey = dayChips.some((c) => c.key === manualDate) ? manualDate : today;
   const cur = myDates.find((d) => d.key === curKey);
   const dayBoard = snapshot.dispatch.dates?.find((d) => d.key === curKey);
+  // 노선 순서는 공용 순서 그대로: 1000 → 1400 → 1500 → 9500 (2027-01-02 sw v47)
   const routeOrder =
     snapshot.dispatch.routeOrder && snapshot.dispatch.routeOrder.length > 0
       ? snapshot.dispatch.routeOrder
       : [...ROUTE_NAMES];
-  // 로그인 기사의 노선을 맨 앞으로 정렬 (없으면 기본 순서 9500·1000·1400·1500)
-  const driverRouteOrder = [myRoute, ...routeOrder.filter((name) => name !== myRoute)];
 
   const selectDate = (key: string) => {
     setManualDate(key);
@@ -154,7 +153,7 @@ export function AllDispatchPage() {
       </div>
 
       <div className="chip-row" role="tablist" aria-label="노선 선택">
-        {driverRouteOrder.map((name) => (
+        {routeOrder.map((name) => (
           <button
             key={name}
             type="button"
@@ -173,7 +172,7 @@ export function AllDispatchPage() {
       ) : (
         <DispatchBoard
           day={dayBoard}
-          routeOrder={driverRouteOrder}
+          routeOrder={routeOrder}
           routeFilter={routeFilter}
           query=""
           highlightName={profile.name}

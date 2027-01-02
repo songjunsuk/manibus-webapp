@@ -14,7 +14,7 @@ import type {
 import { dateKeyToDow, lastTurnaroundDepOf, parseTrip, shortLabel } from './date';
 
 /** 사진 판독·DB dispatches 에서 다루는 노선 (순서 고정) */
-export const DAY_ROUTES = ['9500번', '1000번', '1400번', '1500번'] as const;
+export const DAY_ROUTES = ['1000번', '1400번', '1500번', '9500번'] as const;
 
 const ROUTE_ALIASES: Record<string, string> = {
   '9500': '9500번',

@@ -57,7 +57,7 @@ export type ForecastRoute = '9500번' | '1000번' | '1400번' | '1500번';
 export const FORECAST_ROUTE: ForecastRoute = '9500번';
 
 /** 예상 계산을 지원하는 노선 (중복 이름 안전 조회 순서) */
-export const FORECAST_ROUTES: readonly ForecastRoute[] = ['9500번', '1000번', '1500번', '1400번'];
+export const FORECAST_ROUTES: readonly ForecastRoute[] = ['1000번', '1400번', '1500번', '9500번'];
 
 /** 평일 순환링 기준일 (이 날 링이 BASE 그대로 1번 자리에 들어간다) — 네 노선 공통 */
 export const RING_ANCHOR_DATE = '2027-01-04';

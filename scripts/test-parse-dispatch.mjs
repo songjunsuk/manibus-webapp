@@ -91,12 +91,14 @@ const cleaned = sanitizeDayRows([
   { route: '1000번', shift: '오후', order: '2', driver: '김철', car: '4603', trips: [{ label: '2회차', start: '', end: '' }] },
 ]);
 check('1-5 유효 행만 남김 (2건)', cleaned.rows.length === 2 && cleaned.dropped === 4, `rows=${cleaned.rows.length}, dropped=${cleaned.dropped}`);
-check('1-6 첫 행 정리: 9500번·오전·01·송준석·4516·07:05~09:20', 
-  cleaned.rows[0].route === '9500번' && cleaned.rows[0].shift === '오전' && cleaned.rows[0].order === '01' &&
-  cleaned.rows[0].driverName === '송준석' && cleaned.rows[0].car === '4516' &&
-  cleaned.rows[0].trips[0].start === '07:05' && cleaned.rows[0].trips[0].end === '09:20',
+const row9500 = cleaned.rows.find((row) => row.route === '9500번');
+const row1000 = cleaned.rows.find((row) => row.route === '1000번');
+check('1-6 행 정리: 9500번·오전·01·송준석·4516·07:05~09:20 · 노선 순서는 1000 → 1400 → 1500 → 9500', 
+  cleaned.rows[0].route === '1000번' && row9500 && row9500.shift === '오전' && row9500.order === '01' &&
+  row9500.driverName === '송준석' && row9500.car === '4516' &&
+  row9500.trips[0].start === '07:05' && row9500.trips[0].end === '09:20',
   JSON.stringify(cleaned.rows[0]));
-check('1-7 빈 회차(시각 없음)는 버림', cleaned.rows[1].trips.length === 0);
+check('1-7 빈 회차(시각 없음)는 버림', row1000.trips.length === 0);
 
 check('1-8 빈 배열 안전 가드', sanitizeDayRows([]).rows.length === 0);
 check('1-9 null·문자열 안전 가드', sanitizeDayRows(null).rows.length === 0 && sanitizeDayRows('oops').rows.length === 0);

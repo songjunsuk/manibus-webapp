@@ -1179,9 +1179,10 @@ try {
       buildNaverRouteUrl('9999번', { mobile: false }) === 'https://map.naver.com/p/search/9999%EB%B2%88%EB%B2%84%EC%8A%A4',
   );
   check(
-    '8-15 정류장 안내 CCTV 버튼: 전체 노선 · CCTV(.cctv-btn) · 새 탭(target=_blank rel=noopener noreferrer) · 클릭 시점 재판별',
+    '8-15 정류장 안내 CCTV 버튼: 전체 노선 · CCTV(.cctv-btn) · 새 탭(target=_blank rel=noopener noreferrer) · 클릭 시점 재판별 · 외부 네이버 노선표 버튼 없음(v47)',
     /className="cctv-btn"/.test(page) && /href=\{cctvUrl\}/.test(page) && /target="_blank"/.test(page) && /rel="noopener noreferrer"/.test(page) && /cctvUrl && \(/.test(page) && /buildNaverRouteCctvUrl\(route\)/.test(page) && /전체 노선 · CCTV/.test(page) &&
-      /openNaverLink\(e, buildNaverRouteUrl\(route\)\)/.test(page) && /openNaverLink\(e, buildNaverRouteCctvUrl\(route\)\)/.test(page),
+      !/buildNaverRouteUrl/.test(page) && !/네이버 노선표/.test(page) && !/btn-naver/.test(page) &&
+      /openNaverLink\(e, buildNaverRouteCctvUrl\(route\)\)/.test(page),
   );
   // 보안: 새 파일·테스트에 실제 키(환경변수)·64자 영숫자 문자열이 없어야 함
   const envKey = process.env.DATA_GO_KR_BIS_KEY || '';

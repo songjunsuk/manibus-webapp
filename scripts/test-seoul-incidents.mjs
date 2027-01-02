@@ -621,9 +621,10 @@ const sampleJson = {
   // 화면 코드 연결 확인
   const routePage = readFileSync(path.join(root, 'src/pages/driver/RoutePage.tsx'), 'utf8');
   check(
-    '7-7 RoutePage: 노선표·CCTV 버튼 모두 openNaverLink 로 intent:// 를 현재 창에서 실행 · 앱 직행 주석 유지',
+    '7-7 RoutePage: CCTV 버튼 openNaverLink 로 intent:// 를 현재 창에서 실행 · 앱 직행 주석 유지 · 외부 네이버 노선표 버튼 제거(v47)',
     /freshUrl\.startsWith\('intent:\/\/'\)/.test(routePage) && /window\.location\.href = freshUrl/.test(routePage) &&
-      /openNaverLink\(e, buildNaverRouteUrl\(route\)\)/.test(routePage) && /openNaverLink\(e, buildNaverRouteCctvUrl\(route\)\)/.test(routePage),
+      !/buildNaverRouteUrl/.test(routePage) && !/네이버 노선표/.test(routePage) && !/btn-naver/.test(routePage) &&
+      /openNaverLink\(e, buildNaverRouteCctvUrl\(route\)\)/.test(routePage),
   );
 }
 

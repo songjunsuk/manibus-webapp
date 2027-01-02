@@ -5,7 +5,11 @@ export type RouteName = '9500번' | '1000번' | '1400번' | '1500번';
 /** 정류장 차로 구분: 중앙차선(중앙차로 정류장) / 가변차선(가로변 정류장) */
 export type StopLane = 'center' | 'curb';
 
-export const ROUTE_NAMES: RouteName[] = ['9500번', '1000번', '1400번', '1500번'];
+/** 공용 노선 순서 — 숫자 오름차순 1000 → 1400 → 1500 → 9500 (2027-01-02 sw v47 · 화면·배차표·예상 편성 모두 이 순서) */
+export const ROUTE_NAMES: RouteName[] = ['1000번', '1400번', '1500번', '9500번'];
+
+/** 화면의 노선 선택 칩·목록 표시 순서 (ROUTE_NAMES 와 동일: 1000 → 1400 → 1500 → 9500) */
+export const ROUTE_DISPLAY_ORDER: RouteName[] = ['1000번', '1400번', '1500번', '9500번'];
 
 export type ShiftType = '오전' | '오후';
 

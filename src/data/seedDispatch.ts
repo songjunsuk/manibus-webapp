@@ -26,10 +26,10 @@ export const SEED_DISPATCH: DispatchData = {
   "1500번": "4577호"
  },
  "routeOrder": [
-  "9500번",
   "1000번",
   "1400번",
-  "1500번"
+  "1500번",
+  "9500번"
  ],
  "chargeNotes": [
   "오후조 운행시작전 80% 충전후 운행",

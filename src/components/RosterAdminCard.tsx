@@ -13,9 +13,15 @@ import {
   type RosterChangeItem,
 } from '../lib/rosterDiff';
 import {
-  ROSTER_ROUTES,
+  DEFAULT_ROSTER_FILTER,
+  ROSTER_FILTERS,
+  ROSTER_SP_FILTER,
+  visibleRosterEntries,
+} from '../lib/rosterView';
+import {
   type RosterOverrideInput,
 } from '../lib/rosterOverrides';
+import type { Profile } from '../types';
 import { RosterEditSheet, type RosterEditDraft } from './RosterEditSheet';
 
 const ROSTER_PREVIEW = 12;
@@ -55,7 +61,9 @@ export function RosterAdminCard({
   onChanges: (date: string, items: RosterChangeItem[]) => void;
 }) {
   const { profile, snapshot, store, refresh, notify } = useApp();
-  const [routeFilter, setRouteFilter] = useState<string>('전체');
+  // 기본 선택은 1000 (전체 칩 없음 · 1000 | 1400 | 1500 | 9500 | SP)
+  const [routeFilter, setRouteFilter] = useState<string>(DEFAULT_ROSTER_FILTER);
+  const [driverProfiles, setDriverProfiles] = useState<Profile[]>([]);
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState<RosterEditDraft | null>(null);
@@ -69,18 +77,44 @@ export function RosterAdminCard({
     [snapshot?.rosterOverrides],
   );
 
+  // SP 칩: profiles 기준 기사(role === 'driver') 명단을 합쳐 고정 편성에 없는 예비·SP 기사도 보여 준다
+  useEffect(() => {
+    let alive = true;
+    store
+      .listDriverProfiles()
+      .then((list) => {
+        if (alive) setDriverProfiles(list);
+      })
+      .catch(() => {
+        // 명단을 못 불러오면 기본 편성 + 오버라이드만 보여 준다
+      });
+    return () => {
+      alive = false;
+    };
+  }, [store]);
+
+  const profileNames = useMemo(
+    () => driverProfiles.filter((item) => item.role === 'driver').map((item) => item.name),
+    [driverProfiles],
+  );
+
+  // 노선·SP 필터 → 휴무조 순서(조0→조3, 없음은 맨 뒤) → 차량번호 → 오전/오후 → 이름
+  const viewEntries = useMemo(
+    () => visibleRosterEntries(roster, profileNames, routeFilter),
+    [roster, profileNames, routeFilter],
+  );
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const digits = q.replace(/[^0-9]/g, '');
-    return roster.filter((entry) => {
-      if (routeFilter !== '전체' && entry.route !== routeFilter) return false;
+    return viewEntries.filter((entry) => {
       if (!q) return true;
       if (entry.name.toLowerCase().includes(q)) return true;
       if (entry.route && entry.route.includes(q)) return true;
       if (digits && (entry.car ?? '').includes(digits)) return true;
       return false;
     });
-  }, [roster, routeFilter, query]);
+  }, [viewEntries, query]);
 
   const shown = expanded ? filtered : filtered.slice(0, ROSTER_PREVIEW);
 
@@ -129,12 +163,13 @@ export function RosterAdminCard({
   };
 
   const openNew = () => {
+    const isSp = routeFilter === ROSTER_SP_FILTER;
     setEditing({
       driverName: '',
       isNew: true,
       overridden: false,
-      status: '고정',
-      route: routeFilter !== '전체' ? routeFilter : '9500번',
+      status: isSp ? '예비' : '고정',
+      route: isSp ? null : routeFilter,
       car: null,
       groupIdx: null,
       firstShift: null,
@@ -145,11 +180,11 @@ export function RosterAdminCard({
     <section className="card roster-admin-card">
       <div className="section-head">
         <h2>기사별 편성 관리</h2>
-        <span className="count">{roster.length}명</span>
+        <span className="count">{filtered.length}명</span>
       </div>
 
       <div className="chip-row" role="group" aria-label="노선 필터">
-        {['전체', ...ROSTER_ROUTES].map((option) => (
+        {ROSTER_FILTERS.map((option) => (
           <button
             key={option}
             type="button"
@@ -157,7 +192,7 @@ export function RosterAdminCard({
             aria-pressed={routeFilter === option}
             onClick={() => setRouteFilter(option)}
           >
-            {option === '전체' ? '전체' : option.replace('번', '')}
+            {option === ROSTER_SP_FILTER ? ROSTER_SP_FILTER : option.replace('번', '')}
           </button>
         ))}
       </div>
