@@ -6,12 +6,29 @@ import { noticeContent, noticeMeta } from '../../lib/notice';
 import type { Notice } from '../../types';
 
 /**
- * 관리자 · 공지 탭
- * - 개별 공지 발송(PersonalNoticeAdminCard)
- * - 전체 직원 공지 작성(새 공지) + 최근 공지 인라인 수정·삭제
+ * 관리자 · 공지 탭 (안에서 2칸 서브탭: 전체 공지 | 개별 공지)
+ * - 전체 공지: 전체 직원 공지 작성(새 공지) + 최근 공지 인라인 수정·삭제
+ * - 개별 공지: 기사별 개별 공지 발송(PersonalNoticeAdminCard · 인디고)
  */
+const NOTICE_SUB_KEY = 'manibus.admin.noticesub';
+
 export function AdminNoticesPage() {
   const { snapshot, store, refresh, notify } = useApp();
+  const [sub, setSub] = useState<'all' | 'personal'>(() => {
+    try {
+      return sessionStorage.getItem(NOTICE_SUB_KEY) === 'personal' ? 'personal' : 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const changeSub = (next: 'all' | 'personal') => {
+    setSub(next);
+    try {
+      sessionStorage.setItem(NOTICE_SUB_KEY, next);
+    } catch {
+      // 무시
+    }
+  };
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   // 최근 공지 인라인 수정/삭제 (window.confirm 금지: 인라인 저장 버튼 사용)
@@ -98,8 +115,29 @@ export function AdminNoticesPage() {
 
   return (
     <>
-      <PersonalNoticeAdminCard />
+      <div className="chip-row sub-tabs cols-2" role="group" aria-label="공지 구분">
+        <button
+          type="button"
+          className={`chip${sub === 'all' ? ' active' : ''}`}
+          aria-pressed={sub === 'all'}
+          onClick={() => changeSub('all')}
+        >
+          전체 공지
+        </button>
+        <button
+          type="button"
+          className={`chip${sub === 'personal' ? ' active' : ''}`}
+          aria-pressed={sub === 'personal'}
+          onClick={() => changeSub('personal')}
+        >
+          개별 공지
+        </button>
+      </div>
 
+      {sub === 'personal' ? (
+        <PersonalNoticeAdminCard />
+      ) : (
+      <>
       <section className="card">
         <div className="section-head">
           <h2>새 공지</h2>
@@ -226,6 +264,8 @@ export function AdminNoticesPage() {
           onToggle={noticeAdminShow.toggle}
         />
       </section>
+      </>
+      )}
     </>
   );
 }
