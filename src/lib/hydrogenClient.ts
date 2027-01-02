@@ -20,6 +20,40 @@ export const HYDROGEN_POLL_INTERVAL_MS = 60000;
 /** 요청 타임아웃 */
 export const HYDROGEN_TIMEOUT_MS = 8000;
 
+/** 충전소 1곳 조회 설정 — 1400번은 신흥·송도 2곳, 그 외 노선은 원창동 1곳 */
+export interface HydrogenTarget {
+  key: 'wonchang' | 'sinheung' | 'songdo';
+  /** hydrogen-status 에 넘기는 검색어 (?q=) */
+  query: string;
+  /** 칩에 쓰는 짧은 이름 (원창동 · 신흥 · 송도) */
+  label: string;
+  /** 충전소 번호 우선 매칭 (같은 이름의 기체 행과 구분) */
+  stationId?: string;
+}
+
+/** 9500·1000·1500번 — 인천원창 수소충전소 */
+export const HYDROGEN_TARGET_WONCHANG: HydrogenTarget = {
+  key: 'wonchang',
+  query: HYDROGEN_STATION_QUERY,
+  label: HYDROGEN_STATION_LABEL,
+};
+/** 1400번 — 하이버스 인천신흥 · 하이버스 인천송도 수소충전소 (2027-01-02 실호출 확인) */
+export const HYDROGEN_TARGETS_1400: readonly HydrogenTarget[] = [
+  { key: 'sinheung', query: '신흥', label: '신흥', stationId: '2811020121HS2025028' },
+  { key: 'songdo', query: '송도', label: '송도', stationId: '2818520121HS2025040' },
+];
+
+/** 1400번인지 (문자열 '1400' 도 허용) */
+export function isHydrogen1400Route(route?: string | null): boolean {
+  const clean = String(route ?? '').replace(/\s+/g, '');
+  return clean === '1400번' || clean === '1400';
+}
+
+/** 노선별 충전소 목표: 1400번만 신흥·송도 2곳, 나머지는 원창동 */
+export function hydrogenTargetsForRoute(route?: string | null): HydrogenTarget[] {
+  return isHydrogen1400Route(route) ? [...HYDROGEN_TARGETS_1400] : [HYDROGEN_TARGET_WONCHANG];
+}
+
 export interface HydrogenStation {
   id: string;
   name: string;
@@ -197,6 +231,28 @@ export function pickHydrogenStation(snapshot: HydrogenSnapshot | null): Hydrogen
   return snapshot.stations.find((s) => s.name.includes(HYDROGEN_STATION_QUERY)) ?? snapshot.stations[0];
 }
 
+/**
+ * 충전소 목표별로 응답에서 그 충전소를 고른다.
+ * - stationId 가 있으면 우선 매칭 (송도는 `(기체)` 행과 본 행이 함께 내려오므로 본 행 2818520121HS2025040 우선).
+ * - 없으면 이름에 검색어 포함 + '기체' 제외 → 그래도 없으면 이름 포함 → 첫 항목.
+ */
+export function pickHydrogenStationForTarget(
+  snapshot: HydrogenSnapshot | null,
+  target: HydrogenTarget,
+): HydrogenStation | null {
+  if (!snapshot || snapshot.stations.length === 0) return null;
+  const stations = snapshot.stations;
+  if (target.stationId) {
+    const byId = stations.find((s) => s.id === target.stationId);
+    if (byId) return byId;
+  }
+  const byName = stations.find(
+    (s) => s.name.includes(target.query) && !s.name.includes('기체'),
+  );
+  if (byName) return byName;
+  return stations.find((s) => s.name.includes(target.query)) ?? stations[0];
+}
+
 function waitCountText(n: number | null): string {
   return n === null ? '-' : String(n);
 }
@@ -206,9 +262,12 @@ function waitCountText(n: number | null): string {
  * - 운영 정보가 있으면: `⛽ 원창동 · 운영중 · 여유 · 버스 0대`
  * - 운영 정보가 아직 없으면(실시간정보 API 키 등록 대기 등): `⛽ 원창동 · 버스 7대 대기` (+ 승용 대기)
  */
-export function hydrogenChipText(station: HydrogenStation | null): string {
+export function hydrogenChipText(
+  station: HydrogenStation | null,
+  label: string = HYDROGEN_STATION_LABEL,
+): string {
   if (!station) return '';
-  const parts: string[] = [`⛽ ${HYDROGEN_STATION_LABEL}`];
+  const parts: string[] = [`⛽ ${label}`];
   if (station.operStatus) {
     parts.push(station.operStatus);
     if (station.congestion && station.congestion !== '-') parts.push(station.congestion);

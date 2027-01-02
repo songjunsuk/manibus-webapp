@@ -275,6 +275,41 @@ function check(name, cond, extra) {
       client.hydrogenChipSeverity(null) === 'ok',
   );
 
+  // 4-8~4-10 노선별 충전소 목표 (2027-01-02 신흥·송도 추가)
+  const targets1400 = client.hydrogenTargetsForRoute('1400번');
+  const targetsOther = ['9500번', '1000번', '1500번', undefined].map((r) => client.hydrogenTargetsForRoute(r));
+  check(
+    '4-8 노선별 충전소: 1400번 → 신흥(2811020121HS2025028)·송도(2818520121HS2025040) 2곳 · 9500·1000·1500번은 원창동 1곳 그대로',
+    client.isHydrogen1400Route('1400번') === true && client.isHydrogen1400Route('1400') === true && client.isHydrogen1400Route('9500번') === false &&
+      targets1400.length === 2 &&
+      targets1400[0].key === 'sinheung' && targets1400[0].query === '신흥' && targets1400[0].label === '신흥' && targets1400[0].stationId === '2811020121HS2025028' &&
+      targets1400[1].key === 'songdo' && targets1400[1].query === '송도' && targets1400[1].label === '송도' && targets1400[1].stationId === '2818520121HS2025040' &&
+      targetsOther.every((list) => list.length === 1 && list[0].key === 'wonchang' && list[0].query === '원창' && list[0].label === '원창동' && list[0].stationId === undefined),
+    targets1400.map((t) => `${t.label}/${t.stationId}`).join(' | '),
+  );
+  const songdoGas = { ...stationPartial, id: '2818520121HS2024012', name: '하이버스 인천송도(기체) 수소충전소', waitBus: 0, waitAll: 0, waitCar: 0 };
+  const songdoMain = { ...stationPartial, id: '2818520121HS2025040', name: '하이버스 인천송도 수소충전소', waitBus: 2, waitAll: 3, waitCar: 1 };
+  const sinheung = { ...stationPartial, id: '2811020121HS2025028', name: '하이버스 인천신흥 수소충전소', waitBus: 5, waitAll: 14, waitCar: 9 };
+  const mixedSnap = { ...snapPartial, stations: [songdoGas, songdoMain] };
+  check(
+    '4-9 pickHydrogenStationForTarget: 송도는 (기체) 행 말고 본 행(2818520121HS2025040) 우선 · 신흥은 이름 매칭 · 없으면 첫 항목 · 빈 목록 null',
+    client.pickHydrogenStationForTarget(mixedSnap, targets1400[1])?.id === '2818520121HS2025040' &&
+      client.pickHydrogenStationForTarget(mixedSnap, targets1400[1])?.waitBus === 2 &&
+      client.pickHydrogenStationForTarget({ ...snapPartial, stations: [songdoGas, songdoMain] }, targets1400[0])?.id === '2818520121HS2024012' &&
+      client.pickHydrogenStationForTarget({ ...snapPartial, stations: { length: 0 } }, targets1400[1]) === null &&
+      client.pickHydrogenStationForTarget({ ...snapPartial, stations: [sinheung] }, targets1400[0])?.id === '2811020121HS2025028' &&
+      client.pickHydrogenStationForTarget({ ...snapPartial, stations: [songdoGas] }, { key: 'songdo', query: '송도', label: '송도' })?.id === '2818520121HS2024012' &&
+      client.pickHydrogenStationForTarget(null, targets1400[0]) === null,
+  );
+  check(
+    '4-10 칩 문구 라벨 바꿔쓰기: 신흥 "⛽ 신흥 · 버스 5대 대기 · 승용 9대" · 송도(운영정보 있음) "⛽ 송도 · 운영중 · 여유 · 버스 0대" · 기본 라벨은 기존 원창동 그대로',
+    client.hydrogenChipText(sinheung, '신흥') === '⛽ 신흥 · 버스 5대 대기 · 승용 9대' &&
+      client.hydrogenChipText(stationFull, '송도') === '⛽ 송도 · 운영중 · 여유 · 버스 0대' &&
+      client.hydrogenChipText(stationPartial) === '⛽ 원창동 · 버스 7대 대기' &&
+      client.hydrogenChipText(songdoMain, '송도') === '⛽ 송도 · 버스 2대 대기 · 승용 1대',
+    `${client.hydrogenChipText(sinheung, '신흥')} | ${client.hydrogenChipText(songdoMain, '송도')}`,
+  );
+
   const now = new Date('2027-01-01T09:20:00+09:00');
   check(
     '4-7 상세 표기: 갱신 시각(실시간정보 우선, 없으면 대기 수집 시각) · TT 압력 · KST 시각',
@@ -300,17 +335,20 @@ function check(name, cond, extra) {
   const allDispatch = readFileSync(path.join(root, 'src/pages/driver/AllDispatchPage.tsx'), 'utf8');
   const lookupInputIndex = allDispatch.indexOf('id="driver-day-lookup"');
   check(
-    '5-1 기사 홈: .day-lookup-row 자리에 수소충전소 칩만 깔끔하게 유지(탭하면 상세 펼침) · 날짜로 내 배차 조회 칸은 전체 배차 탭 맨 위로 이동',
+    '5-1 기사 홈: .day-lookup-row 자리에 노선별 수소충전소 칩(9500·1000·1500번 원창동 1곳 / 1400번 신흥·송도 2곳) · 탭하면 상세 펼침 · 날짜로 내 배차 조회 칸은 전체 배차 탭 맨 위로 이동',
     rowStart > 0 && chipIndex > rowStart && chipIndex < rowEnd &&
       !page.includes('driver-day-lookup') &&
       lookupInputIndex > 0 && lookupInputIndex < allDispatch.indexOf('전체 노선 배차표') &&
-      page.indexOf('{hydrogenOpen && hydrogenStation && hydrogen && (') > rowEnd &&
-      page.includes('hydrogenChipText(hydrogenStation)') && page.includes('hydrogenChipSeverity(hydrogenStation)') &&
-      page.includes('aria-expanded={hydrogenOpen}') && page.includes('onClick={() => setHydrogenOpen((open) => !open)}') &&
-      page.includes('h2-detail') && page.includes('hydrogenStation.operStatus') && page.includes('hydrogenStation.waitBus') &&
-      page.includes('hydrogenPressureText(hydrogenStation)') && page.includes('hydrogenUpdatedLabel(hydrogenStation, now)') &&
-      page.includes('fetchHydrogenStatus()') && page.includes('HYDROGEN_POLL_INTERVAL_MS') &&
-      page.includes('hydrogenStation && (') && page.includes('hydrogenStation = pickHydrogenStation(hydrogen)'),
+      page.indexOf('{hydrogenStations.map(({ target, station })') > rowStart &&
+      page.indexOf('h2-detail') > rowEnd &&
+      page.includes('hydrogenChipText(station, target.label)') && page.includes('hydrogenChipSeverity(station)') &&
+      page.includes('aria-expanded={hydrogenOpenKey === target.key}') &&
+      page.includes('hydrogenStations.map(({ target, station })') &&
+      page.includes('h2-detail') && page.includes('station.operStatus') && page.includes('station.waitBus') &&
+      page.includes('hydrogenPressureText(station)') && page.includes('hydrogenUpdatedLabel(station, now)') &&
+      page.includes('fetchHydrogenStatus({ query: target.query })') && page.includes('HYDROGEN_POLL_INTERVAL_MS') &&
+      page.includes('hydrogenTargetsForRoute(hydrogenRoute)') && page.includes('pickHydrogenStationForTarget(snapshot, target)') &&
+      !page.includes('pickHydrogenStation(hydrogen)'),
   );
   const css = readFileSync(path.join(root, 'src/styles/app.css'), 'utf8');
   check(

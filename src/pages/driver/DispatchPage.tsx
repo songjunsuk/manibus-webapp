@@ -34,8 +34,9 @@ import {
   hydrogenChipSeverity,
   hydrogenChipText,
   hydrogenPressureText,
+  hydrogenTargetsForRoute,
   hydrogenUpdatedLabel,
-  pickHydrogenStation,
+  pickHydrogenStationForTarget,
   type HydrogenSnapshot,
 } from '../../lib/hydrogenClient';
 import { ROUTE_NAMES, type MyDay, type PersonalNotice } from '../../types';
@@ -84,9 +85,15 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       : '9500번';
   // 개별 공지 '확인했어요' 처리 중인 공지 id
   const [ackBusyId, setAckBusyId] = useState<string | null>(null);
-  // 원창동 수소충전소 실시간 현황 — 작은 칩(탭하면 상세)
-  const [hydrogen, setHydrogen] = useState<HydrogenSnapshot | null>(null);
-  const [hydrogenOpen, setHydrogenOpen] = useState(false);
+  // 수소충전소 실시간 현황 — 작은 칩(탭하면 상세). 1400번은 신흥·송도 2곳, 그 외 노선은 원창동 1곳
+  const hydrogenRoute = profile?.route ?? myRoute;
+  const hydrogenTargets = useMemo(
+    () => hydrogenTargetsForRoute(hydrogenRoute),
+    [hydrogenRoute],
+  );
+  const [hydrogenSnaps, setHydrogenSnaps] = useState<Record<string, HydrogenSnapshot | null>>({});
+  // 열린 충전소 key (한 번에 하나만 펼침)
+  const [hydrogenOpenKey, setHydrogenOpenKey] = useState<string | null>(null);
   // 서울 돌발(TOPIS) · 고속도로 사고·공사 배너는 '노선·내비' 탭(RoutePage) 내비 위로 옮겼다.
 
   // 수소충전소 현황 폴링 — 60초 주기, 탭이 보일 때만. 실패하면 조용히 비워 칩을 숨긴다.
@@ -94,9 +101,20 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
     let cancelled = false;
     const load = async () => {
       if (document.hidden) return;
-      const snap = await fetchHydrogenStatus();
+      const entries = await Promise.all(
+        hydrogenTargets.map(async (target) => {
+          const snap = await fetchHydrogenStatus({ query: target.query });
+          return [target.key, snap] as const;
+        }),
+      );
       if (cancelled) return;
-      if (snap) setHydrogen(snap);
+      setHydrogenSnaps((prev) => {
+        const next = { ...prev };
+        entries.forEach(([key, snap]) => {
+          if (snap) next[key] = snap;
+        });
+        return next;
+      });
     };
     void load();
     const timer = window.setInterval(() => {
@@ -111,7 +129,7 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [hydrogenTargets]);
 
   // 30초마다 + 화면 복귀 시 기기 로컬 시각을 다시 읽어 마지막 회차 양재 출발 + 2시간(자정 상한) 후 다음 날로 자동 전환
   useEffect(() => {
@@ -252,8 +270,19 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
   const unreadPersonal = unreadPersonalNotices(myPersonalNotices);
   const readPersonal = readPersonalNotices(myPersonalNotices);
 
-  // 원창동 수소충전소 실시간 현황 (날짜 조회 칸은 '전체 배차' 탭 맨 위로 이동)
-  const hydrogenStation = pickHydrogenStation(hydrogen);
+  // 수소충전소 실시간 현황 (날짜 조회 칸은 '전체 배차' 탭 맨 위로 이동) — 노선별 1곳 또는 2곳
+  const hydrogenStations = hydrogenTargets
+    .map((target) => {
+      const snapshot = hydrogenSnaps[target.key] ?? null;
+      return { target, snapshot, station: pickHydrogenStationForTarget(snapshot, target) };
+    })
+    .filter(
+      (item): item is {
+        target: (typeof hydrogenTargets)[number];
+        snapshot: HydrogenSnapshot;
+        station: NonNullable<ReturnType<typeof pickHydrogenStationForTarget>>;
+      } => Boolean(item.station && item.snapshot),
+    );
 
   const handleAckPersonal = async (id: string) => {
     setAckBusyId(id);
@@ -342,61 +371,66 @@ export function DispatchPage({ onOpenNotices }: { onOpenNotices: () => void }) {
       </div>
 
       <div className="day-lookup-row">
-        {hydrogenStation && (
+        {hydrogenStations.map(({ target, station }) => (
           <button
+            key={target.key}
             type="button"
-            className={`h2-chip is-${hydrogenChipSeverity(hydrogenStation)}${hydrogenOpen ? ' open' : ''}`}
-            aria-expanded={hydrogenOpen}
-            aria-label={`${hydrogenStation.name} 실시간 현황 ${hydrogenOpen ? '접기' : '자세히 보기'}`}
-            onClick={() => setHydrogenOpen((open) => !open)}
+            className={`h2-chip is-${hydrogenChipSeverity(station)}${hydrogenOpenKey === target.key ? ' open' : ''}`}
+            aria-expanded={hydrogenOpenKey === target.key}
+            aria-label={`${station.name} 실시간 현황 ${hydrogenOpenKey === target.key ? '접기' : '자세히 보기'}`}
+            onClick={() =>
+              setHydrogenOpenKey((open) => (open === target.key ? null : target.key))
+            }
           >
-            {hydrogenChipText(hydrogenStation)}
+            {hydrogenChipText(station, target.label)}
           </button>
-        )}
+        ))}
       </div>
 
-      {hydrogenOpen && hydrogenStation && hydrogen && (
-        <section className="card h2-detail" aria-live="polite">
-          <div className="h2-detail-head">
-            <strong>{hydrogenStation.name}</strong>
-            <span className="h2-detail-time">{hydrogenUpdatedLabel(hydrogenStation, now)}</span>
-          </div>
-          <div className="h2-detail-grid">
-            <span>
-              운영 <b>{hydrogenStation.operStatus || '정보 없음'}</b>
-            </span>
-            <span>
-              POS <b>{hydrogenStation.posStatus || '정보 없음'}</b>
-            </span>
-            <span>
-              혼잡 <b>{hydrogenStation.congestion && hydrogenStation.congestion !== '-' ? hydrogenStation.congestion : '정보 없음'}</b>
-            </span>
-            <span>
-              TT 압력 <b>{hydrogenPressureText(hydrogenStation)}</b>
-            </span>
-            <span>
-              전체 대기 <b>{hydrogenStation.waitAll === null ? '정보 없음' : `${hydrogenStation.waitAll}대`}</b>
-            </span>
-            <span>
-              버스 대기 <b>{hydrogenStation.waitBus === null ? '정보 없음' : `${hydrogenStation.waitBus}대`}</b>
-            </span>
-            <span>
-              승용 대기 <b>{hydrogenStation.waitCar === null ? '정보 없음' : `${hydrogenStation.waitCar}대`}</b>
-            </span>
-            {hydrogenStation.collectedAt && (
+      {hydrogenStations
+        .filter(({ target }) => hydrogenOpenKey === target.key)
+        .map(({ target, snapshot, station }) => (
+          <section className="card h2-detail" key={`h2-${target.key}`} aria-live="polite">
+            <div className="h2-detail-head">
+              <strong>{station.name}</strong>
+              <span className="h2-detail-time">{hydrogenUpdatedLabel(station, now)}</span>
+            </div>
+            <div className="h2-detail-grid">
               <span>
-                대기 수집 <b>{formatHydrogenTime(hydrogenStation.collectedAt, now)}</b>
+                운영 <b>{station.operStatus || '정보 없음'}</b>
               </span>
+              <span>
+                POS <b>{station.posStatus || '정보 없음'}</b>
+              </span>
+              <span>
+                혼잡 <b>{station.congestion && station.congestion !== '-' ? station.congestion : '정보 없음'}</b>
+              </span>
+              <span>
+                TT 압력 <b>{hydrogenPressureText(station)}</b>
+              </span>
+              <span>
+                전체 대기 <b>{station.waitAll === null ? '정보 없음' : `${station.waitAll}대`}</b>
+              </span>
+              <span>
+                버스 대기 <b>{station.waitBus === null ? '정보 없음' : `${station.waitBus}대`}</b>
+              </span>
+              <span>
+                승용 대기 <b>{station.waitCar === null ? '정보 없음' : `${station.waitCar}대`}</b>
+              </span>
+              {station.collectedAt && (
+                <span>
+                  대기 수집 <b>{formatHydrogenTime(station.collectedAt, now)}</b>
+                </span>
+              )}
+            </div>
+            {!snapshot.currentSourceOk && (
+              <p className="h2-note">
+                운영·혼잡·TT 압력 정보는 아직 제공되지 않아요
+                {snapshot.currentError ? ` (${snapshot.currentError})` : ''}
+              </p>
             )}
-          </div>
-          {!hydrogen.currentSourceOk && (
-            <p className="h2-note">
-              운영·혼잡·TT 압력 정보는 아직 제공되지 않아요
-              {hydrogen.currentError ? ` (${hydrogen.currentError})` : ''}
-            </p>
-          )}
-        </section>
-      )}
+          </section>
+        ))}
 
       {!dayBoard ? (
         <section className="card">
